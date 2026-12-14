@@ -955,29 +955,54 @@ async function socChart(ids) {
   let data;
   try { data = await Promise.all(ids.map(id => api(`/api/setfiles/${id}/soc`))); }
   catch (e) { closeModal(); return; }
+  const ts = s => new Date(s.replace(' ', 'T')).getTime() / 1000;
+  data.sort((a, b) => ts(a.start) - ts(b.start)); // files in the order they were tested
+  const view = data.length > 1 ? (S.socView || 'combined') : 'combined';
   const xMode = S.socX || 'elapsed';
   const color = id => SERIES[csv.findIndex(f => f.id === id) % SERIES.length];
+  const t0 = ts(data[0].start);
+  let series, marks = [];
+  if (view === 'combined') { // one test: files joined end to end on one line
+    const pts = [];
+    data.forEach((d, k) => {
+      const base = ts(d.start);
+      if (k) marks.push({ x: base, label: `File ${k + 1}` });
+      d.points.forEach(p => pts.push({ x: base + p[0], y: p[1], m: p[2], f: d.name, brk: false }));
+      if (pts.length) pts[pts.length - 1].brk = true; // no line across the gap between files
+    });
+    series = [{ name: data.length > 1 ? `Combined (${data.length} files)` : data[0].name, color: SERIES[0], pts }];
+  } else {
+    series = data.map(d => ({ name: d.name, color: color(d.id), pts: d.points.map(p => ({ x: ts(d.start) + p[0], y: p[1], m: p[2], f: d.name })), own: ts(d.start) }));
+  }
+  // x values: clock time, or seconds from the start (of the whole test, or of each file when comparing)
+  series.forEach(s => s.pts.forEach(p => { p.x = xMode === 'clock' ? p.x : p.x - (view === 'compare' ? s.own : t0); }));
+  marks.forEach(mk => { if (xMode !== 'clock') mk.x -= t0; });
+  const total = data.reduce((a, d) => a + d.readings, 0), skipped = data.reduce((a, d) => a + d.skipped, 0);
   m.querySelector('.modal-h p').innerHTML = `${esc(set.set_no)} · ${data.length} file${data.length > 1 ? 's' : ''} · MB_SOC (%) over time`;
   m.querySelector('.modal-b').innerHTML = `
-    <div class="soc-bar"><div class="seg">${[['elapsed', 'Time from start'], ['clock', 'Clock time']].map(([v, l]) => `<button class="${v === xMode ? 'on' : ''}" data-x="${v}">${l}</button>`).join('')}</div>
-      ${csv.length > 1 ? `<div class="soc-pick">${csv.map(f => `<label><input type="checkbox" value="${f.id}" ${ids.includes(f.id) ? 'checked' : ''}><i style="background:${color(f.id)}"></i>${esc(f.name)}</label>`).join('')}</div>` : ''}</div>
-    <div class="soc-legend">${data.map(d => `<span><i style="background:${color(d.id)}"></i><b>${esc(d.name)}</b><small>${esc(d.start.slice(5, 16))} → ${esc(d.end.slice(5, 16))} · ${d.readings.toLocaleString()} readings${d.skipped ? ` · ${d.skipped} without battery left out` : ''}</small></span>`).join('')}</div>
+    <div class="soc-bar">
+      ${data.length > 1 ? `<div class="seg" data-k="view">${[['combined', 'Combined'], ['compare', 'Compare files']].map(([v, l]) => `<button class="${v === view ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
+      <div class="seg" data-k="x">${[['elapsed', 'Time from start'], ['clock', 'Clock time']].map(([v, l]) => `<button class="${v === xMode ? 'on' : ''}" data-v="${v}">${l}</button>`).join('')}</div>
+      ${csv.length > 1 ? `<div class="soc-pick">${csv.map(f => `<label><input type="checkbox" value="${f.id}" ${ids.includes(f.id) ? 'checked' : ''}>${view === 'compare' ? `<i style="background:${color(f.id)}"></i>` : ''}${esc(f.name)}</label>`).join('')}</div>` : ''}</div>
+    <div class="soc-legend">${view === 'combined'
+      ? data.map((d, k) => `<span><b class="soc-k">${k + 1}</b><b>${esc(d.name)}</b><small>${esc(d.start.slice(5, 16))} → ${esc(d.end.slice(5, 16))} · ${d.readings.toLocaleString()} readings</small></span>`).join('')
+        + `<span class="soc-tot">${total.toLocaleString()} readings${skipped ? ` · ${skipped} without battery left out` : ''}</span>`
+      : data.map(d => `<span><i style="background:${color(d.id)}"></i><b>${esc(d.name)}</b><small>${esc(d.start.slice(5, 16))} → ${esc(d.end.slice(5, 16))} · ${d.readings.toLocaleString()} readings${d.skipped ? ` · ${d.skipped} without battery left out` : ''}</small></span>`).join('')}</div>
     <div class="soc-wrap"><svg class="soc-svg" viewBox="0 0 900 380" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>`;
-  m.querySelectorAll('.soc-bar .seg button').forEach(b => b.onclick = () => { S.socX = b.dataset.x; socChart(ids); });
+  m.querySelectorAll('.soc-bar .seg button').forEach(b => b.onclick = () => { if (b.parentElement.dataset.k === 'view') S.socView = b.dataset.v; else S.socX = b.dataset.v; socChart(ids); });
   m.querySelectorAll('.soc-pick input').forEach(c => c.onchange = () => {
     const sel = [...m.querySelectorAll('.soc-pick input:checked')].map(x => +x.value);
     if (!sel.length) { c.checked = true; return; }
     if (sel.length > SERIES.length) { c.checked = false; return toast(`At most ${SERIES.length} files at once`, 'err'); }
     socChart(sel);
   });
-  drawSoc(m, data, xMode, color);
+  drawSoc(m, series, marks, xMode, view);
 }
-function drawSoc(m, data, xMode, color) {
+function drawSoc(m, series, marks, xMode, view) {
   const svg = m.querySelector('.soc-svg'), tip = m.querySelector('.soc-tip');
-  const W = 900, H = 380, L = 44, R = 14, T = 12, B = 34, pw = W - L - R, ph = H - T - B;
-  const ts = s => new Date(s.replace(' ', 'T')).getTime() / 1000;
-  const series = data.map(d => ({ d, xs: d.points.map(p => xMode === 'clock' ? ts(d.start) + p[0] : p[0]), ys: d.points.map(p => p[1]), modes: d.points.map(p => p[2]) }));
-  const x0 = Math.min(...series.map(s => s.xs[0])), x1 = Math.max(...series.map(s => s.xs[s.xs.length - 1]), x0 + 60);
+  const W = 900, H = 380, L = 44, R = 14, T = 18, B = 34, pw = W - L - R, ph = H - T - B;
+  const all = series.flatMap(s => s.pts.map(p => p.x));
+  const x0 = Math.min(...all), x1 = Math.max(...all, x0 + 60);
   const X = v => L + (v - x0) / (x1 - x0) * pw, Y = v => T + (1 - v / 100) * ph;
   const fmtX = v => {
     if (xMode === 'clock') { const t = new Date(v * 1000); return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (x1 - x0 > 86400 ? ' ' + t.toLocaleDateString([], { day: 'numeric', month: 'short' }) : ''); }
@@ -988,11 +1013,17 @@ function drawSoc(m, data, xMode, color) {
   let g = '';
   for (const v of [0, 25, 50, 75, 100]) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="soc-grid"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" class="soc-ax">${v}%</text>`;
   for (const v of ticks) g += `<text x="${X(v)}" y="${H - 10}" text-anchor="middle" class="soc-ax">${fmtX(v)}</text>`;
-  g += series.map(s => `<polyline fill="none" stroke="${color(s.d.id)}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${s.xs.map((x, i) => X(x).toFixed(1) + ',' + Y(s.ys[i]).toFixed(1)).join(' ')}"/>`).join('');
-  g += `<line class="soc-cross" y1="${T}" y2="${T + ph}" x1="-10" x2="-10"/>` + series.map((s, i) => `<circle class="soc-dot" r="4" cx="-10" cy="-10" fill="${color(s.d.id)}" data-i="${i}"/>`).join('');
+  for (const mk of marks) g += `<line x1="${X(mk.x)}" x2="${X(mk.x)}" y1="${T}" y2="${T + ph}" class="soc-mark"/><text x="${X(mk.x) + 4}" y="${T - 5}" class="soc-ax">${esc(mk.label)} starts</text>`;
+  for (const s of series) { // split at file breaks
+    let seg = [];
+    const flush = () => { if (seg.length > 1) g += `<polyline fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${seg.join(' ')}"/>`; seg = []; };
+    s.pts.forEach(p => { seg.push(X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)); if (p.brk) flush(); });
+    flush();
+  }
+  g += `<line class="soc-cross" y1="${T}" y2="${T + ph}" x1="-10" x2="-10"/>` + series.map((s, i) => `<circle class="soc-dot" r="4" cx="-10" cy="-10" fill="${s.color}" data-i="${i}"/>`).join('');
   svg.innerHTML = g;
   const cross = svg.querySelector('.soc-cross'), dots = svg.querySelectorAll('.soc-dot');
-  const near = (arr, v) => { let lo = 0, hi = arr.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < v) lo = mid + 1; else hi = mid; } return lo > 0 && Math.abs(arr[lo - 1] - v) < Math.abs(arr[lo] - v) ? lo - 1 : lo; };
+  const near = (arr, v) => { let lo = 0, hi = arr.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid].x < v) lo = mid + 1; else hi = mid; } return lo > 0 && Math.abs(arr[lo - 1].x - v) < Math.abs(arr[lo].x - v) ? lo - 1 : lo; };
   const move = e => {
     const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
     if (px < L || px > W - R) return leave();
@@ -1000,17 +1031,17 @@ function drawSoc(m, data, xMode, color) {
     cross.setAttribute('x1', px); cross.setAttribute('x2', px);
     const rows = [];
     series.forEach((s, i) => {
-      const inside = v >= s.xs[0] - 30 && v <= s.xs[s.xs.length - 1] + 30, k = near(s.xs, v);
-      dots[i].setAttribute('cx', inside ? X(s.xs[k]) : -10); dots[i].setAttribute('cy', inside ? Y(s.ys[k]) : -10);
-      if (inside) rows.push({ c: color(s.d.id), n: s.d.name, y: s.ys[k], md: s.modes[k] });
+      const k = near(s.pts, v), p = s.pts[k], inside = Math.abs(p.x - v) < Math.max(60, span / 200);
+      dots[i].setAttribute('cx', inside ? X(p.x) : -10); dots[i].setAttribute('cy', inside ? Y(p.y) : -10);
+      if (inside) rows.push({ c: s.color, y: p.y, md: p.m, n: p.f });
     });
-    tip.hidden = false;
-    tip.innerHTML = '';
+    tip.hidden = false; tip.innerHTML = '';
     const head = document.createElement('b'); head.textContent = fmtX(v); tip.appendChild(head);
+    if (!rows.length) { const d = document.createElement('div'); d.textContent = 'No reading here'; tip.appendChild(d); }
     rows.forEach(r0 => { const d = document.createElement('div'); const i = document.createElement('i'); i.style.background = r0.c; d.appendChild(i);
       const t = document.createElement('span'); t.textContent = `${r0.y}%${r0.md ? ' · ' + r0.md : ''} — ${r0.n}`; d.appendChild(t); tip.appendChild(d); });
     const wrap = svg.parentElement.getBoundingClientRect(), left = e.clientX - wrap.left;
-    tip.style.left = Math.min(left + 14, wrap.width - tip.offsetWidth - 4) + 'px'; tip.style.top = '8px';
+    tip.style.left = Math.max(4, Math.min(left + 14, wrap.width - tip.offsetWidth - 4)) + 'px'; tip.style.top = '8px';
   };
   const leave = () => { tip.hidden = true; cross.setAttribute('x1', -10); cross.setAttribute('x2', -10); dots.forEach(d => { d.setAttribute('cx', -10); d.setAttribute('cy', -10); }); };
   svg.onpointermove = move; svg.onpointerdown = move; svg.onpointerleave = leave;

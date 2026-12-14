@@ -839,10 +839,7 @@ async function showSet(id) {
     <div class="card set-serial"><div class="card-b"><div class="ss-lab">Set serial no.</div>
       ${set.serial ? `<b class="ser ss-val">${esc(set.serial)}</b>` : '<span class="muted ss-val">Not added yet</span>'}
       <div class="ss-btns"><button class="btn sm ${set.serial ? '' : 'pri'}" data-act="setSerialCam">${IC.cam}Scan QR</button><button class="btn sm" data-act="setSerialType">${IC.edit}${set.serial ? 'Change' : 'Type'}</button></div></div></div>
-    ${open ? `<div class="card set-scan"><div class="card-b">
-      <div class="row"><div class="search grow">${IC.search}<input class="inp" id="setIn" placeholder="Serial number" autocomplete="off"></div>
-        <button class="btn pri" data-act="setAddTyped">Add</button>
-        <button class="btn pri" data-act="setCam">${IC.cam}Scan QR codes</button></div></div></div>` : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
+    ${open ? '' : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
       return `<div class="card slot ${u ? 'filled' : ''}">
@@ -851,8 +848,6 @@ async function showSet(id) {
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;
-  const inp = $('#setIn');
-  if (inp) { inp.onkeydown = e => { if (e.key === 'Enter') ACT.setAddTyped(); }; if (!isTouch()) inp.focus(); }
 }
 async function setAdd(body) {
   if (!requireWorker()) return null;

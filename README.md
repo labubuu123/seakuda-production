@@ -46,6 +46,17 @@ Allow Python through Windows Firewall when asked.
 
 The first time each phone opens the https address, the browser warns that the connection is "not private". That's expected, because the app uses its own certificate. Tap **Advanced → Proceed** (Chrome) or **Show details → visit this website** (iPhone). Then allow the camera when asked.
 
+## Shipping sets (final stage)
+At the end, one Battery + one UPS + one LCD + one Cradle are packed together and shipped as a **set**.
+- Open **Shipping sets** (left menu on a PC, or **More** on a phone) and press **New shipping set**.
+- Fill each product slot by scanning or typing any serial number (Seakuda puts it in the right slot), by **Choose from list**, or on a phone with **Scan all** (scan the four QR codes one after another).
+- Only **Completed** units can be packed, and each unit can be in only one set.
+- When all four are in, press **Ship this set** and enter the DO / invoice number. All four units become *Shipped* and are locked.
+- The Excel file has a **Shipping Sets** sheet, one row per set with each product's serial number.
+
+## Failed units
+On the Summary page, click **Failed / on hold** (or *Failed* under a product, or the red *fail* tag on a process step). The first failed unit opens, and **Next ›** goes to the second, third and so on.
+
 ## Scanning with a phone camera
 On phones the big blue **Scan** button (bottom bar) opens the live camera. It also appears in *New units → Scan / type* and next to *Text* steps.
 - Hold the phone **about 20 cm away** and fit the **QR code** inside the square. The 1D barcode on the label is ignored.

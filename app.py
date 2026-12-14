@@ -146,6 +146,10 @@ CREATE TABLE IF NOT EXISTS records(
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, ts TEXT, worker TEXT, product TEXT, serial TEXT, action TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS ship_sets(
+  id INTEGER PRIMARY KEY, set_no TEXT UNIQUE NOT NULL, status TEXT DEFAULT 'Packing',
+  remark TEXT DEFAULT '', ship_ref TEXT DEFAULT '', created_by TEXT, created_at TEXT NOT NULL,
+  shipped_by TEXT, shipped_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_units_product ON units(product, status);
 CREATE INDEX IF NOT EXISTS ix_log_ts ON log(ts);
 """
@@ -160,6 +164,8 @@ def init_db():
         c.execute("ALTER TABLE units ADD COLUMN fail_step TEXT DEFAULT ''")
         for r in c.execute("SELECT id FROM units").fetchall():
             refresh_unit(c, r["id"])
+    if "set_id" not in cols:  # added later: shipping set the unit is packed in
+        c.execute("ALTER TABLE units ADD COLUMN set_id INTEGER")
     if not c.execute("SELECT 1 FROM products").fetchone():
         seed.seed(c, now())
     c.commit()
@@ -609,6 +615,7 @@ def unit_detail(uid):
     u = get_unit(c, uid)
     return jsonify({
         "unit": dict(u),
+        "set": dict(ss) if (ss := c.execute("SELECT id, set_no, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()) else None,
         "steps": checklist(c, u),
         "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
     })
@@ -637,6 +644,10 @@ def edit_unit(uid):
             raise ApiError("Bad state.")
         if st == "shipped" and u["status"] != "Completed":
             raise ApiError("Only Completed units can be marked as shipped.")
+        if u["set_id"]:
+            ss = c.execute("SELECT set_no, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
+            if ss and ss["status"] == "Packing":
+                raise ApiError(f"This unit is packed in shipping set {ss['set_no']}. Ship or change the set instead.")
         c.execute("UPDATE units SET state=?, shipped_at=? WHERE id=?",
                   (st, now() if st == "shipped" else None, uid))
         changes.append(f"state: {u['state']} -> {st}" + (f" ({d.get('reason')})" if d.get("reason") else ""))
@@ -785,6 +796,162 @@ def reorder_steps():
     refresh_product(c, d.get("product"))
     changed()
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- shipping sets
+# At the final stage one Battery + one UPS + one LCD + one Cradle are packed together as a set and shipped.
+def set_detail(c, sid):
+    ss = c.execute("SELECT * FROM ship_sets WHERE id=?", (sid,)).fetchone()
+    if not ss:
+        raise ApiError("Shipping set not found.", 404)
+    units = rows(c.execute("SELECT id, product, serial, status, state FROM units WHERE set_id=? ORDER BY product", (sid,)))
+    return {**dict(ss), "units": units}
+
+
+def get_open_set(c, sid):
+    ss = set_detail(c, sid)
+    if ss["status"] != "Packing":
+        raise ApiError(f"Set {ss['set_no']} is already shipped and cannot be changed.")
+    return ss
+
+
+@app.get("/api/sets")
+def list_sets():
+    c = db()
+    st = request.args.get("status", "")
+    q = "SELECT id FROM ship_sets" + (" WHERE status=?" if st else "") + " ORDER BY id DESC LIMIT 500"
+    return jsonify([set_detail(c, r["id"]) for r in c.execute(q, (st,) if st else ())])
+
+
+@app.post("/api/sets")
+def create_set():
+    d = body()
+    w = need_worker(d)
+    c = db()
+    prefix = "SET-" + dt.date.today().strftime("%y%m%d") + "-"
+    n = c.execute("SELECT COUNT(*) FROM ship_sets WHERE set_no LIKE ?", (prefix + "%",)).fetchone()[0] + 1
+    while c.execute("SELECT 1 FROM ship_sets WHERE set_no=?", (f"{prefix}{n:02d}",)).fetchone():
+        n += 1
+    set_no = f"{prefix}{n:02d}"
+    cur = c.execute("INSERT INTO ship_sets(set_no, remark, created_by, created_at) VALUES(?,?,?,?)",
+                    (set_no, (d.get("remark") or "").strip(), w, now()))
+    log(c, w, "Shipping set created", set_no)
+    changed()
+    return jsonify(set_detail(c, cur.lastrowid))
+
+
+@app.get("/api/sets/<int:sid>")
+def get_set(sid):
+    return jsonify(set_detail(db(), sid))
+
+
+@app.patch("/api/sets/<int:sid>")
+def edit_set(sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = set_detail(c, sid)
+    if "remark" in d:
+        c.execute("UPDATE ship_sets SET remark=? WHERE id=?", ((d["remark"] or "").strip(), sid))
+        log(c, w, "Shipping set edited", f"{ss['set_no']}: remark")
+        changed()
+    return jsonify(set_detail(c, sid))
+
+
+@app.delete("/api/sets/<int:sid>")
+def delete_set(sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = get_open_set(c, sid)
+    c.execute("UPDATE units SET set_id=NULL WHERE set_id=?", (sid,))
+    c.execute("DELETE FROM ship_sets WHERE id=?", (sid,))
+    log(c, w, "Shipping set deleted", ss["set_no"])
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/sets/available")
+def set_available():
+    """Completed units of a product that are not packed in any set yet."""
+    c = db()
+    return jsonify(rows(c.execute(
+        """SELECT id, product, serial, completed_at FROM units
+           WHERE product=? AND status='Completed' AND state='active' AND set_id IS NULL
+           ORDER BY completed_at DESC, serial LIMIT 500""", (request.args.get("product", ""),))))
+
+
+@app.post("/api/sets/<int:sid>/units")
+def set_add_unit(sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = get_open_set(c, sid)
+    if d.get("unit_id"):
+        u = c.execute("SELECT * FROM units WHERE id=?", (d["unit_id"],)).fetchone()
+    else:
+        u = c.execute("SELECT * FROM units WHERE serial=?", ((d.get("serial") or "").strip(),)).fetchone()
+    if not u:
+        raise ApiError(f"Serial number '{(d.get('serial') or '').strip()}' is not registered.")
+    pname = c.execute("SELECT name FROM products WHERE code=?", (u["product"],)).fetchone()["name"]
+    if u["set_id"] == sid:
+        return jsonify({**set_detail(c, sid), "added": None, "message": f"{pname} {u['serial']} is already in this set."})
+    if u["set_id"]:
+        other = c.execute("SELECT set_no FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
+        raise ApiError(f"{pname} {u['serial']} is already in set {other['set_no'] if other else '?'}.")
+    if u["state"] != "active" or u["status"] != "Completed":
+        raise ApiError(f"{pname} {u['serial']} is {u['status']}. Only Completed units can be packed for shipping.")
+    have = c.execute("SELECT serial FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
+    if have:
+        raise ApiError(f"This set already has a {pname} ({have['serial']}). Remove it first to change it.")
+    c.execute("UPDATE units SET set_id=?, updated_at=?, updated_by=? WHERE id=?", (sid, now(), w, u["id"]))
+    log(c, w, "Packed into shipping set", ss["set_no"], u["product"], u["serial"])
+    changed()
+    return jsonify({**set_detail(c, sid), "added": {"product": u["product"], "serial": u["serial"], "name": pname}})
+
+
+@app.delete("/api/sets/<int:sid>/units/<int:uid>")
+def set_remove_unit(sid, uid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = get_open_set(c, sid)
+    u = c.execute("SELECT * FROM units WHERE id=? AND set_id=?", (uid, sid)).fetchone()
+    if not u:
+        raise ApiError("That unit is not in this set.")
+    c.execute("UPDATE units SET set_id=NULL, updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
+    log(c, w, "Removed from shipping set", ss["set_no"], u["product"], u["serial"])
+    changed()
+    return jsonify(set_detail(c, sid))
+
+
+@app.post("/api/sets/<int:sid>/ship")
+def ship_set(sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = get_open_set(c, sid)
+    ref = (d.get("ship_ref") or "").strip()
+    if not ref:
+        raise ApiError("Please enter the DO / invoice number.")
+    products = c.execute("SELECT code, name FROM products ORDER BY sort").fetchall()
+    have = {u["product"]: u for u in ss["units"]}
+    missing = [p["name"] for p in products if p["code"] not in have]
+    if missing:
+        raise ApiError("The set is not complete. Missing: " + ", ".join(missing) + ".")
+    bad = [f"{u['serial']} ({u['status']})" for u in ss["units"] if u["status"] != "Completed" or u["state"] != "active"]
+    if bad:
+        raise ApiError("These units are no longer Completed: " + ", ".join(bad) + ".")
+    t = now()
+    for u in ss["units"]:
+        c.execute("UPDATE units SET state='shipped', ship_ref=?, shipped_at=?, updated_at=?, updated_by=? WHERE id=?",
+                  (ref, t, t, w, u["id"]))
+        refresh_unit(c, u["id"])
+        log(c, w, "Shipped", f"set {ss['set_no']}, ref {ref}", u["product"], u["serial"])
+    c.execute("UPDATE ship_sets SET status='Shipped', ship_ref=?, shipped_by=?, shipped_at=? WHERE id=?", (ref, w, t, sid))
+    log(c, w, "Shipping set shipped", f"{ss['set_no']}, ref {ref}")
+    changed()
+    return jsonify(set_detail(c, sid))
 
 
 # ---------------------------------------------------------------- routes: log / excel

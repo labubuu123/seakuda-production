@@ -225,7 +225,7 @@ async function showDashboard() {
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
       ${kpi('Completed today', sum(p => p.completed_today), `${sum(p => p.created_today)} new units started today`, IC.check, '#059669', '#e3f6ee')}
       ${kpi('Failed / on hold', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
-      ${kpi('Ready to ship', sum(p => p.in_set ? c(p, 'Completed') : 0), `${sum(p => c(p, 'Shipped'))} shipped in total`, IC.trend, '#0d9488', '#dcf3f1')}
+      ${kpi('Ready to ship', sum(p => p.in_set ? c(p, 'Completed') : 0), 'Completed, waiting to ship', IC.trend, '#0d9488', '#dcf3f1')}
     </div>
     <div class="dash-cols">
       <div class="prod-grid">${P.map(prodCard).join('')}</div>
@@ -431,7 +431,7 @@ function renderDrawer() {
     'On Hold': ['amber', IC.alert, 'This unit is ON HOLD. Press “Resume” to continue work.'],
     'Scrapped': ['gray', IC.x, 'This unit is SCRAPPED. Records are locked.'],
     'Shipped': ['teal', IC.box, `Shipped ${fmtT(u.shipped_at)}${u.ship_ref ? ' · Ref: ' + esc(u.ship_ref) : ''}. Records are locked.`],
-    'Completed': ['green', IC.check, `All steps done and passed · completed ${fmtT(u.completed_at)}. Ready to ship.`],
+    'Completed': ['green', IC.check, `All steps done and passed · completed ${fmtT(u.completed_at)}.${(S.meta?.products.find(p => p.code === u.product) || {}).in_set ? ' Ready to ship.' : ''}`],
   }[u.status];
   const q = S.queue;
   $('#drawer').innerHTML = `

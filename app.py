@@ -962,6 +962,14 @@ def list_sets():
     return jsonify([set_detail(c, r["id"]) for r in c.execute(q, (st,) if st else ())])
 
 
+def clean_set_name(c, name, sid=None):
+    """A set name typed by a worker: trimmed, at most 60 characters, not used by another set."""
+    name = " ".join((name or "").split())[:60]
+    if name and c.execute("SELECT 1 FROM ship_sets WHERE set_no=? COLLATE NOCASE AND id IS NOT ?", (name, sid)).fetchone():
+        raise ApiError(f"There is already a set named '{name}'. Please use another name.")
+    return name
+
+
 @app.post("/api/sets")
 def create_set():
     d = body()
@@ -971,7 +979,7 @@ def create_set():
     n = c.execute("SELECT COUNT(*) FROM ship_sets WHERE set_no LIKE ?", (prefix + "%",)).fetchone()[0] + 1
     while c.execute("SELECT 1 FROM ship_sets WHERE set_no=?", (f"{prefix}{n:02d}",)).fetchone():
         n += 1
-    set_no = f"{prefix}{n:02d}"
+    set_no = clean_set_name(c, d.get("name")) or f"{prefix}{n:02d}"
     cur = c.execute("INSERT INTO ship_sets(set_no, remark, created_by, created_at) VALUES(?,?,?,?)",
                     (set_no, (d.get("remark") or "").strip(), w, now()))
     log(c, w, "Set created", set_no)
@@ -990,6 +998,14 @@ def edit_set(sid):
     w = need_worker(d)
     c = db()
     ss = set_detail(c, sid)
+    if "name" in d:
+        name = clean_set_name(c, d["name"], sid)
+        if not name:
+            raise ApiError("Please enter a name for the set.")
+        if name != ss["set_no"]:
+            c.execute("UPDATE ship_sets SET set_no=? WHERE id=?", (name, sid))
+            log(c, w, "Set renamed", f"{ss['set_no']} → {name}")
+            changed()
     if "remark" in d:
         c.execute("UPDATE ship_sets SET remark=? WHERE id=?", ((d["remark"] or "").strip(), sid))
         log(c, w, "Set edited", f"{ss['set_no']}: remark")

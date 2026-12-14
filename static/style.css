@@ -771,3 +771,5 @@ body{line-height:1.5}
   .sf-i button{width:44px}
 }
 .step-files.empty{display:flex;justify-content:flex-start}
+.set-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;word-break:break-word}
+.set-title .btn{color:var(--ink3)}

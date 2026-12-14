@@ -125,7 +125,7 @@ def build(conn, path, ts):
         ser = {r["product"]: r["serial"] for r in conn.execute("SELECT product, serial FROM units WHERE set_id=?", (ss["id"],))}
         data.append((ss["set_no"], ss["status"], ss["ship_ref"]) + tuple(ser.get(p["code"], "") for p in set_products)
                     + (ss["created_by"], ss["created_at"], ss["shipped_by"], ss["shipped_at"], ss["remark"]))
-    _table(sh, ["Set No.", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
+    _table(sh, ["Set Name", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
            + ["Created By", "Created At", "Shipped By", "Shipped At", "Remark"], data,
            [18, 10, 16] + [22] * len(set_products) + [13, 19, 13, 19, 24])
 

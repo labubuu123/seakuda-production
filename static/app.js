@@ -826,7 +826,7 @@ async function showSet(id) {
   const P = setProducts();
   const open = set.status === 'Packing', full = set.units.length === P.length;
   view().innerHTML = `
-    <div class="page-h"><div><a class="small" href="#/shipping">← All sets</a><h1 class="ser" style="font-size:24px">${esc(set.set_no)}</h1>
+    <div class="page-h"><div><a class="small" href="#/shipping">← All sets</a><h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
       <p>${open ? `${set.units.length} of ${P.length} products packed` : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
       <div class="sp"></div>
       ${open ? `<button class="btn ghost" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
@@ -1062,7 +1062,9 @@ const ACT = {
   queuePrev: () => queueStep(-1),
   newSet: async () => {
     if (!requireWorker()) return;
-    const set = await api('/api/sets', { method: 'POST', body: {} });
+    const name = await ask({ title: 'New set', input: { label: 'Set name (optional)', placeholder: 'Leave empty for an automatic number, e.g. SET-' + new Date().toISOString().slice(2, 10).replace(/-/g, '') + '-01' }, okText: 'Create set' });
+    if (name === null) return;
+    const set = await api('/api/sets', { method: 'POST', body: { name } });
     toast(`Set ${set.set_no} created`); location.hash = '#/shipping/' + set.id;
   },
   setAddTyped: async () => { const i = $('#setIn'); const v = i.value.trim(); if (!v) return; i.value = ''; try { await setAdd({ serial: v }); } catch (e) { } },
@@ -1079,6 +1081,12 @@ const ACT = {
     const u = S.set.units.find(x => x.id === +el.dataset.id);
     if (!requireWorker() || !await ask({ title: `Remove ${esc(u.serial)} from this set?`, message: 'The unit goes back to “Ready”.', okText: 'Remove' })) return;
     await api(`/api/sets/${S.set.id}/units/${u.id}`, { method: 'DELETE', body: {} }); showSet(S.set.id);
+  },
+  renameSet: async () => {
+    if (!requireWorker()) return;
+    const r = await ask({ title: 'Rename set', input: { label: 'Set name', value: S.set.set_no }, okText: 'Save', required: true });
+    if (r === null || !r.trim() || r.trim() === S.set.set_no) return;
+    await api('/api/sets/' + S.set.id, { method: 'PATCH', body: { name: r } }); toast('Set renamed'); showSet(S.set.id);
   },
   setRemark: async () => {
     if (!requireWorker()) return;

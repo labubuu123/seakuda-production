@@ -1012,12 +1012,14 @@ def delete_set(sid):
 
 @app.get("/api/sets/available")
 def set_available():
-    """Completed units of a product that are not packed in any set yet."""
+    """Units of a product (any status, not scrapped / shipped) that are not packed in any set yet.
+    Completed units are listed first."""
     c = db()
     return jsonify(rows(c.execute(
-        """SELECT id, product, serial, completed_at FROM units
-           WHERE product=? AND status='Completed' AND state='active' AND set_id IS NULL
-           ORDER BY completed_at DESC, serial LIMIT 500""", (request.args.get("product", ""),))))
+        """SELECT id, product, serial, status, completed_at, updated_at FROM units
+           WHERE product=? AND state='active' AND set_id IS NULL
+           ORDER BY status='Completed' DESC, COALESCE(completed_at, updated_at) DESC, serial LIMIT 500""",
+        (request.args.get("product", ""),))))
 
 
 @app.post("/api/sets/<int:sid>/units")
@@ -1040,8 +1042,8 @@ def set_add_unit(sid):
         raise ApiError(f"{pname} {u['serial']} is already in set {other['set_no'] if other else '?'}.")
     if not c.execute("SELECT in_set FROM products WHERE code=?", (u["product"],)).fetchone()["in_set"]:
         raise ApiError(f"{pname} {u['serial']} is not part of a shipping set (it is a record only).")
-    if u["state"] != "active" or u["status"] != "Completed":
-        raise ApiError(f"{pname} {u['serial']} is {u['status']}. Only Completed units can be packed for shipping.")
+    if u["state"] != "active":
+        raise ApiError(f"{pname} {u['serial']} is {u['status']} and cannot be packed.")
     have = c.execute("SELECT serial FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
     if have:
         raise ApiError(f"This set already has a {pname} ({have['serial']}). Remove it first to change it.")
@@ -1080,9 +1082,9 @@ def ship_set(sid):
     missing = [p["name"] for p in products if p["code"] not in have]
     if missing:
         raise ApiError("The set is not complete. Missing: " + ", ".join(missing) + ".")
-    bad = [f"{u['serial']} ({u['status']})" for u in ss["units"] if u["status"] != "Completed" or u["state"] != "active"]
+    bad = [f"{u['serial']} ({u['status']})" for u in ss["units"] if u["state"] != "active"]
     if bad:
-        raise ApiError("These units are no longer Completed: " + ", ".join(bad) + ".")
+        raise ApiError("These units cannot be shipped: " + ", ".join(bad) + ".")
     t = now()
     for u in ss["units"]:
         c.execute("UPDATE units SET state='shipped', ship_ref=?, shipped_at=?, updated_at=?, updated_by=? WHERE id=?",

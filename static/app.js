@@ -840,7 +840,7 @@ async function showSet(id) {
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
       return `<div class="card slot ${u ? 'filled' : ''}">
-        <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${u ? '<span class="pill st-Completed">Packed</span>' : '<span class="pill st-New">Missing</span>'}</div>
+        <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${u ? (u.status === 'Completed' ? '<span class="pill st-Completed">Packed</span>' : `<span class="pill st-${u.status.replace(/ /g, '')}" title="Packed, but not all steps are completed">Packed · ${esc(u.status)}</span>`) : '<span class="pill st-New">Missing</span>'}</div>
         ${u ? `<div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>`
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm cam-only" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
@@ -858,10 +858,10 @@ async function setAdd(body) {
 async function setPick(code) {
   const list = await api('/api/sets/available?product=' + code);
   modal({
-    title: `Choose ${esc(prodName(code))}`, sub: 'Completed units that are not in any set yet.',
+    title: `Choose ${esc(prodName(code))}`, sub: 'Units that are not in any set yet. Completed units are listed first.',
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
-      <div class="pick-list">${list.map(u => `<button class="pick-i" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b><span class="small muted">completed ${fmtT(u.completed_at)}</span></button>`).join('')}</div>`
-      : `<div class="empty" style="padding:20px">No completed ${esc(prodName(code))} units are ready.</div>`,
+      <div class="pick-list">${list.map(u => `<button class="pick-i" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b><span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></button>`).join('')}</div>`
+      : `<div class="empty" style="padding:20px">No ${esc(prodName(code))} units are available.</div>`,
     foot: `<button class="btn" onclick="closeModal()">Close</button>`,
     onOpen: m => { const q = $('#pkQ', m); if (q) { if (!isTouch()) q.focus(); q.oninput = () => m.querySelectorAll('.pick-i').forEach(b => b.hidden = !b.dataset.s.includes(q.value.trim().toLowerCase())); } },
   });

@@ -21,7 +21,7 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
    - *Pass/Fail* steps → press **PASS** or **FAIL**
    - *Text* steps → enter or scan a value (e.g. battery serial fitted inside a UPS, firmware version)
 4. **Failed?** The unit turns red. Fix the problem and press **Retest**. The attempt count is kept, and first-pass yield is calculated from it.
-5. **Completed** units can be **Marked shipped** with a DO/invoice number. Units can also be put **On hold** or **Scrapped**, with a reason.
+5. Units are shipped by packing them into a **shipping set** (Shipping page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
 
 ## Process & Tests page
 Add, rename, reorder, disable steps and set measurement limits for each product. Units already completed keep the steps they were completed with. Units still in production pick up new steps.
@@ -51,7 +51,7 @@ At the end, one Battery + one UPS + one LCD + one Cradle are packed together and
 **BUB** (the backup battery that sits inside the UPS) is a record only: it has its own process steps and Excel sheet, but it is not part of shipping sets.
 - Open **Shipping sets** (left menu on a PC, or **More** on a phone) and press **New shipping set**.
 - Fill each product slot by scanning or typing any serial number (Seakuda puts it in the right slot), by **Choose from list**, or on a phone with **Scan all** (scan the four QR codes one after another).
-- Only **Completed** units can be packed, and each unit can be in only one set.
+- Any unit can be packed, whatever its progress (except scrapped or shipped ones). Each unit can be in only one set. Units that are not Completed show their status in the set.
 - When all four are in, press **Ship this set** and enter the DO / invoice number. All four units become *Shipped* and are locked.
 - The Excel file has a **Shipping Sets** sheet, one row per set with each product's serial number.
 

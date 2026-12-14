@@ -571,15 +571,37 @@ function beep() {
     o.start(); o.stop(a.currentTime + 0.09);
   } catch (e) { }
 }
+// ---- QR reading on the phone itself (jsQR): nothing has to be uploaded, so slow internet doesn't matter
+// Reads a canvas: the whole picture first, then the middle at full detail (small labels).
+function readQRLocal(canvas) {
+  if (!window.jsQR) return null;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const W = canvas.width, H = canvas.height;
+  const tryArea = (x, y, w, h) => {
+    const img = ctx.getImageData(x, y, w, h);
+    const r = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+    return r && r.data ? r.data.trim() : null;
+  };
+  return tryArea(0, 0, W, H) || tryArea(Math.round(W * .2), Math.round(H * .2), Math.round(W * .6), Math.round(H * .6));
+}
+function drawToCanvas(src, w, h, maxSide) {
+  const sc = Math.min(1, maxSide / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+  c.getContext('2d', { willReadFrequently: true }).drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
 // Opens the phone's own camera app (proper autofocus); the QR code is read from the photo.
-async function shrinkPhoto(file) {
-  // big phone photos: resize to 1600 px before upload (faster over the internet)
+// Returns { text } if read on the phone, else { blob } small enough to send over a slow connection.
+async function preparePhoto(file) {
   const bmp = await createImageBitmap(file);
-  const sc = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
-  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  if (bmp.close) bmp.close();
-  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob failed')), 'image/jpeg', 0.9));
+  try {
+    for (const side of [1600, 1000]) {
+      const t = readQRLocal(drawToCanvas(bmp, bmp.width, bmp.height, side));
+      if (t) return { text: t };
+    }
+    const c = drawToCanvas(bmp, bmp.width, bmp.height, 1200); // ~150 KB
+    return { blob: await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob failed')), 'image/jpeg', 0.8)) };
+  } finally { if (bmp.close) bmp.close(); }
 }
 function photoScan(onCode) {
   const inp = document.createElement('input');
@@ -590,14 +612,16 @@ function photoScan(onCode) {
     const f = inp.files[0]; inp.remove(); if (!f) return;
     scanReport('photo', `${f.type || '?'} ${Math.round(f.size / 1024)} KB`);
     scanStatus('Reading QR code…');
-    let blob = f;
+    let blob = f, text = null;
     try {
-      const small = await withTimeout(shrinkPhoto(f), 10000, null);
-      if (small) blob = small; else scanReport('shrink', 'timed out, sending original');
-    } catch (e) { scanReport('shrink', 'failed: ' + e.message + ', sending original'); }
+      const p = await withTimeout(preparePhoto(f), 12000, null);
+      if (!p) scanReport('prepare', 'timed out, sending original');
+      else if (p.text) { text = p.text; scanReport('found-on-phone', text); }
+      else blob = p.blob;
+    } catch (e) { scanReport('prepare', 'failed: ' + e.message + ', sending original'); }
     try {
-      const t = await decodeBlob(blob);
-      if (t) { scanStatus(); beep(); scanReport('found', t); onCode(t); }
+      if (!text) { scanReport('upload', `${Math.round(blob.size / 1024)} KB, phone reader ${window.jsQR ? 'found nothing' : 'missing'}`); text = await decodeBlob(blob); }
+      if (text) { scanStatus(); beep(); scanReport('found', text); onCode(text); }
       else { scanReport('nocode', `${Math.round(blob.size / 1024)} KB sent`); scanStatus('No QR code found in the photo. Take it again a little closer, with the QR code sharp and in the middle.', 'err'); }
     } catch (e) { scanReport('error', e.message); if (e.message !== 'login') scanStatus(e.message, 'err'); }
   };
@@ -680,8 +704,8 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
     const sc = Math.min(1, 1280 / Math.max(vid.videoWidth, vid.videoHeight));
     canvas.width = Math.round(vid.videoWidth * sc); canvas.height = Math.round(vid.videoHeight * sc);
     canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.85));
-    return blob ? decodeBlob(blob) : null;
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.75));
+    return blob ? decodeBlob(blob, 15000) : null;
   };
   const loop = async () => {
     if (!CAM.on) return;
@@ -693,15 +717,17 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
           try { const r = await detector.detect(vid); text = r.length ? r[0].rawValue : null; }
           catch (e) { detector = null; }
         }
-        // the Seakuda reader always checks too (every frame without a detector, every 3rd with one)
-        if (!text && CAM.on && (!detector || n % 3 === 0)) text = await serverRead();
+        // read on the phone itself (no upload) when the jsQR reader is available
+        if (!text && window.jsQR) text = readQRLocal(drawToCanvas(vid, vid.videoWidth, vid.videoHeight, 1280));
+        // otherwise the Seakuda program reads it (slower: the picture has to be sent)
+        if (!text && !window.jsQR && CAM.on && (!detector || n % 3 === 0)) text = await serverRead();
         errs = 0;
         if (text && CAM.on) hit(text);
       } catch (e) {
         if (++errs >= 3 && CAM.on) msg.textContent = 'Reader problem: ' + (e.message || 'no connection') + ' — still trying…';
       }
     }
-    if (CAM.on) CAM.timer = setTimeout(loop, detector ? 120 : 150);
+    if (CAM.on) CAM.timer = setTimeout(loop, (detector || window.jsQR) ? 100 : 150);
   };
   // Start the loop straight away (it waits for the video itself). Waiting for a "video ready"
   // event could miss it on real phones, so scanning never started.

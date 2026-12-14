@@ -117,7 +117,7 @@ def build(conn, path, ts):
             sh.auto_filter.ref = f"A1:{get_column_letter(len(heads))}{len(units) + 1}"
 
     # ---- Shipping sets (one row per set, one column per product's serial number)
-    sh = wb.create_sheet("Shipping Sets")
+    sh = wb.create_sheet("Sets")
     set_products = [p for p in products if p["in_set"]]
     sets = conn.execute("SELECT * FROM ship_sets ORDER BY id DESC").fetchall()
     data = []

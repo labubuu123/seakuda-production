@@ -21,7 +21,7 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
    - *Pass/Fail* steps → press **PASS** or **FAIL**
    - *Text* steps → enter or scan a value (e.g. battery serial fitted inside a UPS, firmware version)
 4. **Failed?** The unit turns red. Fix the problem and press **Retest**. The attempt count is kept, and first-pass yield is calculated from it.
-5. Units are shipped by packing them into a **shipping set** (Shipping page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
+5. Units are shipped by packing them into a **set** (Sets page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
 
 ## Process & Tests page
 Add, rename, reorder, disable steps and set measurement limits for each product. Units already completed keep the steps they were completed with. Units still in production pick up new steps.
@@ -46,14 +46,14 @@ Allow Python through Windows Firewall when asked.
 
 The first time each phone opens the https address, the browser warns that the connection is "not private". That's expected, because the app uses its own certificate. Tap **Advanced → Proceed** (Chrome) or **Show details → visit this website** (iPhone). Then allow the camera when asked.
 
-## Shipping sets (final stage)
+## Sets (final stage)
 At the end, one Battery + one UPS + one LCD + one Cradle are packed together and shipped as a **set**.
-**BUB** (the backup battery that sits inside the UPS) is a record only: it has its own process steps and Excel sheet, but it is not part of shipping sets.
-- Open **Shipping sets** (left menu on a PC, or **More** on a phone) and press **New shipping set**.
+**BUB** (the backup battery that sits inside the UPS) is a record only: it has its own process steps and Excel sheet, but it is not part of sets.
+- Open **Sets** (left menu on a PC, or **More** on a phone) and press **New set**.
 - Fill each product slot by scanning or typing any serial number (Seakuda puts it in the right slot), by **Choose from list**, or on a phone with **Scan all** (scan the four QR codes one after another).
 - Any unit can be packed, whatever its progress (except scrapped or shipped ones). Each unit can be in only one set. Units that are not Completed show their status in the set.
 - When all four are in, press **Ship this set** and enter the DO / invoice number. All four units become *Shipped* and are locked.
-- The Excel file has a **Shipping Sets** sheet, one row per set with each product's serial number.
+- The Excel file has a **Sets** sheet, one row per set with each product's serial number.
 
 ## Attaching files to a step
 Every process step has **Attach file**. Any file type is allowed: photos, PDF, Excel, Word, and so on. The limit is 50 MB per file, and you can pick several files at once.

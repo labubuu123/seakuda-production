@@ -126,7 +126,7 @@ function renderNav() {
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
-    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Shipping sets') +
+    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
@@ -140,7 +140,7 @@ function renderTabbar(page) {
     t(page === 'dashboard', '#/dashboard', IC.home, 'Summary') +
     t(page === 'product', prodHref, IC.box, 'Products') +
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
-    t(page === 'shipping', '#/shipping', IC.ship, 'Shipping') +
+    t(page === 'shipping', '#/shipping', IC.ship, 'Sets') +
     `<button class="tb ${['sequences', 'settings', 'log'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
@@ -222,7 +222,7 @@ async function showDashboard() {
   const kpi = (lab, n, sub, icon, col, bg, act = '') => `<div class="card kpi ${act ? 'click' : ''}" ${act}><div class="kic" style="background:${bg};color:${col}">${icon}</div><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `
     <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Shipping</a><button class="btn pri" data-act="newUnits">${IC.plus}New units</button></div>
+      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a><button class="btn pri" data-act="newUnits">${IC.plus}New units</button></div>
     <div class="kpis">
       ${kpi('Total units', sum(p => p.total), 'All products, all time', IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
@@ -459,7 +459,7 @@ function renderDrawer() {
     </div>
     <div class="dr-body">
       ${banner ? `<div class="banner ${banner[0]}">${banner[1]}<span>${banner[2]}</span></div>` : ''}
-      ${uset ? `<div class="banner teal">${IC.ship}<span>${uset.status === 'Packing' ? 'Packed in' : 'Shipped in'} shipping set <a href="#/shipping/${uset.id}"><b>${esc(uset.set_no)}</b></a></span></div>` : ''}
+      ${uset ? `<div class="banner teal">${IC.ship}<span>${uset.status === 'Packing' ? 'Packed in' : 'Shipped in'} set <a href="#/shipping/${uset.id}"><b>${esc(uset.set_no)}</b></a></span></div>` : ''}
       ${S.drawerTab === 'steps'
         ? `<div class="steps">${steps.map((s, i) => stepCard(s, i, u, locked)).join('')}</div>`
         : `<div class="card"><div class="card-b hist">${history.map(h => `<div class="hist-i"><div class="t">${esc(h.ts)}<br><b style="color:var(--ink)">${esc(h.worker)}</b></div><div><b>${esc(h.action)}</b><div class="muted">${esc(h.detail)}</div></div></div>`).join('') || '<div class="empty">No history</div>'}</div></div>`}
@@ -806,14 +806,14 @@ async function showShipping() {
   const [packing, shipped] = await Promise.all([api('/api/sets?status=Packing'), api('/api/sets?status=Shipped')]);
   const nP = setProducts().length;
   view().innerHTML = `
-    <div class="page-h"><div><h1>Shipping sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together and shipped as a set.</p></div>
-      <div class="sp"></div><button class="btn pri lg" data-act="newSet">${IC.plus}New shipping set</button></div>
+    <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together and shipped as a set.</p></div>
+      <div class="sp"></div><button class="btn pri lg" data-act="newSet">${IC.plus}New set</button></div>
     <h3 class="sec-h">Packing now <span class="c">${packing.length}</span></h3>
     <div class="ss-grid">${packing.map(set => `<a class="card ss-card" href="#/shipping/${set.id}">
         <div class="row"><b class="ser">${esc(set.set_no)}</b><span class="grow"></span><span class="pill ${set.units.length === nP ? 'st-Completed' : 'st-InProgress'}">${set.units.length}/${nP} packed</span></div>
         <div class="ss-slots">${setSlots(set)}</div>
         <div class="small muted">Started ${fmtT(set.created_at)} by ${esc(set.created_by)}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`).join('')
-      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New shipping set”, then scan or choose one serial number of each product.</p></div>`}</div>
+      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>
     <h3 class="sec-h">Shipped <span class="c">${shipped.length}</span></h3>
     <div class="card"><div class="tbl-wrap">${shipped.length ? `<table class="t"><thead><tr><th>Set</th><th>DO / Invoice</th>${setProducts().map(p => `<th>${esc(p.name)}</th>`).join('')}<th>Shipped</th><th>By</th></tr></thead><tbody>
       ${shipped.map(set => `<tr onclick="location.hash='#/shipping/${set.id}'"><td class="ser">${esc(set.set_no)}</td><td><b>${esc(set.ship_ref)}</b></td>
@@ -826,23 +826,23 @@ async function showSet(id) {
   const P = setProducts();
   const open = set.status === 'Packing', full = set.units.length === P.length;
   view().innerHTML = `
-    <div class="page-h"><div><a class="small" href="#/shipping">← All shipping sets</a><h1 class="ser" style="font-size:24px">${esc(set.set_no)}</h1>
+    <div class="page-h"><div><a class="small" href="#/shipping">← All sets</a><h1 class="ser" style="font-size:24px">${esc(set.set_no)}</h1>
       <p>${open ? `${set.units.length} of ${P.length} products packed` : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
       <div class="sp"></div>
       ${open ? `<button class="btn ghost" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
       <button class="btn" data-act="setRemark">${IC.edit}Remark</button>
       ${open ? `<button class="btn ok lg" data-act="shipSet" ${full ? '' : 'disabled title="Pack one of every product first"'}>${IC.ship}Ship this set</button>` : ''}</div>
     ${open ? `<div class="card set-scan"><div class="card-b">
-      <label class="f">Scan or type any serial number — Seakuda puts it in the right product slot</label>
+      <label class="f">Scan the QR on each Battery, UPS, LCD and Cradle (or type the serial) — Seakuda puts each one in the right slot</label>
       <div class="row"><div class="search grow">${IC.search}<input class="inp" id="setIn" placeholder="Serial number" autocomplete="off"></div>
         <button class="btn pri" data-act="setAddTyped">Add</button>
-        <button class="btn pri cam-only" data-act="setCam">${IC.cam}Scan all</button></div></div></div>` : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
+        <button class="btn pri" data-act="setCam">${IC.cam}Scan QR codes</button></div></div></div>` : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
       return `<div class="card slot ${u ? 'filled' : ''}">
         <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${u ? (u.status === 'Completed' ? '<span class="pill st-Completed">Packed</span>' : `<span class="pill st-${u.status.replace(/ /g, '')}" title="Packed, but not all steps are completed">Packed · ${esc(u.status)}</span>`) : '<span class="pill st-New">Missing</span>'}</div>
         ${u ? `<div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>`
-          : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm cam-only" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan</button></div>` : '<div class="muted small">—</div>'}
+          : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;
   const inp = $('#setIn');
@@ -1070,11 +1070,11 @@ const ACT = {
   setPickUnit: async el => { closeModal(); try { await setAdd({ unit_id: +el.dataset.id }); } catch (e) { } },
   setCam: () => {
     if (!requireWorker()) return;
-    cameraScan({ title: 'Scan each product', continuous: true, onCode: t => setAdd({ serial: t }).then(() => {
+    cameraScan({ title: `Scan each product's QR (${setProducts().map(p => p.name).join(', ')})`, continuous: true, onCode: t => setAdd({ serial: t }).then(() => {
       if (S.set.units.length === setProducts().length) { stopCamera(); toast('All products packed — ready'); }
     }).catch(() => { }) });
   },
-  setCamOne: el => { if (!requireWorker()) return; cameraScan({ title: 'Scan ' + prodName(el.dataset.p), onCode: t => setAdd({ serial: t }).catch(() => { }) }); },
+  setCamOne: el => { if (!requireWorker()) return; cameraScan({ title: 'Scan the ' + prodName(el.dataset.p) + ' QR', onCode: t => setAdd({ serial: t, product: el.dataset.p }).catch(() => { }) }); },
   setRemove: async el => {
     const u = S.set.units.find(x => x.id === +el.dataset.id);
     if (!requireWorker() || !await ask({ title: `Remove ${esc(u.serial)} from this set?`, message: 'The unit goes back to “Ready”.', okText: 'Remove' })) return;

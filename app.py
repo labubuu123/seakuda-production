@@ -688,11 +688,11 @@ def edit_unit(uid):
         if st == "hold":  # "Put on hold" was removed; units already on hold can still be resumed
             raise ApiError("Putting units on hold is no longer used.")
         if st == "shipped":  # shipping is done only through a shipping set (Shipping page)
-            raise ApiError("Units are shipped through a shipping set (Shipping page).")
+            raise ApiError("Units are shipped through a set (Sets page).")
         if u["set_id"]:
             ss = c.execute("SELECT set_no, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
             if ss and ss["status"] == "Packing":
-                raise ApiError(f"This unit is packed in shipping set {ss['set_no']}. Ship or change the set instead.")
+                raise ApiError(f"This unit is packed in set {ss['set_no']}. Ship or change the set instead.")
         c.execute("UPDATE units SET state=?, shipped_at=? WHERE id=?",
                   (st, now() if st == "shipped" else None, uid))
         changes.append(f"state: {u['state']} -> {st}" + (f" ({d.get('reason')})" if d.get("reason") else ""))
@@ -942,7 +942,7 @@ def delete_file(fid):
 def set_detail(c, sid):
     ss = c.execute("SELECT * FROM ship_sets WHERE id=?", (sid,)).fetchone()
     if not ss:
-        raise ApiError("Shipping set not found.", 404)
+        raise ApiError("Set not found.", 404)
     units = rows(c.execute("SELECT id, product, serial, status, state FROM units WHERE set_id=? ORDER BY product", (sid,)))
     return {**dict(ss), "units": units}
 
@@ -974,7 +974,7 @@ def create_set():
     set_no = f"{prefix}{n:02d}"
     cur = c.execute("INSERT INTO ship_sets(set_no, remark, created_by, created_at) VALUES(?,?,?,?)",
                     (set_no, (d.get("remark") or "").strip(), w, now()))
-    log(c, w, "Shipping set created", set_no)
+    log(c, w, "Set created", set_no)
     changed()
     return jsonify(set_detail(c, cur.lastrowid))
 
@@ -992,7 +992,7 @@ def edit_set(sid):
     ss = set_detail(c, sid)
     if "remark" in d:
         c.execute("UPDATE ship_sets SET remark=? WHERE id=?", ((d["remark"] or "").strip(), sid))
-        log(c, w, "Shipping set edited", f"{ss['set_no']}: remark")
+        log(c, w, "Set edited", f"{ss['set_no']}: remark")
         changed()
     return jsonify(set_detail(c, sid))
 
@@ -1005,7 +1005,7 @@ def delete_set(sid):
     ss = get_open_set(c, sid)
     c.execute("UPDATE units SET set_id=NULL WHERE set_id=?", (sid,))
     c.execute("DELETE FROM ship_sets WHERE id=?", (sid,))
-    log(c, w, "Shipping set deleted", ss["set_no"])
+    log(c, w, "Set deleted", ss["set_no"])
     changed()
     return jsonify({"ok": True})
 
@@ -1035,20 +1035,23 @@ def set_add_unit(sid):
     if not u:
         raise ApiError(f"Serial number '{(d.get('serial') or '').strip()}' is not registered.")
     pname = c.execute("SELECT name FROM products WHERE code=?", (u["product"],)).fetchone()["name"]
+    if d.get("product") and d["product"] != u["product"]:  # scanned from a product slot: must be that product
+        want = c.execute("SELECT name FROM products WHERE code=?", (d["product"],)).fetchone()
+        raise ApiError(f"{u['serial']} is a {pname}, not a {want['name'] if want else d['product']}.")
     if u["set_id"] == sid:
         return jsonify({**set_detail(c, sid), "added": None, "message": f"{pname} {u['serial']} is already in this set."})
     if u["set_id"]:
         other = c.execute("SELECT set_no FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
         raise ApiError(f"{pname} {u['serial']} is already in set {other['set_no'] if other else '?'}.")
     if not c.execute("SELECT in_set FROM products WHERE code=?", (u["product"],)).fetchone()["in_set"]:
-        raise ApiError(f"{pname} {u['serial']} is not part of a shipping set (it is a record only).")
+        raise ApiError(f"{pname} {u['serial']} is not part of a set (it is a record only).")
     if u["state"] != "active":
         raise ApiError(f"{pname} {u['serial']} is {u['status']} and cannot be packed.")
     have = c.execute("SELECT serial FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
     if have:
         raise ApiError(f"This set already has a {pname} ({have['serial']}). Remove it first to change it.")
     c.execute("UPDATE units SET set_id=?, updated_at=?, updated_by=? WHERE id=?", (sid, now(), w, u["id"]))
-    log(c, w, "Packed into shipping set", ss["set_no"], u["product"], u["serial"])
+    log(c, w, "Packed into set", ss["set_no"], u["product"], u["serial"])
     changed()
     return jsonify({**set_detail(c, sid), "added": {"product": u["product"], "serial": u["serial"], "name": pname}})
 
@@ -1063,7 +1066,7 @@ def set_remove_unit(sid, uid):
     if not u:
         raise ApiError("That unit is not in this set.")
     c.execute("UPDATE units SET set_id=NULL, updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
-    log(c, w, "Removed from shipping set", ss["set_no"], u["product"], u["serial"])
+    log(c, w, "Removed from set", ss["set_no"], u["product"], u["serial"])
     changed()
     return jsonify(set_detail(c, sid))
 
@@ -1092,7 +1095,7 @@ def ship_set(sid):
         refresh_unit(c, u["id"])
         log(c, w, "Shipped", f"set {ss['set_no']}, ref {ref}", u["product"], u["serial"])
     c.execute("UPDATE ship_sets SET status='Shipped', ship_ref=?, shipped_by=?, shipped_at=? WHERE id=?", (ref, w, t, sid))
-    log(c, w, "Shipping set shipped", f"{ss['set_no']}, ref {ref}")
+    log(c, w, "Set shipped", f"{ss['set_no']}, ref {ref}")
     changed()
     return jsonify(set_detail(c, sid))
 

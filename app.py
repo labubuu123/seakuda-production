@@ -1265,14 +1265,17 @@ def delete_set(sid):
 
 @app.get("/api/sets/available")
 def set_available():
-    """Units of a product (not failed / scrapped / shipped) that are not packed in any set yet.
-    Completed units are listed first."""
+    """Units of a product (not failed / scrapped / shipped). Units not in any set come first (Completed
+    first); units already packed in another set are listed after them with that set's name, so the
+    worker is warned instead of not finding them."""
     c = db()
     return jsonify(rows(c.execute(
-        """SELECT id, product, serial, status, completed_at, updated_at FROM units
-           WHERE product=? AND state='active' AND status!='Failed' AND set_id IS NULL
-           ORDER BY status='Completed' DESC, COALESCE(completed_at, updated_at) DESC, serial LIMIT 500""",
-        (request.args.get("product", ""),))))
+        """SELECT u.id, u.product, u.serial, u.status, u.completed_at, u.updated_at,
+                  ss.id AS in_set_id, ss.set_no AS in_set_no
+           FROM units u LEFT JOIN ship_sets ss ON ss.id = u.set_id
+           WHERE u.product=? AND u.state='active' AND u.status!='Failed'
+           ORDER BY u.set_id IS NOT NULL, u.status='Completed' DESC, COALESCE(u.completed_at, u.updated_at) DESC, u.serial
+           LIMIT 800""", (request.args.get("product", ""),))))
 
 
 @app.post("/api/sets/<int:sid>/units")

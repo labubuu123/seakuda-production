@@ -849,10 +849,13 @@ async function anStep(id) {
 
 // ------------------------------------------------------------------ shipping sets (final stage: all products packed together)
 const setProducts = () => (S.meta?.products || []).filter(p => p.in_set);
-function setSlots(set) { // one line per product: name + serial (or Missing)
+// a long serial: the common start is faded, the last 6 digits (what people compare) stand out
+const serTail = sn => sn.length > 8 ? `<span class="sn"><span class="sn-h">${esc(sn.slice(0, -6))}</span><b>${esc(sn.slice(-6))}</b></span>` : `<span class="sn"><b>${esc(sn)}</b></span>`;
+function setSlots(set) { // one line per product: icon + serial (or Missing)
   return setProducts().map(p => {
-    const u = set.units.find(x => x.product === p.code);
-    return `<div class="ss-line ${u ? 'on' : ''}"><i style="background:${prod(p.code).color}"></i><span class="pn">${esc(p.name)}</span>${u ? `<b class="ser">${esc(u.serial)}</b>${u.status === 'Failed' ? '<span class="pill st-Failed">Failed</span>' : ''}` : '<span class="miss">Missing</span>'}</div>`;
+    const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
+    return `<div class="ss-line ${u ? 'on' : 'off'}"><span class="ss-ic" style="${u ? `background:${pc.color}` : ''}" title="${esc(p.name)}">${pc.icon}</span><span class="pn">${esc(p.name)}</span>
+      ${u ? serTail(u.serial) + (u.status === 'Failed' ? '<span class="pill st-Failed">Failed</span>' : '') : '<span class="miss">Not packed</span>'}</div>`;
   }).join('');
 }
 async function showShipping() {
@@ -861,13 +864,23 @@ async function showShipping() {
   view().innerHTML = `
     <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
       <div class="sp"></div><button class="btn pri lg" data-act="newSet">${IC.plus}New set</button></div>
-    <h3 class="sec-h">Packing now <span class="c">${packing.length}</span></h3>
-    <div class="ss-grid">${packing.map(set => `<a class="card ss-card" href="#/shipping/${set.id}">
-        <div class="row"><b class="ser">${esc(set.set_no)}</b><span class="grow"></span><span class="pill ${set.units.length === nP ? 'st-Completed' : 'st-InProgress'}">${set.units.length}/${nP} packed</span></div>
-        ${set.serial ? `<div class="small"><span class="muted">Serial</span> <b class="ser">${esc(set.serial)}</b></div>` : ''}
+    <div class="ss-top"><h3 class="sec-h">Sets <span class="c">${packing.length}</span>
+        <span class="ss-sum"><b>${packing.filter(x => x.units.length >= nP).length}</b> complete · <b>${packing.filter(x => x.units.length < nP).length}</b> still packing</span></h3>
+      ${packing.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
+    <div class="ss-grid">${packing.map(set => {
+      const n = set.units.length, done = n >= nP;
+      const hay = [set.set_no, set.serial || '', ...set.units.map(u => u.serial)].join(' ').toLowerCase();
+      return `<a class="card ss-card ${done ? 'done' : ''}" href="#/shipping/${set.id}" data-s="${esc(hay)}">
+        <div class="ss-head"><div class="grow"><b class="ss-name">${esc(set.set_no)}</b>${set.serial ? `<div class="ss-sub">Serial ${serTail(set.serial)}</div>` : ''}</div>
+          <span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span></div>
+        <div class="ss-prog">${setProducts().map(p => `<i class="${set.units.some(u => u.product === p.code) ? 'on' : ''}"></i>`).join('')}</div>
         <div class="ss-slots">${setSlots(set)}</div>
-        <div class="small muted">Started ${fmtT(set.created_at)} by ${esc(set.created_by)}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`).join('')
-      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>`;
+        <div class="ss-foot">${fmtT(set.created_at)} · ${esc(set.created_by)}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
+    }).join('')
+      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>
+    <div class="empty small" id="ssNone" hidden>No set has that serial number or name.</div>`;
+  const q = $('#ssQ');
+  if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); let k = 0; document.querySelectorAll('.ss-card').forEach(c => { c.hidden = !!v && !c.dataset.s.includes(v); k += !c.hidden; }); $('#ssNone').hidden = k > 0; };
 
 }
 async function showSet(id) {
@@ -1020,11 +1033,14 @@ async function setAdd(body) {
   return r;
 }
 async function setPick(code) {
-  const list = await api('/api/sets/available?product=' + code);
+  const all = await api('/api/sets/available?product=' + code);
+  const list = all.filter(u => u.in_set_id !== S.set.id); // not the ones already in this set
+  const free = list.filter(u => !u.in_set_id).length;
   modal({
-    title: `Choose ${esc(prodName(code))}`, sub: 'Units that are not in any set yet (failed units are not listed). Completed units are listed first.',
+    title: `Choose ${esc(prodName(code))}`, sub: `${free} not in any set yet (Completed first). Units already in another set are marked in orange. Failed units are not listed.`,
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
-      <div class="pick-list">${list.map(u => `<button class="pick-i" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b><span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></button>`).join('')}</div>`
+      <div class="pick-list">${list.map(u => `<button class="pick-i ${u.in_set_id ? 'taken' : ''}" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b>
+        <span class="row" style="gap:6px">${u.in_set_id ? `<span class="pill in-set">In ${esc(u.in_set_no)}</span>` : ''}<span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></span></button>`).join('')}</div>`
       : `<div class="empty" style="padding:20px">No ${esc(prodName(code))} units are available.</div>`,
     foot: `<button class="btn" onclick="closeModal()">Close</button>`,
     onOpen: m => { const q = $('#pkQ', m); if (q) { if (!isTouch()) q.focus(); q.oninput = () => m.querySelectorAll('.pick-i').forEach(b => b.hidden = !b.dataset.s.includes(q.value.trim().toLowerCase())); } },

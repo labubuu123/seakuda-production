@@ -858,3 +858,40 @@ body{line-height:1.5}
 .ss-line .ser{font-size:12.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ss-line .miss{color:var(--ink3);font-style:italic}
 .ss-line .pill{font-size:10.5px;padding:1px 7px}
+.pick-i.taken{background:#fffaf5;border-color:#fed7aa}
+.pick-i.taken .ser{color:var(--ink3)}
+.pill.in-set{background:#fff1e6;color:#c2410c}
+
+/* ---- Sets list, calmer cards */
+.ss-top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+.ss-top .sec-h{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ss-sum{font-size:12.5px;font-weight:500;color:var(--ink3);margin-left:6px}
+.ss-sum b{color:var(--ink2)}
+.ss-find{width:min(380px,100%)}
+.ss-grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.ss-card{display:flex;flex-direction:column;gap:12px;color:var(--ink);text-decoration:none}
+.ss-card[hidden]{display:none}
+.ss-head{display:flex;align-items:flex-start;gap:10px}
+.ss-name{font-size:15px;letter-spacing:.01em}
+.ss-sub{font-size:11.5px;color:var(--ink3);margin-top:2px}
+.ss-state{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:#b45309;background:#fff7e8;border-radius:99px;padding:3px 10px;white-space:nowrap}
+.ss-state.ok{color:#047857;background:var(--green-s)}
+.ss-state .ic{width:13px;height:13px}
+.ss-prog{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.ss-prog i{height:4px;border-radius:2px;background:#e8ecf2}
+.ss-prog i.on{background:#10b981}
+.ss-card:not(.done) .ss-prog i.on{background:#3b82f6}
+.ss-card .ss-slots{gap:7px}
+.ss-line{gap:10px;font-size:13px}
+.ss-ic{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;background:#e8ecf2;flex:none}
+.ss-ic svg{width:13px;height:13px;color:#fff;stroke:#fff}
+.ss-line.off .ss-ic svg{stroke:#9aa5b8;color:#9aa5b8}
+.ss-line .pn{width:48px;font-size:12px;font-weight:500;color:var(--ink3)}
+.sn{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;letter-spacing:.01em}
+.sn-h{color:#a3acbb}
+.sn b{color:var(--ink);font-weight:700}
+.ss-line .miss{color:#b45309;font-size:12px;font-weight:500}
+.ss-foot{font-size:11.5px;color:var(--ink3);display:flex;align-items:center;gap:4px;border-top:1px solid var(--line2);padding-top:10px;margin-top:2px}
+.ss-foot .ic{width:12px;height:12px}
+@media (max-width:700px){.ss-find{width:100%}.ss-grid{grid-template-columns:1fr}}
+.ss-line .pn{width:54px;white-space:nowrap}

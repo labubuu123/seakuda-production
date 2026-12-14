@@ -1063,12 +1063,12 @@ def delete_set(sid):
 
 @app.get("/api/sets/available")
 def set_available():
-    """Units of a product (any status, not scrapped / shipped) that are not packed in any set yet.
+    """Units of a product (not failed / scrapped / shipped) that are not packed in any set yet.
     Completed units are listed first."""
     c = db()
     return jsonify(rows(c.execute(
         """SELECT id, product, serial, status, completed_at, updated_at FROM units
-           WHERE product=? AND state='active' AND set_id IS NULL
+           WHERE product=? AND state='active' AND status!='Failed' AND set_id IS NULL
            ORDER BY status='Completed' DESC, COALESCE(completed_at, updated_at) DESC, serial LIMIT 500""",
         (request.args.get("product", ""),))))
 
@@ -1100,6 +1100,9 @@ def set_add_unit(sid):
         raise ApiError(f"{pname} {u['serial']} is not part of a set (it is a record only).")
     if u["state"] != "active":
         raise ApiError(f"{pname} {u['serial']} is {u['status']} and cannot be packed.")
+    if u["status"] == "Failed":
+        raise ApiError(f"{pname} {u['serial']} FAILED at {u['fail_step'] or 'a step'}. Failed units cannot be added to a set - "
+                       "fix it and pass the retest first.")
     have = c.execute("SELECT serial FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
     if have:
         raise ApiError(f"This set already has a {pname} ({have['serial']}). Remove it first to change it.")

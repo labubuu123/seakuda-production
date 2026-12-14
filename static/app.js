@@ -871,7 +871,7 @@ async function setAdd(body) {
 async function setPick(code) {
   const list = await api('/api/sets/available?product=' + code);
   modal({
-    title: `Choose ${esc(prodName(code))}`, sub: 'Units that are not in any set yet. Completed units are listed first.',
+    title: `Choose ${esc(prodName(code))}`, sub: 'Units that are not in any set yet (failed units are not listed). Completed units are listed first.',
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
       <div class="pick-list">${list.map(u => `<button class="pick-i" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b><span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></button>`).join('')}</div>`
       : `<div class="empty" style="padding:20px">No ${esc(prodName(code))} units are available.</div>`,

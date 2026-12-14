@@ -51,7 +51,7 @@ At the end, one Battery + one UPS + one LCD + one Cradle are packed together and
 **BUB** (the backup battery that sits inside the UPS) is a record only: it has its own process steps and Excel sheet, but it is not part of sets.
 - Open **Sets** (left menu on a PC, or **More** on a phone) and press **New set**.
 - Fill each product slot by scanning or typing any serial number (Seakuda puts it in the right slot), by **Choose from list**, or on a phone with **Scan all** (scan the four QR codes one after another).
-- Any unit can be packed, whatever its progress (except scrapped or shipped ones). Each unit can be in only one set. Units that are not Completed show their status in the set.
+- Any unit can be packed, whatever its progress, except **Failed**, scrapped or shipped ones. Each unit can be in only one set. Units that are not Completed show their status in the set.
 - When all four are in, press **Ship this set** and enter the DO / invoice number. All four units become *Shipped* and are locked.
 - The Excel file has a **Sets** sheet, one row per set with each product's serial number.
 

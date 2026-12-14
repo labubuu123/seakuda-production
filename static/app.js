@@ -278,7 +278,7 @@ function prodSwitch(code) {
 async function showProduct(code) {
   const pc = prod(code);
   S.lastProduct = code;
-  if (!S.summary) S.summary = await api('/api/summary');
+  S.summary = await api('/api/summary'); // always fresh, so the status counts match the list
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
   const stepName = S.list.step ? (ps.steps.find(s => String(s.id) === String(S.list.step)) || {}).name : '';
   view().innerHTML = `
@@ -318,7 +318,7 @@ async function loadUnits(code) {
       const col = u.status === 'Failed' ? 'var(--red)' : u.status === 'Completed' || u.status === 'Shipped' ? 'var(--green)' : prod(code).color;
       return `<tr data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}</td>
         <td class="c-st">${pill(u.status)}</td><td class="c-prog"><div class="prog"><div class="bar"><i style="width:${pct}%;background:${col}"></i></div><span>${u.done_count}/${u.total_count}</span></div></td>
-        <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>` : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
+        <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>${u.fail_remark || u.fail_value ? `<div class="fail-rmk">${u.fail_value ? `<b>${esc(u.fail_value)}</b>${u.fail_remark ? ' · ' : ''}` : ''}${u.fail_remark ? '“' + esc(u.fail_remark) + '”' : ''}</div>` : ''}` : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
         <td class="small c-upd"><div>${esc(u.updated_by || u.created_by)}</div><div class="faint">${fmtT(u.updated_at || u.created_at)}</div></td></tr>`;
     }).join('')}</tbody></table>`;
 }

@@ -635,7 +635,12 @@ def list_units():
         where.append("id IN (SELECT unit_id FROM records WHERE step_id=? AND result='FAIL')"); args.append(request.args["failed_at"])
     order = UNIT_SORTS.get(request.args.get("sort"), UNIT_SORTS["updated"])
     limit = min(int(request.args.get("limit", 500)), 5000)
-    sql = f"SELECT * FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
+    # for failed units: the remark (and measured value) written when the step failed
+    fail_cols = """, (SELECT r.remark FROM records r JOIN steps s ON s.id=r.step_id WHERE r.unit_id=units.id
+                     AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_remark,
+                    (SELECT r.value FROM records r JOIN steps s ON s.id=r.step_id WHERE r.unit_id=units.id
+                     AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_value"""
+    sql = f"SELECT *{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
     return jsonify(rows(c.execute(sql, args)))
 
 

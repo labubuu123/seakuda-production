@@ -872,7 +872,7 @@ async function showShipping() {
       const hay = [set.set_no, set.serial || '', ...set.units.map(u => u.serial)].join(' ').toLowerCase();
       return `<a class="card ss-card ${done ? 'done' : ''}" href="#/shipping/${set.id}" data-s="${esc(hay)}">
         <div class="ss-head"><div class="grow"><b class="ss-name">${esc(set.set_no)}</b>${set.serial ? `<div class="ss-sub">Serial ${serTail(set.serial)}</div>` : ''}</div>
-          <span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span></div>
+          ${(set.serial_check || {}).mismatch ? `<span class="ss-state bad" title="A cycle test file tested a different serial number">${IC.alert}Serial mismatch</span>` : `<span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span>`}</div>
         <div class="ss-prog">${setProducts().map(p => `<i class="${set.units.some(u => u.product === p.code) ? 'on' : ''}"></i>`).join('')}</div>
         <div class="ss-slots">${setSlots(set)}</div>
         <div class="ss-foot">${fmtT(set.created_at)} · ${esc(set.created_by)}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
@@ -910,6 +910,17 @@ async function showSet(id) {
 }
 // Files attached to a set (cycle test results, usually CSV) + SOC chart
 const isCsv = f => /\.csv$/i.test(f.name);
+// serials recorded in the cycle test files vs. the units packed in the set
+function serialCheck(set) {
+  const sc = set.serial_check || { files: [], mismatch: 0 };
+  if (!sc.files.length) return '';
+  const bad = [];
+  sc.files.forEach(f => f.checks.filter(k => k.state === 'mismatch').forEach(k => bad.push({ f, k })));
+  const chips = f => f.checks.map(k => `<span class="sc-chip ${k.state}" title="${esc(prodName(k.product))} tested: ${esc(k.tested.join(', '))}">${k.state === 'ok' ? IC.check : IC.alert}${esc(prodName(k.product))} ${k.state === 'ok' ? 'matches' : k.state === 'missing' ? 'not packed yet' : 'different'}</span>`).join('');
+  return `${bad.length ? `<div class="sc-warn">${IC.alert}<div><b>Serial number mismatch</b>${bad.map(({ f, k }) => `<div>${esc(f.name)} tested ${esc(prodName(k.product))} <b class="ser">${esc(k.tested[0])}</b>, but this set has <b class="ser">${esc(k.packed)}</b>.${k.where ? (k.where.set_no ? ` That unit is in ${esc(k.where.set_no)}.` : ' That unit is in the system but not in a set.') : ' That serial is not in the system.'}</div>`).join('')}
+      <small>Check the labels: either the wrong unit was tested, or the wrong unit is packed.</small></div></div>` : ''}
+    <div class="sc-list">${sc.files.map(f => `<div class="sc-row"><span class="sc-f">${esc(f.name)}</span>${chips(f)}</div>`).join('')}</div>`;
+}
 function setFilesCard(set) {
   const files = set.files || [], nCsv = files.filter(isCsv).length;
   return `<div class="card set-files"><div class="card-b">
@@ -922,6 +933,7 @@ function setFilesCard(set) {
         <span class="sf-n"><span>${esc(f.name)}</span><small>${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
         <button data-act="setDelFile" data-id="${f.id}" title="Remove file" aria-label="Remove ${esc(f.name)}">${IC.x}</button></div>`;
     }).join('')}</div>` : '<div class="muted small">No files yet. Attach the cycle test result (CSV) here, then press SOC chart.</div>'}
+    ${serialCheck(set)}
   </div></div>`;
 }
 // upload files with a progress label on the button; resolves with the server's JSON

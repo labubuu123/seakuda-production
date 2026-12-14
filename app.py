@@ -1063,18 +1063,30 @@ def delete_set_file(fid):
     return jsonify(set_detail(c, f["set_id"]))
 
 
+# serial-number columns in the cycle test CSV -> the product they belong to
+CSV_SERIAL_COLS = {"mb_sn": "BATTERY", "ups_sn": "UPS"}
+SOC_CACHE_VERSION = 2
+
+
 def read_soc_csv(path, max_points=2000):
     """SOC over time from a cycle-test CSV (columns Date/Time and MB_SOC).
     Rows where no battery was read (MB_SN empty or all zeros) are left out."""
     import csv
+    from collections import Counter
     pts, skipped = [], 0
+    seen = {code: Counter() for code in CSV_SERIAL_COLS.values()}
     with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
         rd = csv.DictReader(fh)
         cols = {k.strip().lower(): k for k in (rd.fieldnames or [])}
+        sn_cols = {cols[k]: code for k, code in CSV_SERIAL_COLS.items() if k in cols}
         tcol, scol, sncol, mcol = cols.get("date/time"), cols.get("mb_soc"), cols.get("mb_sn"), cols.get("mode")
         if not tcol or not scol:
             raise ApiError("This file has no 'Date/Time' and 'MB_SOC' columns, so no SOC chart can be made from it.")
         for r in rd:
+            for col, code in sn_cols.items():
+                v = (r.get(col) or "").strip()
+                if v and v.strip("0"):
+                    seen[code][v] += 1
             sn = (r.get(sncol) or "").strip() if sncol else "x"
             if sncol and (not sn or not sn.strip("0")):
                 skipped += 1
@@ -1094,23 +1106,76 @@ def read_soc_csv(path, max_points=2000):
     if keep[-1] is not pts[-1]:
         keep.append(pts[-1])
     return {"start": t0.strftime("%Y-%m-%d %H:%M:%S"), "end": pts[-1][0].strftime("%Y-%m-%d %H:%M:%S"),
-            "readings": len(pts), "skipped": skipped,
+            "readings": len(pts), "skipped": skipped, "v": SOC_CACHE_VERSION,
+            "serials": {code: [sn for sn, _ in c.most_common()] for code, c in seen.items() if c},
             "points": [[int((t - t0).total_seconds()), soc, m] for t, soc, m in keep]}
 
 
 @app.get("/api/setfiles/<int:fid>/soc")
 def set_file_soc(fid):
     f = set_file_row(db(), fid)
+    return jsonify({"id": f["id"], "name": f["name"], **cycle_data(f)})
+
+
+def cycle_data(f):
+    """Parsed cycle test CSV (SOC points + serials tested), cached next to the file."""
     path = os.path.join(FILES, f"set-{f['set_id']}", f["stored"])
     cache = path + ".soc.json"
     if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(path):
         with open(cache, encoding="utf-8") as fh:
             d = json.load(fh)
-    else:
-        d = read_soc_csv(path)
-        with open(cache, "w", encoding="utf-8") as fh:
-            json.dump(d, fh)
-    return jsonify({"id": f["id"], "name": f["name"], **d})
+        if d.get("v") == SOC_CACHE_VERSION:
+            return d
+    d = read_soc_csv(path)
+    with open(cache, "w", encoding="utf-8") as fh:
+        json.dump(d, fh)
+    return d
+
+
+def warm_cycle_cache():
+    """Read every attached cycle test CSV once at start, so the Sets page opens fast."""
+    conn = connect()
+    try:
+        for f in conn.execute("SELECT * FROM set_files").fetchall():
+            if is_csv_name(f["name"]):
+                try:
+                    cycle_data(f)
+                except Exception:
+                    pass
+    finally:
+        conn.close()
+
+
+def is_csv_name(name):
+    return name.lower().endswith(".csv")
+
+
+def set_serial_check(c, sid, units, files):
+    """Compare the serials recorded in each cycle test CSV with the units packed in the set."""
+    in_set = {u["product"]: u["serial"] for u in units}
+    out, problems = [], 0
+    for f in files:
+        if not is_csv_name(f["name"]):
+            continue
+        row = c.execute("SELECT * FROM set_files WHERE id=?", (f["id"],)).fetchone()
+        try:
+            serials = cycle_data(row).get("serials") or {}
+        except Exception:
+            continue  # not a cycle test file
+        checks = []
+        for code, found in serials.items():
+            packed = in_set.get(code)
+            state = "ok" if packed in found else ("missing" if not packed else "mismatch")
+            where = None
+            if state != "ok":
+                hit = c.execute("""SELECT u.product, ss.id AS set_id, ss.set_no FROM units u LEFT JOIN ship_sets ss ON ss.id=u.set_id
+                                   WHERE u.serial=?""", (found[0],)).fetchone()
+                where = dict(hit) if hit else None
+                problems += state == "mismatch"
+            checks.append({"product": code, "tested": found, "packed": packed, "state": state, "where": where})
+        if checks:
+            out.append({"file_id": f["id"], "name": f["name"], "checks": checks})
+    return {"files": out, "mismatch": problems}
 
 
 # ---------------------------------------------------------------- analysis: where do units fail?
@@ -1254,7 +1319,7 @@ def set_detail(c, sid):
         raise ApiError("Set not found.", 404)
     units = rows(c.execute("SELECT id, product, serial, status, state FROM units WHERE set_id=? ORDER BY product", (sid,)))
     files = rows(c.execute("SELECT id, name, size, mime, uploaded_by, uploaded_at FROM set_files WHERE set_id=? ORDER BY id", (sid,)))
-    return {**dict(ss), "units": units, "files": files}
+    return {**dict(ss), "units": units, "files": files, "serial_check": set_serial_check(c, sid, units, files)}
 
 
 def get_open_set(c, sid):
@@ -1496,6 +1561,23 @@ def backup_run():
 
 
 # ---------------------------------------------------------------- camera barcode / QR decoding
+_QR = None
+
+
+def qr_formats(zxingcpp):
+    """QR + Micro QR. New zxing-cpp wants a tuple (the old 'a | b' form warns); older versions need 'a | b'."""
+    global _QR
+    if _QR is None:
+        from PIL import Image
+        both = (zxingcpp.BarcodeFormat.QRCode, zxingcpp.BarcodeFormat.MicroQRCode)
+        try:
+            zxingcpp.read_barcodes(Image.new("L", (8, 8), 255), formats=both)
+            _QR = both
+        except TypeError:
+            _QR = zxingcpp.BarcodeFormat.QRCode | zxingcpp.BarcodeFormat.MicroQRCode
+    return _QR
+
+
 SCAN_LOG = []  # last 30 camera reads, to see why a phone can't scan
 SCAN_LOG_FILE = os.path.join(DATA, "scan_log.txt")
 
@@ -1566,7 +1648,7 @@ def decode_image():
         w, h = img.size  # centre crop at full detail (where people aim)
         tries.append(img.crop((w // 6, h // 6, w - w // 6, h - h // 6)))
     # Labels carry a QR code (full serial) and a shorter 1D barcode: read the QR code only.
-    QR = zxingcpp.BarcodeFormat.QRCode | zxingcpp.BarcodeFormat.MicroQRCode
+    QR = qr_formats(zxingcpp)
     w, h = img.size
     if max(img.size) <= 1280:  # live camera frame: also try the middle, where people aim
         tries.append(img.crop((w // 5, h // 5, w - w // 5, h - h // 5)))
@@ -1676,6 +1758,7 @@ if __name__ == "__main__":
     ensure_password(force="--reset-password" in os.sys.argv)
     excel.start()
     offsite.start()
+    threading.Thread(target=warm_cycle_cache, daemon=True).start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
     url = f"http://127.0.0.1:{port}"

@@ -485,7 +485,7 @@ const fmtSize = b => b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + 
 const FTYPE = { pdf: '#dc2626', xls: '#16a34a', xlsx: '#16a34a', csv: '#16a34a', doc: '#2563eb', docx: '#2563eb', ppt: '#ea580c', pptx: '#ea580c', zip: '#64748b', rar: '#64748b', txt: '#475569' };
 function stepFiles(s, locked) {
   const files = s.files || [];
-  if (!files.length) return locked ? '' : `<div class="step-files empty"><button class="att-add" data-act="attachFile" data-id="${s.step_id}">${IC.clip}Attach file</button></div>`;
+  if (!files.length) return locked ? '' : `<div class="step-files sf-none"><button class="att-add" data-act="attachFile" data-id="${s.step_id}">${IC.clip}Attach file</button></div>`;
   return `<div class="step-files"><div class="sf-h"><span>${IC.clip}Attachments <b>${files.length}</b></span>
       ${locked ? '' : `<button class="att-add" data-act="attachFile" data-id="${s.step_id}">${IC.plus}Add</button>`}</div>
     <div class="sf-list">${files.map(f => {

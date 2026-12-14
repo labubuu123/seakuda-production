@@ -735,7 +735,7 @@ body{line-height:1.5}
 
 /* ---- files attached to a process step */
 .step-files{margin-top:14px}
-.step-files.empty{margin-top:10px}
+.step-files.sf-none{margin-top:10px}
 .att-add{display:inline-flex;align-items:center;gap:6px;border:0;background:none;color:var(--blue);font-weight:600;font-size:13px;cursor:pointer;padding:6px 8px;margin-left:-8px;border-radius:8px}
 .att-add:hover{background:var(--blue-s)}
 .att-add .ic{width:15px;height:15px}
@@ -760,7 +760,7 @@ body{line-height:1.5}
 .sf-i button .ic{width:15px;height:15px}
 @media (max-width:700px){
   .step-files{margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}
-  .step-files.empty{border:0;padding:0;margin-top:6px}
+  .step-files.sf-none{border:0;padding:0;margin-top:6px}
   .att-add{padding:10px 8px;font-size:14px}
   .sf-h{padding-bottom:4px}
   .sf-h .att-add{padding:8px 12px;background:var(--blue-s);border-radius:99px}
@@ -770,7 +770,7 @@ body{line-height:1.5}
   .sf-n span{font-size:13.5px}
   .sf-i button{width:44px}
 }
-.step-files.empty{display:flex;justify-content:flex-start}
+.step-files.sf-none{display:flex;justify-content:flex-start}
 .set-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;word-break:break-word}
 .set-title .btn{color:var(--ink3)}
 .set-serial .card-b{display:flex;align-items:center;gap:12px;flex-wrap:wrap}

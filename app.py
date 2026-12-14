@@ -450,7 +450,24 @@ def ensure_password(force=False):
 
 @app.get("/")
 def index():
-    return send_from_directory(app.static_folder, "index.html")
+    # version tags on app.js / style.css so phones always load the newest code after an update
+    with open(os.path.join(app.static_folder, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    for name in ("app.js", "style.css", "vendor/jsQR.js"):
+        v = int(os.path.getmtime(os.path.join(app.static_folder, name)))
+        html = html.replace(f'/static/{name}"', f'/static/{name}?v={v}"')
+    r = app.response_class(html, mimetype="text/html")
+    r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
+@app.after_request
+def no_stale_code(resp):
+    # pages and code: browsers must check for a newer version every time (cheap "not modified" answer if unchanged)
+    p = request.path
+    if p == "/" or p == "/login" or p.endswith((".js", ".css", ".html")):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.get("/download/excel")
@@ -557,6 +574,8 @@ def list_units():
         where.append("(serial LIKE ? OR remark LIKE ?)"); args += [q] * 2
     if request.args.get("step"):
         where.append("next_step_id=?"); args.append(request.args["step"])
+    if request.args.get("failed_at"):  # units with a FAIL result on this step
+        where.append("id IN (SELECT unit_id FROM records WHERE step_id=? AND result='FAIL')"); args.append(request.args["failed_at"])
     order = UNIT_SORTS.get(request.args.get("sort"), UNIT_SORTS["updated"])
     limit = min(int(request.args.get("limit", 500)), 5000)
     sql = f"SELECT * FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"

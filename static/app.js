@@ -23,7 +23,7 @@ const fmtN = v => v === null ? '' : (Math.round(v * 1000) / 1000).toString();
 const STATUSES = ['New', 'In Progress', 'Failed', 'On Hold', 'Completed', 'Shipped', 'Scrapped'];
 const ST_COLOR = { 'New': '#94a3b8', 'In Progress': '#2563eb', 'Failed': '#dc2626', 'On Hold': '#d97706', 'Completed': '#059669', 'Shipped': '#0d9488', 'Scrapped': '#cbd5e1' };
 const PROD = {
-  BATTERY: { color: '#10b981', icon: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 11v2M7 10v4M11 10v4"/></svg>' },
+  BATTERY: { color: '#10b981', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M15.2 9V5a1.4 1.4 0 0 0-1.4-1.4H6.6" stroke-width="2.6"/><path d="M15.2 3.6V2.2" stroke-width="2"/><path d="M8.6 9.6 16.6 7.8v13.4a1.3 1.3 0 0 1-1.3 1.3H9.9a1.3 1.3 0 0 1-1.3-1.3z" fill="#fff" stroke-width="1.3"/><rect x="10.3" y="11.6" width="2.8" height="7.4" rx="1.4" fill="#0f5132" stroke="none"/><rect x="11.05" y="13" width="1.3" height="4.6" rx=".5" fill="#4ade80" stroke="none"/></svg>' },
   UPS: { color: '#6366f1', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>' },
   LCD: { color: '#0ea5e9', icon: '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>' },
   CRADLE: { color: '#f59e0b', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 15h16l-2 5H6zM8 15V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v9M11 8h2"/></svg>' },
@@ -127,7 +127,7 @@ function renderNav() {
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
 }
-// Phone bottom tab bar: Summary · Products · [Scan] · Activity · More
+// Phone bottom tab bar: Summary · Products · [Scan] · Shipping · More
 function renderTabbar(page) {
   const first = (S.meta?.products || [])[0];
   const prodHref = '#/product/' + (S.lastProduct || (first ? first.code : 'BATTERY'));
@@ -136,8 +136,8 @@ function renderTabbar(page) {
     t(page === 'dashboard', '#/dashboard', IC.home, 'Summary') +
     t(page === 'product', prodHref, IC.box, 'Products') +
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
-    t(page === 'log', '#/log', IC.log, 'Activity') +
-    `<button class="tb ${['sequences', 'settings', 'shipping'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    t(page === 'shipping', '#/shipping', IC.ship, 'Shipping') +
+    `<button class="tb ${['sequences', 'settings', 'log'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -148,7 +148,7 @@ function moreMenu() {
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
-      ${row('', IC.ship, 'Shipping sets', 'Pack all products together and ship', '#/shipping')}
+      ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
       ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
       ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
@@ -218,7 +218,7 @@ async function showDashboard() {
   const kpi = (lab, n, sub, icon, col, bg, act = '') => `<div class="card kpi ${act ? 'click' : ''}" ${act}><div class="kic" style="background:${bg};color:${col}">${icon}</div><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `
     <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn" href="#/shipping">${IC.ship}Shipping</a><button class="btn pri" data-act="newUnits">${IC.plus}New units</button></div>
+      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Shipping</a><button class="btn pri" data-act="newUnits">${IC.plus}New units</button></div>
     <div class="kpis">
       ${kpi('Total units', sum(p => p.total), 'All products, all time', IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
@@ -249,7 +249,7 @@ function prodCard(p) {
     </div>
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>waiting</span></div>
     <div class="pipe">${p.steps.map((s, i) => `<div class="pipe-row" data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Click to see units waiting here">
-        <span class="n">${i + 1}</span><span class="nm">${esc(s.name)}${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-s="Failed" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span>
+        <span class="n">${i + 1}</span><span class="nm">${esc(s.name)}${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
@@ -384,6 +384,15 @@ function newUnits(code, presetSerial) {
 // ------------------------------------------------------------------ unit drawer
 async function openUnit(id, keepQueue = false) {
   showUnit(await api('/api/units/' + id), keepQueue);
+}
+// Slide the unit page in at once after a scan; it fills in when the details arrive
+function showUnitLoading(serial) {
+  S.queue = null; S.unitId = null;
+  $('#drawer').innerHTML = `<div class="dr-head"><div class="dr-top"><div class="ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="24" fill="none" stroke="#eef1f6" stroke-width="6"/></svg><b></b></div>
+    <div class="grow"><div class="small muted">Opening…</div><h2>${esc(serial)}</h2></div>
+    <button class="btn icon ghost" data-act="closeDrawer" title="Close">${IC.x}</button></div></div>
+    <div class="dr-body"><div class="loading-steps">${'<i></i>'.repeat(4)}</div></div>`;
+  $('#drawerWrap').classList.add('open');
 }
 function showUnit(d, keepQueue = false) {
   if (!keepQueue) S.queue = null;
@@ -647,8 +656,8 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
   $('#camClose', w).onclick = stopCamera;
   if (continuous) $('#camDone', w).onclick = stopCamera;
   try {
-    // ask for the highest resolution the phone offers (more detail on small QR codes)
-    CAM.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    // Full HD: enough detail for the QR code inside the square, and light enough for the phone to read fast
+    CAM.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
   } catch (e) {
     stopCamera();
     toast(e.name === 'NotAllowedError' ? 'Camera permission was blocked. Allow the camera for this site in the browser settings.' : 'Cannot open the camera: ' + (e.message || e.name), 'err');
@@ -697,13 +706,15 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
   const squareInVideo = () => {
     const VW = vid.videoWidth, VH = vid.videoHeight, vr = view.getBoundingClientRect(), br = box.getBoundingClientRect();
     const scale = Math.max(vr.width / VW, vr.height / VH); // object-fit: cover
-    const side = Math.min(VW, VH, Math.round(br.width * 1.4 / scale));
+    const side = Math.min(VW, VH, Math.round(br.width * 1.15 / scale)); // the square plus a small margin
     return { x: Math.round((VW - side) / 2), y: Math.round((VH - side) / 2), side };
   };
-  let inflight = false, lastSent = 0, n = 0, blurrySince = 0;
+  let inflight = false, lastSent = 0, n = 0, blurrySince = 0, firstAt = 0, busyMs = 0;
+  const t0 = performance.now();
   const loop = async () => {
     if (!CAM.on) return;
     if (vid.readyState >= 2 && vid.videoWidth) {
+      const f0 = performance.now(); if (!firstAt) { firstAt = f0; st.msToFirstFrame = Math.round(f0 - t0); }
       n++; st.frames = n; st.res = `${vid.videoWidth}x${vid.videoHeight}`;
       let text = null;
       try {
@@ -713,38 +724,39 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
         crop.getContext('2d', { willReadFrequently: true }).drawImage(vid, q.x, q.y, q.side, q.side, 0, 0, cs, cs);
         if (detector) { try { const r = await detector.detect(vid); text = r.length ? r[0].rawValue : null; } catch (e) { detector = null; } }
         if (!text) text = jsqrRead(crop);
-        if (!text && n % 3 === 1 && window.jsQR) { // enlarged + sharpened copy for slightly blurry codes
-          const s2 = Math.min(720, Math.round(cs * 1.6)); up.width = up.height = s2;
-          up.getContext('2d', { willReadFrequently: true }).drawImage(crop, 0, 0, s2, s2);
+        if (!text && n % 4 === 2 && window.jsQR) { // sharpened copy for slightly blurry codes
+          up.width = up.height = cs;
+          up.getContext('2d', { willReadFrequently: true }).drawImage(crop, 0, 0);
           text = jsqrRead(sharpen(up));
         }
-        if (n % 4 === 0) { // blur warning: iPhones can't focus closer than ~15-20 cm
+        if (n % 6 === 0) { // blur warning: iPhones can't focus closer than ~15-20 cm
           const sh = sharpness(crop); if (st.sharp.length < 40) st.sharp.push(Math.round(sh * 100) / 100);
           if (sh < 0.17) { blurrySince = blurrySince || Date.now(); if (Date.now() - blurrySince > 1200 && !st.found) msg.textContent = 'Picture is blurry — move the phone a little further away'; }
           else if (blurrySince) { blurrySince = 0; msg.textContent = 'Looking for the QR code…'; }
         }
-        if (!text && n % 3 === 0) { // whole picture too, in case the QR code is outside the square
-          const sc = Math.min(1, 960 / Math.max(vid.videoWidth, vid.videoHeight));
+        if (!text && n % 8 === 5) { // whole picture now and then, in case the QR code is outside the square
+          const sc = Math.min(1, 640 / Math.max(vid.videoWidth, vid.videoHeight));
           full.width = Math.round(vid.videoWidth * sc); full.height = Math.round(vid.videoHeight * sc);
           full.getContext('2d', { willReadFrequently: true }).drawImage(vid, 0, 0, full.width, full.height);
           text = jsqrRead(full);
         }
-        if (text) return hit(text), CAM.on && (CAM.timer = setTimeout(loop, 150));
-        // laptop reader: send only the square (small), one at a time
-        if (!inflight && Date.now() - lastSent > 350) {
+        busyMs += performance.now() - f0; st.avgFrameMs = Math.round(busyMs / n);
+        if (text) { st.msToFound = Math.round(performance.now() - t0); return hit(text), CAM.on && (CAM.timer = setTimeout(loop, 150)); }
+        // laptop reader: only after 1.5 s without luck on the phone (so it never slows a quick scan), one small picture at a time
+        if (!inflight && performance.now() - firstAt > 1500 && Date.now() - lastSent > 400) {
           inflight = true; lastSent = Date.now(); st.sent++;
-          const us = Math.min(cs, 800); const upc = document.createElement('canvas'); upc.width = upc.height = us;
+          const us = Math.min(cs, 480); const upc = document.createElement('canvas'); upc.width = upc.height = us;
           upc.getContext('2d').drawImage(crop, 0, 0, us, us);
           upc.toBlob(b => {
             if (!b) { inflight = false; return; }
             decodeBlob(b, 8000).then(t => { st.laptopOk++; if (t) hit(t); })
               .catch(e => { st.laptopErr++; if (st.laptopErr === 5 && !st.found && CAM.on) msg.textContent = 'Slow connection to Seakuda — keep the QR code steady in the square…'; })
               .finally(() => { inflight = false; });
-          }, 'image/jpeg', 0.75);
+          }, 'image/jpeg', 0.7);
         }
       } catch (e) { /* keep trying */ }
     }
-    if (CAM.on) CAM.timer = setTimeout(loop, 110);
+    if (CAM.on) CAM.timer = setTimeout(loop, 40);
   };
   loop();
 }
@@ -752,12 +764,18 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
 // ------------------------------------------------------------------ scanner / global search
 async function scan(serial) {
   serial = serial.trim(); if (!serial) return;
+  const t0 = performance.now();
   const d = await api('/api/lookup?detail=1&serial=' + encodeURIComponent(serial));
+  const ms = Math.round(performance.now() - t0);
   $('#scanInput').value = '';
   if (d) {
-    showUnit(d); // open the unit first (one request), then load the product list behind it
-    if (location.hash !== '#/product/' + d.unit.product) { S.keepDrawer = true; location.hash = '#/product/' + d.unit.product; }
+    if (d.unit) showUnit(d); else await openUnit(d.id); // (older server without detail)
+    const total = Math.round(performance.now() - t0);
+    if (isTouch()) setTimeout(() => scanReport('open', `lookup ${ms} ms, total ${total} ms`), 3000); // open the unit first (one request), then load the product list behind it
+    const pc = (d.unit || d).product;
+    if (location.hash !== '#/product/' + pc) { S.keepDrawer = true; location.hash = '#/product/' + pc; }
   } else {
+    if (!S.unitId) $('#drawerWrap').classList.remove('open');
     const ok = await ask({ title: 'Serial number not found', message: `“${esc(serial)}” is not registered yet. Register it as a new unit?`, okText: 'Register new unit' });
     if (ok) newUnits(null, serial);
   }
@@ -955,7 +973,7 @@ async function showSettings() {
 
 // ------------------------------------------------------------------ click actions
 const ACT = {
-  camScan: () => cameraScan({ onCode: t => { toast('Opening ' + t + '…'); scan(t); } }),
+  camScan: () => cameraScan({ onCode: t => { showUnitLoading(t); scan(t).catch(() => closeDrawer()); } }),
   camFill: el => { const inp = el.parentElement.querySelector('input[name=value]'); cameraScan({ onCode: t => { inp.value = t; inp.focus(); } }); },
   pickWorker, closeDrawer, editUnit, moreMenu,
   refresh: el => { el.classList.add('spin'); location.reload(); },
@@ -982,6 +1000,11 @@ const ACT = {
   newUnits: el => newUnits(el.dataset.p),
   queueFailed: async (el, e) => {
     e && e.stopPropagation();
+    if (el.dataset.stepid) { // the red "N fail" tag on a process step: units with a FAIL result on that step
+      const units = await api('/api/units?' + new URLSearchParams({ product: el.dataset.p, failed_at: el.dataset.stepid, sort: 'updated' }));
+      if (!units.length) return toast(`No unit has a fail at “${el.dataset.step}” now.`);
+      return openQueue(`${prodName(el.dataset.p)} · Failed at ${el.dataset.step}`, units);
+    }
     const codes = el.dataset.p ? [el.dataset.p] : (S.meta?.products || []).map(p => p.code);
     const states = el.dataset.s ? [el.dataset.s] : ['Failed', 'On Hold'];
     let units = [];

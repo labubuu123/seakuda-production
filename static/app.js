@@ -538,13 +538,29 @@ const CAM = { stream: null, timer: null, on: false };
 const isTouch = () => matchMedia('(pointer:coarse)').matches || innerWidth < 900;
 const liveCamOK = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
-async function decodeBlob(blob) {
+async function decodeBlob(blob, timeoutMs = 45000) {
   const fd = new FormData(); fd.append('image', blob, 'scan.jpg');
-  const r = await fetch('/api/decode', { method: 'POST', body: fd });
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let r;
+  try { r = await fetch('/api/decode', { method: 'POST', body: fd, signal: ctl.signal }); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? 'Sending the photo took too long. Check the phone\'s internet and try again.' : 'Cannot reach Seakuda. Check the phone\'s internet.'); }
+  finally { clearTimeout(timer); }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && d.login) { location.href = '/login'; throw new Error('login'); }
-  if (!r.ok) throw new Error(d.error || 'Barcode reader error');
+  if (!r.ok) throw new Error(d.error || `Reader error (${r.status})`);
   return d.text || null;
+}
+function scanReport(stage, detail = '') { // tells the laptop how a photo scan went (for fixing problems)
+  try { fetch('/api/scan/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage, detail: String(detail) }) }).catch(() => { }); } catch (e) { }
+}
+const withTimeout = (p, ms, fallback) => Promise.race([p, new Promise(r => setTimeout(() => r(fallback), ms))]);
+// A status card that stays on screen until the photo scan has finished
+function scanStatus(text, kind = 'busy') {
+  let el = $('#scanStatus');
+  if (!text) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'scanStatus'; document.body.appendChild(el); }
+  el.className = 'scan-status ' + kind;
+  el.innerHTML = (kind === 'busy' ? '<i class="spin"></i>' : '') + `<span>${esc(text)}</span>` + (kind === 'busy' ? '' : '<button onclick="scanStatus()">OK</button>');
 }
 function beep() {
   try { navigator.vibrate && navigator.vibrate(90); } catch (e) { }
@@ -557,14 +573,13 @@ function beep() {
 }
 // Opens the phone's own camera app (proper autofocus); the QR code is read from the photo.
 async function shrinkPhoto(file) {
-  try { // big phone photos: resize to 2000 px before upload (faster over the internet)
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const sc = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-    if (sc === 1) return file;
-    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', 0.92));
-  } catch (e) { return file; }
+  // big phone photos: resize to 1600 px before upload (faster over the internet)
+  const bmp = await createImageBitmap(file);
+  const sc = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  if (bmp.close) bmp.close();
+  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob failed')), 'image/jpeg', 0.9));
 }
 function photoScan(onCode) {
   const inp = document.createElement('input');
@@ -573,12 +588,18 @@ function photoScan(onCode) {
   document.body.appendChild(inp); // iPhone needs it on the page
   inp.onchange = async () => {
     const f = inp.files[0]; inp.remove(); if (!f) return;
-    toast('Reading QR code…', 'info');
+    scanReport('photo', `${f.type || '?'} ${Math.round(f.size / 1024)} KB`);
+    scanStatus('Reading QR code…');
+    let blob = f;
     try {
-      const t = await decodeBlob(await shrinkPhoto(f));
-      if (t) { beep(); onCode(t); }
-      else toast('No QR code found in the photo. Take it again a little closer, with the QR code sharp and in the middle.', 'err');
-    } catch (e) { toast(e.message, 'err'); }
+      const small = await withTimeout(shrinkPhoto(f), 10000, null);
+      if (small) blob = small; else scanReport('shrink', 'timed out, sending original');
+    } catch (e) { scanReport('shrink', 'failed: ' + e.message + ', sending original'); }
+    try {
+      const t = await decodeBlob(blob);
+      if (t) { scanStatus(); beep(); scanReport('found', t); onCode(t); }
+      else { scanReport('nocode', `${Math.round(blob.size / 1024)} KB sent`); scanStatus('No QR code found in the photo. Take it again a little closer, with the QR code sharp and in the middle.', 'err'); }
+    } catch (e) { scanReport('error', e.message); if (e.message !== 'login') scanStatus(e.message, 'err'); }
   };
   inp.click();
 }

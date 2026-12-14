@@ -5,3 +5,4 @@ zxing-cpp>=2.2
 Pillow>=10.0
 cheroot>=10.0
 cryptography>=42.0
+pillow-heif>=0.16

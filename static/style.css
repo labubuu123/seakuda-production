@@ -502,3 +502,12 @@ body.touch .cam-only{display:inline-flex}
   .mm-mode small{color:var(--ink3);font-size:12.5px}
   .mm-mode .seg{width:auto}
 }
+
+/* photo-scan status card */
+.scan-status{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(100px + env(safe-area-inset-bottom));z-index:95;width:min(92vw,420px);
+  display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px;background:var(--ink);color:#fff;font-weight:600;
+  box-shadow:0 12px 30px rgba(0,0,0,.3);animation:pop .2s ease-out}
+.scan-status.err{background:var(--red)}
+.scan-status span{flex:1}
+.scan-status .spin{width:20px;height:20px;border-radius:50%;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .8s linear infinite;flex:none}
+.scan-status button{border:0;background:rgba(255,255,255,.2);color:#fff;font-weight:700;border-radius:9px;padding:8px 14px;cursor:pointer}

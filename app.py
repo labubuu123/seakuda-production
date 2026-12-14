@@ -811,11 +811,34 @@ def export():
 
 # ---------------------------------------------------------------- camera barcode / QR decoding
 SCAN_LOG = []  # last 30 camera reads, to see why a phone can't scan
+SCAN_LOG_FILE = os.path.join(DATA, "scan_log.txt")
+
+
+def scan_note(**info):
+    """Remember a scan attempt (memory + data/scan_log.txt) so a phone that can't scan can be diagnosed."""
+    info = {"at": now(), "from": client_ip(), "agent": request.headers.get("User-Agent", "")[:140], **info}
+    SCAN_LOG.append(info)
+    del SCAN_LOG[:-30]
+    try:
+        if os.path.exists(SCAN_LOG_FILE) and os.path.getsize(SCAN_LOG_FILE) > 2_000_000:
+            os.replace(SCAN_LOG_FILE, SCAN_LOG_FILE + ".old")
+        with open(SCAN_LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(info, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 @app.get("/api/decode/log")
 def decode_log():
     return jsonify(SCAN_LOG[::-1])
+
+
+@app.post("/api/scan/report")
+def scan_report():
+    """The phone reports each step of a photo scan (and any error) here."""
+    d = body()
+    scan_note(event="phone", stage=str(d.get("stage", ""))[:40], detail=str(d.get("detail", ""))[:300])
+    return jsonify({"ok": True})
 
 
 @app.post("/api/decode")
@@ -825,16 +848,25 @@ def decode_image():
         import io
         import zxingcpp
         from PIL import Image, ImageOps
+        try:  # iPhone photos can be HEIC
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except ImportError:
+            pass
     except ImportError:
         raise ApiError("Barcode reader not installed. Run: python -m pip install --user -r requirements.txt", 500)
+    t0 = time.time()
     f = request.files.get("image")
     raw = f.read() if f else request.get_data()
+    kind = (f.mimetype if f else request.content_type) or ""
     if not raw:
+        scan_note(event="decode", error="no image received", type=kind)
         raise ApiError("No image received")
     try:
         img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
-    except Exception:
-        raise ApiError("Could not read the picture")
+    except Exception as e:
+        scan_note(event="decode", error=f"cannot open picture: {e}", type=kind, bytes=len(raw), head=raw[:16].hex())
+        raise ApiError("Could not read the picture (unsupported photo format).")
     img = img.convert("L")
     # Try a few sizes: phone photos are large and a barcode can be lost at any single scale.
     tries = [img]
@@ -857,9 +889,8 @@ def decode_image():
         codes = [r for r in zxingcpp.read_barcodes(t, formats=QR) if r.text.strip()]
         if codes:
             break
-    SCAN_LOG.append({"at": now(), "from": client_ip(), "agent": request.headers.get("User-Agent", "")[:120],
-                     "size": f"{w}x{h}", "bytes": len(raw), "found": codes[0].text.strip() if codes else None})
-    del SCAN_LOG[:-30]
+    scan_note(event="decode", type=kind, size=f"{w}x{h}", bytes=len(raw), ms=int((time.time() - t0) * 1000),
+              found=codes[0].text.strip() if codes else None)
     if not codes:
         return jsonify({"text": None, "all": []})
     return jsonify({"text": codes[0].text.strip(), "format": str(codes[0].format).split(".")[-1],

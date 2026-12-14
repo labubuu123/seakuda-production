@@ -62,6 +62,9 @@ Every process step has **Attach file**. Any file type is allowed: photos, PDF, E
 - Files are kept on the laptop in `data/attachments/` (not on GitHub). The Excel file has an **Attachments** sheet listing them.
 - Attaching and removing files is written in the unit's history.
 
+## Failure analysis
+**Failure analysis** (side menu, or More on a phone) shows, for each product, a bar for every process step with how many times it has failed (Today / 7 days / 30 days / All time). Failures that later passed a retest still count; 'open' means units still failed there now. Click a bar to see the serial numbers, then open them one by one.
+
 ## Failed units
 On the Summary page, click **Failed / on hold** (or *Failed* under a product, or the red *fail* tag on a process step). The first failed unit opens, and **Next ›** goes to the second, third and so on.
 

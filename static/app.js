@@ -61,6 +61,7 @@ const IC = {
   clip: '<svg class="ic" viewBox="0 0 24 24"><path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>',
   file: '<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
   img: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>',
+  chart: '<svg class="ic" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15h4M7 10h9M7 5h6"/></svg>',
   trend: '<svg class="ic" viewBox="0 0 24 24"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>',
 };
 
@@ -126,7 +127,7 @@ function renderNav() {
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
-    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') +
+    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('analysis', IC.chart, 'Failure analysis') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
@@ -141,7 +142,7 @@ function renderTabbar(page) {
     t(page === 'product', prodHref, IC.box, 'Products') +
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     t(page === 'shipping', '#/shipping', IC.ship, 'Sets') +
-    `<button class="tb ${['sequences', 'settings', 'log'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -152,6 +153,7 @@ function moreMenu() {
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
+      ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
       ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
@@ -203,6 +205,7 @@ async function route() {
   if (page === 'log') return showLog();
   if (page === 'shipping') return arg ? showSet(+arg) : showShipping();
   if (page === 'settings') return showSettings();
+  if (page === 'analysis') return showAnalysis();
   return showDashboard();
 }
 window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWrap').classList.remove('open'); S.unitId = null; } S.keepDrawer = false; S.list = { status: '', q: '', sort: 'updated', ...(S.pendingList || {}) }; S.pendingList = null; route(); });
@@ -804,6 +807,46 @@ async function scan(serial) {
 }
 $('#scanInput').addEventListener('keydown', e => { if (e.key === 'Enter') scan(e.target.value); });
 
+// ------------------------------------------------------------------ failure analysis: which process steps fail most
+const PERIODS = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['', 'All time']];
+async function showAnalysis() {
+  const days = S.anDays ?? '';
+  const d = await api('/api/analysis?days=' + days);
+  const period = PERIODS.find(p => p[0] === days)[1].toLowerCase();
+  view().innerHTML = `
+    <div class="page-h"><div><h1>Failure analysis</h1><p>How many times each process step has failed${days ? ' · ' + (days === '1' ? 'today' : 'last ' + period) : ''}. Click a bar to see the serial numbers.</p></div>
+      <div class="sp"></div><div class="seg">${PERIODS.map(([v, l]) => `<button class="${v === days ? 'on' : ''}" data-act="anDays" data-d="${v}">${l}</button>`).join('')}</div></div>
+    <div class="an-grid">${d.products.map(p => anCard(p, days)).join('')}</div>`;
+}
+function anCard(p, days) {
+  const pc = prod(p.code), max = Math.max(1, ...p.steps.map(s => s.fails));
+  const top = p.fails ? p.steps.reduce((a, s) => s.fails > a.fails ? s : a) : null;
+  return `<div class="card an-card"><div class="card-b">
+    <div class="row an-h"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><div class="grow"><b>${esc(p.name)}</b>
+      <div class="small muted">${p.fails ? `<b style="color:var(--ink)">${p.fails}</b> failure${p.fails > 1 ? 's' : ''} · most at <b style="color:var(--ink)">${esc(top.name)}</b>` : 'No failures'}</div></div></div>
+    ${p.steps.length ? `<div class="an-bars">${p.steps.map(s => `
+      <button class="an-row ${s.fails ? '' : 'zero'}" ${s.fails ? `data-act="anStep" data-id="${s.id}"` : 'disabled'} title="${esc(s.name)}: ${s.fails} failure${s.fails === 1 ? '' : 's'} on ${s.units} unit${s.units === 1 ? '' : 's'}${s.still_failed ? ' · ' + s.still_failed + ' still failed now' : ''}">
+        <span class="an-name">${esc(s.name)}</span>
+        <span class="an-track"><i style="width:${s.fails ? Math.max(2, 100 * s.fails / max) : 0}%;background:${pc.color}"></i></span>
+        <span class="an-n">${s.fails || '–'}${s.still_failed ? `<em title="Still failed now">${s.still_failed} open</em>` : ''}</span>
+      </button>`).join('')}</div>` : '<div class="empty small">No process steps yet</div>'}
+  </div></div>`;
+}
+async function anStep(id) {
+  const days = S.anDays ?? '';
+  const d = await api(`/api/analysis/step/${id}?days=${days}`);
+  const ids = [...new Set(d.events.map(e => e.unit_id))];
+  S.anQueue = { title: `${prodName(d.step.product)} · failed at ${d.step.name}`, ids };
+  modal({
+    title: `Failed at ${esc(d.step.name)}`, sub: `${esc(prodName(d.step.product))} · ${d.events.length} failure${d.events.length === 1 ? '' : 's'} on ${ids.length} unit${ids.length === 1 ? '' : 's'}`,
+    body: `<div class="an-list">${d.events.map(e => `<button class="an-ev" data-act="anOpen" data-id="${e.unit_id}">
+        <span class="grow"><b class="ser">${esc(e.serial)}</b><small>${fmtT(e.at)} · ${esc(e.worker || '')}${e.remark ? ' · “' + esc(e.remark) + '”' : ''}${e.value ? ' · ' + esc(e.value) : ''}</small></span>
+        ${e.still_failed ? '<span class="pill st-Failed">Still failed</span>' : `<span class="pill st-${e.status.replace(/ /g, '')}">${esc(e.status)}</span>`}
+      </button>`).join('') || '<div class="empty">No failures in this period</div>'}</div>`,
+    foot: `<button class="btn" onclick="closeModal()">Close</button>${ids.length ? `<button class="btn pri" data-act="anQueue">Go through them (${ids.length})</button>` : ''}`,
+  });
+}
+
 // ------------------------------------------------------------------ shipping sets (final stage: all products packed together)
 const setProducts = () => (S.meta?.products || []).filter(p => p.in_set);
 function setSlots(set) {
@@ -1126,6 +1169,10 @@ const ACT = {
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
   goSets: () => { location.hash = '#/shipping'; },
+  anDays: el => { S.anDays = el.dataset.d; showAnalysis(); },
+  anStep: el => anStep(+el.dataset.id),
+  anOpen: el => { closeModal(); const q = S.anQueue; S.queue = { title: q.title, ids: q.ids, i: Math.max(0, q.ids.indexOf(+el.dataset.id)) }; openUnit(+el.dataset.id, true); },
+  anQueue: () => { closeModal(); openQueue(S.anQueue.title, S.anQueue.ids.map(id => ({ id }))); },
   openSet: el => { S.queue = null; S.unitId = null; $('#drawerWrap').classList.remove('open'); location.hash = '#/shipping/' + el.dataset.id; },
   openUnit: el => openUnit(+el.dataset.id),
   openSerial: el => scan(el.dataset.serial),

@@ -785,3 +785,31 @@ body{line-height:1.5}
 .dr-set.on{background:#fff1e6;color:#9a3412}
 .dr-set.on b{color:#7c2d12}
 .dr-set .btn{flex:none}
+
+/* ---- failure analysis */
+.seg{display:inline-flex;background:var(--gray-s);border-radius:10px;padding:3px;gap:2px}
+.seg button{border:0;background:none;padding:7px 12px;border-radius:8px;font-weight:600;font-size:13px;color:var(--ink2);cursor:pointer}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.an-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(460px,1fr));gap:18px}
+.an-h{margin-bottom:14px;gap:12px}
+.an-bars{display:flex;flex-direction:column;gap:2px}
+.an-row{display:grid;grid-template-columns:minmax(120px,38%) 1fr 84px;align-items:center;gap:12px;border:0;background:none;text-align:left;padding:7px 8px;border-radius:8px;cursor:pointer;font:inherit;color:var(--ink)}
+.an-row:hover:not([disabled]){background:#f4f7fc}
+.an-row[disabled]{cursor:default}
+.an-name{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.an-row.zero .an-name{color:var(--ink3);font-weight:500}
+.an-track{height:14px;border-radius:0 4px 4px 0;background:#f1f4f9;position:relative;overflow:hidden}
+.an-track i{position:absolute;left:0;top:0;bottom:0;border-radius:0 4px 4px 0}
+.an-n{font-weight:700;font-size:14px;display:flex;align-items:baseline;gap:6px;font-variant-numeric:tabular-nums}
+.an-row.zero .an-n{color:var(--ink3);font-weight:500}
+.an-n em{font-style:normal;font-size:11px;font-weight:600;color:var(--red);white-space:nowrap}
+.an-list{display:flex;flex-direction:column;gap:6px;max-height:60vh;overflow:auto}
+.an-ev{display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 12px;text-align:left;cursor:pointer;font:inherit;color:var(--ink)}
+.an-ev:hover{background:#f6f9ff}
+.an-ev small{display:block;color:var(--ink3);font-size:12px;margin-top:2px}
+@media (max-width:700px){
+  .an-grid{grid-template-columns:1fr;gap:12px}
+  .seg{width:100%}.seg button{flex:1;padding:8px 4px}
+  .an-row{grid-template-columns:1fr 70px;grid-template-areas:"name n" "bar bar";row-gap:6px;padding:8px 4px}
+  .an-name{grid-area:name;white-space:normal}.an-track{grid-area:bar}.an-n{grid-area:n;justify-content:flex-end}
+}

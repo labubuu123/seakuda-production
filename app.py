@@ -154,6 +154,10 @@ CREATE TABLE IF NOT EXISTS ship_sets(
   id INTEGER PRIMARY KEY, set_no TEXT UNIQUE NOT NULL, status TEXT DEFAULT 'Packing',
   remark TEXT DEFAULT '', ship_ref TEXT DEFAULT '', created_by TEXT, created_at TEXT NOT NULL,
   shipped_by TEXT, shipped_at TEXT);
+CREATE TABLE IF NOT EXISTS fail_events(
+  id INTEGER PRIMARY KEY, unit_id INTEGER NOT NULL, step_id INTEGER NOT NULL,
+  value TEXT, remark TEXT, worker TEXT, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_fail_step ON fail_events(step_id, at);
 CREATE TABLE IF NOT EXISTS attachments(
   id INTEGER PRIMARY KEY, unit_id INTEGER NOT NULL, step_id INTEGER NOT NULL,
   name TEXT NOT NULL, stored TEXT NOT NULL, size INTEGER, mime TEXT,
@@ -184,11 +188,36 @@ def init_db():
     if "serial" not in [r[1] for r in c.execute("PRAGMA table_info(ship_sets)")]:  # added later: the set's own serial no.
         c.execute("ALTER TABLE ship_sets ADD COLUMN serial TEXT DEFAULT ''")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_set_serial ON ship_sets(serial) WHERE serial <> ''")
+    if not c.execute("SELECT 1 FROM fail_events").fetchone():
+        backfill_fail_events(c)
     c.commit()
     c.close()
 
 
 # ---------------------------------------------------------------- unit status engine
+def backfill_fail_events(c):
+    """Every failure ever recorded (from the history log), for the Analysis page. Runs once."""
+    steps = {}
+    for s in c.execute("SELECT id, product, name FROM steps"):
+        steps.setdefault(s["product"], []).append(s)
+    for g in c.execute("SELECT * FROM log WHERE action IN ('Step FAIL', 'Step done', 'Retest') ORDER BY id").fetchall():
+        if g["action"] != "Step FAIL" and "-> FAIL" not in (g["detail"] or ""):
+            continue
+        u = c.execute("SELECT id, product FROM units WHERE serial=?", (g["serial"],)).fetchone()
+        if not u:
+            continue
+        cand = [s for s in steps.get(u["product"], []) if (g["detail"] or "").startswith(s["name"])]
+        if not cand:
+            continue
+        st = max(cand, key=lambda s: len(s["name"]))  # longest matching step name
+        rest = g["detail"][len(st["name"]):]
+        remark = rest[rest.rfind("(") + 1:-1] if rest.endswith(")") else ""
+        if g["action"] != "Step FAIL":  # "Name: 12.1 V -> FAIL (remark)": keep the measured value
+            remark = remark or rest.split("->")[0].strip(": ")
+        c.execute("INSERT INTO fail_events(unit_id, step_id, value, remark, worker, at) VALUES(?,?,?,?,?,?)",
+                  (u["id"], st["id"], "", remark, g["worker"], g["ts"]))
+
+
 def checklist(conn, u):
     """Steps that belong to this unit, merged with what has been recorded."""
     steps = conn.execute("SELECT * FROM steps WHERE product=? ORDER BY sort, id", (u["product"],)).fetchall()
@@ -754,6 +783,8 @@ def record_step(uid, sid):
             """INSERT OR REPLACE INTO records(unit_id, step_id, done, value, result, remark, attempts, done_by, done_at)
                VALUES (?,?,?,?,?,?,?,?,?)""",
             (uid, sid, 1, value, "FAIL", remark, attempts, w, now()))
+        c.execute("INSERT INTO fail_events(unit_id, step_id, value, remark, worker, at) VALUES(?,?,?,?,?,?)",
+                  (uid, sid, value, remark, w, now()))
         log(c, w, "Step FAIL", f"{s['name']}" + (f": {value} {s['unit'] or ''}".rstrip() if value else "") + f" ({remark})",
             u["product"], u["serial"])
     else:
@@ -763,6 +794,9 @@ def record_step(uid, sid):
             """INSERT OR REPLACE INTO records(unit_id, step_id, done, value, result, remark, attempts, done_by, done_at)
                VALUES (?,?,?,?,?,?,?,?,?)""",
             (uid, sid, 1, value, result, remark, attempts, w, now()))
+        if result == "FAIL":
+            c.execute("INSERT INTO fail_events(unit_id, step_id, value, remark, worker, at) VALUES(?,?,?,?,?,?)",
+                      (uid, sid, value, remark, w, now()))
         shown = (f"{value} {s['unit'] or ''}".strip() if value else "done") + (f" -> {result}" if result else "")
         log(c, w, "Retest" if prev else "Step done", f"{s['name']}: {shown}" + (f" ({remark})" if remark else ""),
             u["product"], u["serial"])
@@ -855,6 +889,45 @@ def reorder_steps():
     refresh_product(c, d.get("product"))
     changed()
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- analysis: where do units fail?
+@app.get("/api/analysis")
+def analysis():
+    c = db()
+    days = request.args.get("days", "")
+    since = (dt.datetime.now() - dt.timedelta(days=int(days) - 1)).strftime("%Y-%m-%d") if days.isdigit() and int(days) > 0 else ""
+    out = []
+    for p in c.execute("SELECT code, name FROM products ORDER BY sort").fetchall():
+        steps = []
+        for s in c.execute("SELECT id, name, active FROM steps WHERE product=? ORDER BY sort, id", (p["code"],)):
+            f = c.execute("""SELECT COUNT(*) n, COUNT(DISTINCT unit_id) u FROM fail_events WHERE step_id=? AND at >= ?""",
+                          (s["id"], since)).fetchone()
+            still = c.execute("SELECT COUNT(*) FROM records r JOIN units u ON u.id=r.unit_id "
+                              "WHERE r.step_id=? AND r.result='FAIL' AND u.state='active'", (s["id"],)).fetchone()[0]
+            if s["active"] or f["n"]:
+                steps.append({"id": s["id"], "name": s["name"], "fails": f["n"], "units": f["u"], "still_failed": still})
+        tested = c.execute("SELECT COUNT(*) FROM units WHERE product=? AND created_at >= ?", (p["code"], since)).fetchone()[0]
+        out.append({"code": p["code"], "name": p["name"], "units": tested, "steps": steps,
+                    "fails": sum(s["fails"] for s in steps)})
+    return jsonify({"since": since, "products": out})
+
+
+@app.get("/api/analysis/step/<int:sid>")
+def analysis_step(sid):
+    """Every failure at one step, newest first, with the unit's current status."""
+    c = db()
+    days = request.args.get("days", "")
+    since = (dt.datetime.now() - dt.timedelta(days=int(days) - 1)).strftime("%Y-%m-%d") if days.isdigit() and int(days) > 0 else ""
+    s = c.execute("SELECT id, name, product FROM steps WHERE id=?", (sid,)).fetchone()
+    if not s:
+        raise ApiError("Step not found.", 404)
+    ev = rows(c.execute("""SELECT f.id, f.unit_id, u.serial, u.status, f.value, f.remark, f.worker, f.at,
+                                  (r.result = 'FAIL') AS still_failed
+                           FROM fail_events f JOIN units u ON u.id=f.unit_id
+                           LEFT JOIN records r ON r.unit_id=f.unit_id AND r.step_id=f.step_id
+                           WHERE f.step_id=? AND f.at >= ? ORDER BY f.at DESC""", (sid, since)))
+    return jsonify({"step": dict(s), "events": ev})
 
 
 # ---------------------------------------------------------------- attachments (any file, per process step)

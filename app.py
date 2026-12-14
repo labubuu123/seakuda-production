@@ -27,7 +27,6 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "data")
 BACKUPS = os.path.join(DATA, "backups")
 os.makedirs(BACKUPS, exist_ok=True)
-PHOTOS = os.path.join(DATA, "product_photos")  # <CODE>_sm.jpg: square photo used as the product icon
 FILES = os.path.join(DATA, "attachments")  # files attached to process steps: data/attachments/<unit id>/
 os.makedirs(FILES, exist_ok=True)
 MAX_FILE_MB = 50
@@ -534,30 +533,11 @@ def download_excel():
 
 
 # ---------------------------------------------------------------- routes: meta / workers
-def product_photo_version(code):
-    """Time the product's photo was last changed (used to refresh browsers), or 0 if it has none."""
-    f = os.path.join(PHOTOS, f"{code}_sm.jpg")
-    return int(os.path.getmtime(f)) if os.path.isfile(f) else 0
-
-
-@app.get("/api/products/<code>/photo")
-def product_photo(code):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,30}", code):
-        raise ApiError("Unknown product.", 404)
-    f = os.path.join(PHOTOS, f"{code}_sm.jpg")
-    if not os.path.isfile(f):
-        raise ApiError("This product has no photo.", 404)
-    r = send_file(f, mimetype="image/jpeg", max_age=86400)
-    r.headers["X-Content-Type-Options"] = "nosniff"
-    return r
-
-
 @app.get("/api/meta")
 def meta():
     c = db()
     return jsonify({
-        "products": [dict(p, photo=product_photo_version(p["code"]))
-                     for p in rows(c.execute("SELECT * FROM products ORDER BY sort"))],
+        "products": rows(c.execute("SELECT * FROM products ORDER BY sort")),
         "workers": rows(c.execute("SELECT * FROM workers ORDER BY active DESC, name")),
         "excel": excel.status,
         "excel_path": EXCEL_PATH,

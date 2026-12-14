@@ -899,8 +899,3 @@ body{line-height:1.5}
 .soc-k{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#e8efff;color:#1d4ed8;font-size:11px}
 .soc-tot{color:var(--ink3);font-size:12px}
 
-/* product photos used as the product icon */
-.prod-ic,.ss-ic{overflow:hidden}
-img.pic{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
-.prod-ic:has(img.pic),.ss-ic:has(img.pic){background:#e8ecf2!important;box-shadow:inset 0 0 0 1px rgba(15,23,42,.08)}
-.ss-line.off .ss-ic img.pic{opacity:.35;filter:grayscale(1)}

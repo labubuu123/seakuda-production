@@ -575,7 +575,14 @@ def summary():
             "steps": steps,
         })
     recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
-    return jsonify({"products": out, "recent": recent, "excel": excel.status})
+    # sets: finished = one of every set product packed (or shipped earlier)
+    n_set_products = c.execute("SELECT COUNT(*) FROM products WHERE in_set=1").fetchone()[0]
+    created = c.execute("SELECT COUNT(*) FROM ship_sets").fetchone()[0]
+    finished = c.execute("""SELECT COUNT(*) FROM ship_sets ss WHERE ss.status='Shipped' OR
+                            (SELECT COUNT(*) FROM units u JOIN products p ON p.code=u.product
+                             WHERE u.set_id=ss.id AND p.in_set=1) >= ?""", (n_set_products,)).fetchone()[0]
+    sets = {"created": created, "finished": finished, "packing": created - finished}
+    return jsonify({"products": out, "recent": recent, "excel": excel.status, "sets": sets})
 
 
 # ---------------------------------------------------------------- routes: units

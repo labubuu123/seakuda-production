@@ -229,6 +229,7 @@ async function showDashboard() {
       ${kpi('Completed today', sum(p => p.completed_today), `${sum(p => p.created_today)} new units started today`, IC.check, '#059669', '#e3f6ee')}
       ${kpi(sum(p => c(p, 'On Hold')) ? 'Failed / on hold' : 'Failed', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
       ${kpi('Ready', sum(p => p.in_set ? c(p, 'Completed') : 0), 'All steps completed', IC.trend, '#0d9488', '#dcf3f1')}
+      ${(st => kpi('Sets finished', st.finished, `${st.created} created · ${st.packing} still packing`, IC.ship, '#ea580c', '#fff1e6', `data-act="goSets" title="Open the Sets page"`))(S.summary.sets || { created: 0, finished: 0, packing: 0 })}
     </div>
     <div class="dash-cols">
       <div class="prod-grid">${P.map(prodCard).join('')}</div>
@@ -1123,6 +1124,7 @@ const ACT = {
     if (!requireWorker() || !await ask({ title: `Delete ${S.set.set_no}?`, message: 'Its units go back to “Ready”. Nothing else is deleted.', okText: 'Delete set', danger: true })) return;
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
+  goSets: () => { location.hash = '#/shipping'; },
   openUnit: el => openUnit(+el.dataset.id),
   openSerial: el => scan(el.dataset.serial),
   goStatus: el => goList(el.dataset.p, { status: el.dataset.s, step: '' }),

@@ -915,3 +915,8 @@ body{line-height:1.5}
 .sc-chip.mismatch{background:#fee2e2;color:#b91c1c}
 .sc-chip.missing{background:#f1f3f7;color:var(--ink3)}
 .ss-state.bad{color:#b91c1c;background:#fee2e2}
+.sc-warn .btn{margin-top:8px}
+.sc-warn.acked{background:#f6f7f9;border-color:var(--line);color:var(--ink3)}
+.sc-warn.acked b{color:var(--ink2)}
+.sc-warn.acked>.ic{color:var(--ink3);stroke:var(--ink3)}
+.sc-chip.acked{background:#f1f3f7;color:var(--ink3)}

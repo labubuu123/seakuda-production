@@ -192,6 +192,10 @@ def init_db():
     if "serial" not in [r[1] for r in c.execute("PRAGMA table_info(ship_sets)")]:  # added later: the set's own serial no.
         c.execute("ALTER TABLE ship_sets ADD COLUMN serial TEXT DEFAULT ''")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_set_serial ON ship_sets(serial) WHERE serial <> ''")
+    set_cols = {r[1] for r in c.execute("PRAGMA table_info(ship_sets)")}
+    for col in ("serial_ack", "serial_ack_by", "serial_ack_at"):  # serial mismatch marked as checked
+        if col not in set_cols:
+            c.execute(f"ALTER TABLE ship_sets ADD COLUMN {col} TEXT DEFAULT ''")
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
         backfill_fail_events(c)
     c.commit()
@@ -1153,7 +1157,7 @@ def is_csv_name(name):
 def set_serial_check(c, sid, units, files):
     """Compare the serials recorded in each cycle test CSV with the units packed in the set."""
     in_set = {u["product"]: u["serial"] for u in units}
-    out, problems = [], 0
+    out, problems, sig = [], 0, set()
     for f in files:
         if not is_csv_name(f["name"]):
             continue
@@ -1173,9 +1177,32 @@ def set_serial_check(c, sid, units, files):
                 where = dict(hit) if hit else None
                 problems += state == "mismatch"
             checks.append({"product": code, "tested": found, "packed": packed, "state": state, "where": where})
+            if state == "mismatch":
+                sig.add(f"{code}:{found[0]}>{packed}")
         if checks:
             out.append({"file_id": f["id"], "name": f["name"], "checks": checks})
-    return {"files": out, "mismatch": problems}
+    # a worker can mark the mismatch as checked; it turns red again if the mismatch itself changes
+    signature = "|".join(sorted(sig))
+    ss = c.execute("SELECT serial_ack, serial_ack_by, serial_ack_at FROM ship_sets WHERE id=?", (sid,)).fetchone()
+    acked = bool(signature) and ss is not None and ss["serial_ack"] == signature
+    return {"files": out, "mismatch": problems, "signature": signature, "acked": acked,
+            "acked_by": ss["serial_ack_by"] if acked else "", "acked_at": ss["serial_ack_at"] if acked else ""}
+
+
+@app.post("/api/sets/<int:sid>/serial-checked")
+def set_serial_checked(sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = set_detail(c, sid)
+    sc = ss["serial_check"]
+    if not sc["signature"]:
+        raise ApiError("There is no serial number mismatch in this set.")
+    c.execute("UPDATE ship_sets SET serial_ack=?, serial_ack_by=?, serial_ack_at=? WHERE id=?",
+              (sc["signature"], w, now(), sid))
+    log(c, w, "Serial mismatch checked", f"{ss['set_no']}: " + sc["signature"].replace("|", ", "))
+    changed()
+    return jsonify(set_detail(c, sid))
 
 
 # ---------------------------------------------------------------- analysis: where do units fail?

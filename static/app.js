@@ -872,7 +872,7 @@ async function showShipping() {
       const hay = [set.set_no, set.serial || '', ...set.units.map(u => u.serial)].join(' ').toLowerCase();
       return `<a class="card ss-card ${done ? 'done' : ''}" href="#/shipping/${set.id}" data-s="${esc(hay)}">
         <div class="ss-head"><div class="grow"><b class="ss-name">${esc(set.set_no)}</b>${set.serial ? `<div class="ss-sub">Serial ${serTail(set.serial)}</div>` : ''}</div>
-          ${(set.serial_check || {}).mismatch ? `<span class="ss-state bad" title="A cycle test file tested a different serial number">${IC.alert}Serial mismatch</span>` : `<span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span>`}</div>
+          ${(set.serial_check || {}).mismatch && !set.serial_check.acked ? `<span class="ss-state bad" title="A cycle test file tested a different serial number">${IC.alert}Serial mismatch</span>` : `<span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span>`}</div>
         <div class="ss-prog">${setProducts().map(p => `<i class="${set.units.some(u => u.product === p.code) ? 'on' : ''}"></i>`).join('')}</div>
         <div class="ss-slots">${setSlots(set)}</div>
         <div class="ss-foot">${fmtT(set.created_at)} · ${esc(set.created_by)}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
@@ -916,9 +916,10 @@ function serialCheck(set) {
   if (!sc.files.length) return '';
   const bad = [];
   sc.files.forEach(f => f.checks.filter(k => k.state === 'mismatch').forEach(k => bad.push({ f, k })));
-  const chips = f => f.checks.map(k => `<span class="sc-chip ${k.state}" title="${esc(prodName(k.product))} tested: ${esc(k.tested.join(', '))}">${k.state === 'ok' ? IC.check : IC.alert}${esc(prodName(k.product))} ${k.state === 'ok' ? 'matches' : k.state === 'missing' ? 'not packed yet' : 'different'}</span>`).join('');
-  return `${bad.length ? `<div class="sc-warn">${IC.alert}<div><b>Serial number mismatch</b>${bad.map(({ f, k }) => `<div>${esc(f.name)} tested ${esc(prodName(k.product))} <b class="ser">${esc(k.tested[0])}</b>, but this set has <b class="ser">${esc(k.packed)}</b>.${k.where ? (k.where.set_no ? ` That unit is in ${esc(k.where.set_no)}.` : ' That unit is in the system but not in a set.') : ' That serial is not in the system.'}</div>`).join('')}
-      <small>Check the labels: either the wrong unit was tested, or the wrong unit is packed.</small></div></div>` : ''}
+  const chips = f => f.checks.map(k => `<span class="sc-chip ${k.state === 'mismatch' && sc.acked ? 'acked' : k.state}" title="${esc(prodName(k.product))} tested: ${esc(k.tested.join(', '))}">${k.state === 'ok' ? IC.check : IC.alert}${esc(prodName(k.product))} ${k.state === 'ok' ? 'matches' : k.state === 'missing' ? 'not packed yet' : 'different'}</span>`).join('');
+  return `${bad.length ? `<div class="sc-warn ${sc.acked ? 'acked' : ''}">${sc.acked ? IC.check : IC.alert}<div><b>Serial number mismatch${sc.acked ? ` · checked by ${esc(sc.acked_by)}, ${esc(fmtT(sc.acked_at))}` : ''}</b>${bad.map(({ f, k }) => `<div>${esc(f.name)} tested ${esc(prodName(k.product))} <b class="ser">${esc(k.tested[0])}</b>, but this set has <b class="ser">${esc(k.packed)}</b>.${k.where ? (k.where.set_no ? ` That unit is in ${esc(k.where.set_no)}.` : ' That unit is in the system but not in a set.') : ' That serial is not in the system.'}</div>`).join('')}
+      ${sc.acked ? '' : `<small>Check the labels: either the wrong unit was tested, or the wrong unit is packed.</small>
+      <button class="btn sm" data-act="serialChecked">${IC.check}Mark as checked</button>`}</div></div>` : ''}
     <div class="sc-list">${sc.files.map(f => `<div class="sc-row"><span class="sc-f">${esc(f.name)}</span>${chips(f)}</div>`).join('')}</div>`;
 }
 function setFilesCard(set) {
@@ -1242,6 +1243,13 @@ const ACT = {
     el.disabled = true; el.textContent = 'Backing up…';
     try { const st = await api('/api/backup', { method: 'POST', body: { worker: S.worker || '' } }); toast(st.message || 'Backed up', 'ok'); }
     finally { showSettings(); }
+  },
+  serialChecked: async () => {
+    if (!requireWorker()) return;
+    const ok = await ask({ title: 'Mark as checked?', message: 'The serial number mismatch warning turns grey for this set. Your name and the time are saved in the history. If the test files or packed units change, the warning comes back.', okText: 'Mark as checked' });
+    if (!ok) return;
+    S.set = await api(`/api/sets/${S.set.id}/serial-checked`, { method: 'POST', body: {} });
+    toast('Marked as checked', 'ok'); route();
   },
   exportNow: async () => { const st = await api('/api/export', { method: 'POST' }); renderExcel(st); toast(st.ok ? 'Excel updated' : st.message, st.ok ? 'ok' : 'err'); showSettings(); },
   newUnits: el => newUnits(el.dataset.p),

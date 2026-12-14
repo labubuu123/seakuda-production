@@ -598,8 +598,11 @@ def create_units():
 @app.get("/api/lookup")
 def lookup():
     s = (request.args.get("serial") or "").strip()
-    u = db().execute("SELECT id, product, serial FROM units WHERE serial=?", (s,)).fetchone()
-    return jsonify(dict(u) if u else None)
+    c = db()
+    u = c.execute("SELECT * FROM units WHERE serial=?", (s,)).fetchone()
+    if u and request.args.get("detail"):  # whole unit in one go (saves round trips on slow phone connections)
+        return jsonify(unit_payload(c, u))
+    return jsonify({"id": u["id"], "product": u["product"], "serial": u["serial"]} if u else None)
 
 
 def get_unit(c, uid):
@@ -612,8 +615,11 @@ def get_unit(c, uid):
 @app.get("/api/units/<int:uid>")
 def unit_detail(uid):
     c = db()
-    u = get_unit(c, uid)
-    return jsonify({
+    return jsonify(unit_payload(c, get_unit(c, uid)))
+
+
+def unit_payload(c, u):
+    return ({
         "unit": dict(u),
         "set": dict(ss) if (ss := c.execute("SELECT id, set_no, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()) else None,
         "steps": checklist(c, u),

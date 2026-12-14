@@ -383,9 +383,11 @@ function newUnits(code, presetSerial) {
 
 // ------------------------------------------------------------------ unit drawer
 async function openUnit(id, keepQueue = false) {
+  showUnit(await api('/api/units/' + id), keepQueue);
+}
+function showUnit(d, keepQueue = false) {
   if (!keepQueue) S.queue = null;
-  S.unitId = id; S.editing.clear(); S.drawerTab = 'steps';
-  const d = await api('/api/units/' + id);
+  S.unitId = d.unit.id; S.editing.clear(); S.drawerTab = 'steps';
   S.unit = d; renderDrawer();
   $('#drawerWrap').classList.add('open');
 }
@@ -555,13 +557,13 @@ async function setState(state) {
 // Reads QR codes from the live camera. Two readers work together:
 //  1. on the phone itself (built-in detector on Android, jsQR everywhere) - instant, no internet needed
 //  2. the Seakuda program on the laptop (stronger reader) - gets only the small square around the QR code
-const CAM = { stream: null, timer: null, on: false, stats: null };
+const CAM = { stream: null, timer: null, on: false, stats: null, ctl: null };
 const isTouch = () => matchMedia('(pointer:coarse)').matches || innerWidth < 900;
 const liveCamOK = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
 async function decodeBlob(blob, timeoutMs = 15000) {
   const fd = new FormData(); fd.append('image', blob, 'scan.jpg');
-  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  const ctl = CAM.ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), timeoutMs);
   let r;
   try { r = await fetch('/api/decode', { method: 'POST', body: fd, signal: ctl.signal }); }
   catch (e) { throw new Error(e.name === 'AbortError' ? 'timeout' : 'no connection'); }
@@ -617,7 +619,9 @@ function jsqrRead(canvas) {
   return r && r.data ? r.data.trim() : null;
 }
 function stopCamera() {
-  if (CAM.stats && CAM.stats.frames) scanReport('live', JSON.stringify(CAM.stats));
+  // free the (slow) connection at once: cancel any picture still uploading, send the scan record later
+  if (CAM.ctl) { try { CAM.ctl.abort(); } catch (e) { } CAM.ctl = null; }
+  if (CAM.stats && CAM.stats.frames) { const rep = JSON.stringify(CAM.stats); setTimeout(() => scanReport('live', rep), 5000); }
   CAM.stats = null; CAM.on = false; clearTimeout(CAM.timer);
   if (CAM.stream) CAM.stream.getTracks().forEach(t => t.stop());
   CAM.stream = null;
@@ -748,11 +752,11 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
 // ------------------------------------------------------------------ scanner / global search
 async function scan(serial) {
   serial = serial.trim(); if (!serial) return;
-  const u = await api('/api/lookup?serial=' + encodeURIComponent(serial));
+  const d = await api('/api/lookup?detail=1&serial=' + encodeURIComponent(serial));
   $('#scanInput').value = '';
-  if (u) {
-    if (location.hash !== '#/product/' + u.product) { S.keepDrawer = true; location.hash = '#/product/' + u.product; }
-    openUnit(u.id);
+  if (d) {
+    showUnit(d); // open the unit first (one request), then load the product list behind it
+    if (location.hash !== '#/product/' + d.unit.product) { S.keepDrawer = true; location.hash = '#/product/' + d.unit.product; }
   } else {
     const ok = await ask({ title: 'Serial number not found', message: `“${esc(serial)}” is not registered yet. Register it as a new unit?`, okText: 'Register new unit' });
     if (ok) newUnits(null, serial);
@@ -951,7 +955,7 @@ async function showSettings() {
 
 // ------------------------------------------------------------------ click actions
 const ACT = {
-  camScan: () => cameraScan({ onCode: t => scan(t) }),
+  camScan: () => cameraScan({ onCode: t => { toast('Opening ' + t + '…'); scan(t); } }),
   camFill: el => { const inp = el.parentElement.querySelector('input[name=value]'); cameraScan({ onCode: t => { inp.value = t; inp.focus(); } }); },
   pickWorker, closeDrawer, editUnit, moreMenu,
   refresh: el => { el.classList.add('spin'); location.reload(); },

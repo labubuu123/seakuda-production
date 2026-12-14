@@ -62,6 +62,9 @@ Every process step has **Attach file**. Any file type is allowed: photos, PDF, E
 - Files are kept on the laptop in `data/attachments/` (not on GitHub). The Excel file has an **Attachments** sheet listing them.
 - Attaching and removing files is written in the unit's history.
 
+## Cycle test results and SOC chart
+On a set's page, **Attach file** stores files for the whole set (normally the cycle test CSV). **SOC chart** draws the MB_SOC (%) of each attached CSV as its own line (up to 8 at once); switch between *Time from start* (lines on top of each other, to compare runs) and *Clock time*. Rows where no battery was read (empty MB_SN) are left out. Files are kept in `data/attachments/set-<id>/`.
+
 ## Failure analysis
 **Failure analysis** (side menu, or More on a phone) shows, for each product, a bar for every process step with how many times it has failed (Today / 7 days / 30 days / All time). Failures that later passed a retest still count; 'open' means units still failed there now. Click a bar to see the serial numbers, then open them one by one.
 

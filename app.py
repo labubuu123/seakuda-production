@@ -154,6 +154,9 @@ CREATE TABLE IF NOT EXISTS ship_sets(
   id INTEGER PRIMARY KEY, set_no TEXT UNIQUE NOT NULL, status TEXT DEFAULT 'Packing',
   remark TEXT DEFAULT '', ship_ref TEXT DEFAULT '', created_by TEXT, created_at TEXT NOT NULL,
   shipped_by TEXT, shipped_at TEXT);
+CREATE TABLE IF NOT EXISTS set_files(
+  id INTEGER PRIMARY KEY, set_id INTEGER NOT NULL, name TEXT NOT NULL, stored TEXT NOT NULL,
+  size INTEGER, mime TEXT, uploaded_by TEXT, uploaded_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fail_events(
   id INTEGER PRIMARY KEY, unit_id INTEGER NOT NULL, step_id INTEGER NOT NULL,
   value TEXT, remark TEXT, worker TEXT, at TEXT NOT NULL);
@@ -896,6 +899,123 @@ def reorder_steps():
     return jsonify({"ok": True})
 
 
+# ---------------------------------------------------------------- set files (e.g. cycle test results) + SOC chart
+def set_file_row(c, fid):
+    f = c.execute("SELECT * FROM set_files WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("File not found.", 404)
+    return f
+
+
+@app.post("/api/sets/<int:sid>/files")
+def upload_set_files(sid):
+    w = (request.form.get("worker") or "").strip()
+    if not w:
+        raise ApiError("Please select your name (top right) before saving.")
+    c = db()
+    ss = set_detail(c, sid)
+    got = request.files.getlist("files")
+    if not got:
+        raise ApiError("No file received.")
+    folder = os.path.join(FILES, f"set-{sid}")
+    os.makedirs(folder, exist_ok=True)
+    names = []
+    for f in got:
+        name = os.path.basename((f.filename or "file").replace("\\", "/")).strip() or "file"
+        ext = os.path.splitext(name)[1][:12]
+        stored = os.urandom(12).hex() + "".join(ch for ch in ext if ch.isalnum() or ch == ".")
+        path = os.path.join(folder, stored)
+        f.save(path)
+        size = os.path.getsize(path)
+        if size > MAX_FILE_MB * 1024 * 1024:
+            os.remove(path)
+            raise ApiError(f"{name} is larger than {MAX_FILE_MB} MB.")
+        c.execute("""INSERT INTO set_files(set_id, name, stored, size, mime, uploaded_by, uploaded_at)
+                     VALUES (?,?,?,?,?,?,?)""", (sid, name, stored, size, f.mimetype or "", w, now()))
+        names.append(name)
+    log(c, w, "Set file attached", f"{ss['set_no']}: " + ", ".join(names))
+    changed()
+    return jsonify(set_detail(c, sid))
+
+
+@app.get("/api/setfiles/<int:fid>")
+def get_set_file(fid):
+    f = set_file_row(db(), fid)
+    inline = (f["mime"] or "").lower() in SAFE_INLINE
+    r = send_from_directory(os.path.join(FILES, f"set-{f['set_id']}"), f["stored"], as_attachment=not inline,
+                            download_name=f["name"], mimetype=f["mime"] or None)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Content-Security-Policy"] = "sandbox"
+    return r
+
+
+@app.delete("/api/setfiles/<int:fid>")
+def delete_set_file(fid):
+    w = need_worker(body())
+    c = db()
+    f = set_file_row(c, fid)
+    ss = set_detail(c, f["set_id"])
+    c.execute("DELETE FROM set_files WHERE id=?", (fid,))
+    for name in (f["stored"], f["stored"] + ".soc.json"):
+        try:
+            os.remove(os.path.join(FILES, f"set-{f['set_id']}", name))
+        except OSError:
+            pass
+    log(c, w, "Set file removed", f"{ss['set_no']}: {f['name']}")
+    changed()
+    return jsonify(set_detail(c, f["set_id"]))
+
+
+def read_soc_csv(path, max_points=2000):
+    """SOC over time from a cycle-test CSV (columns Date/Time and MB_SOC).
+    Rows where no battery was read (MB_SN empty or all zeros) are left out."""
+    import csv
+    pts, skipped = [], 0
+    with open(path, newline="", encoding="utf-8-sig", errors="replace") as fh:
+        rd = csv.DictReader(fh)
+        cols = {k.strip().lower(): k for k in (rd.fieldnames or [])}
+        tcol, scol, sncol, mcol = cols.get("date/time"), cols.get("mb_soc"), cols.get("mb_sn"), cols.get("mode")
+        if not tcol or not scol:
+            raise ApiError("This file has no 'Date/Time' and 'MB_SOC' columns, so no SOC chart can be made from it.")
+        for r in rd:
+            sn = (r.get(sncol) or "").strip() if sncol else "x"
+            if sncol and (not sn or not sn.strip("0")):
+                skipped += 1
+                continue
+            try:
+                t = dt.datetime.strptime((r[tcol] or "").strip()[:19], "%Y-%m-%d %H:%M:%S")
+                soc = float(r[scol])
+            except (ValueError, TypeError):
+                skipped += 1
+                continue
+            pts.append((t, soc, (r.get(mcol) or "").strip() if mcol else ""))
+    if not pts:
+        raise ApiError("No SOC readings found in this file.")
+    t0 = pts[0][0]
+    step = max(1, len(pts) // max_points)
+    keep = pts[::step]
+    if keep[-1] is not pts[-1]:
+        keep.append(pts[-1])
+    return {"start": t0.strftime("%Y-%m-%d %H:%M:%S"), "end": pts[-1][0].strftime("%Y-%m-%d %H:%M:%S"),
+            "readings": len(pts), "skipped": skipped,
+            "points": [[int((t - t0).total_seconds()), soc, m] for t, soc, m in keep]}
+
+
+@app.get("/api/setfiles/<int:fid>/soc")
+def set_file_soc(fid):
+    f = set_file_row(db(), fid)
+    path = os.path.join(FILES, f"set-{f['set_id']}", f["stored"])
+    cache = path + ".soc.json"
+    if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(path):
+        with open(cache, encoding="utf-8") as fh:
+            d = json.load(fh)
+    else:
+        d = read_soc_csv(path)
+        with open(cache, "w", encoding="utf-8") as fh:
+            json.dump(d, fh)
+    return jsonify({"id": f["id"], "name": f["name"], **d})
+
+
 # ---------------------------------------------------------------- analysis: where do units fail?
 @app.get("/api/analysis")
 def analysis():
@@ -1036,7 +1156,8 @@ def set_detail(c, sid):
     if not ss:
         raise ApiError("Set not found.", 404)
     units = rows(c.execute("SELECT id, product, serial, status, state FROM units WHERE set_id=? ORDER BY product", (sid,)))
-    return {**dict(ss), "units": units}
+    files = rows(c.execute("SELECT id, name, size, mime, uploaded_by, uploaded_at FROM set_files WHERE set_id=? ORDER BY id", (sid,)))
+    return {**dict(ss), "units": units, "files": files}
 
 
 def get_open_set(c, sid):
@@ -1134,6 +1255,9 @@ def delete_set(sid):
     ss = get_open_set(c, sid)
     c.execute("UPDATE units SET set_id=NULL WHERE set_id=?", (sid,))
     c.execute("DELETE FROM ship_sets WHERE id=?", (sid,))
+    c.execute("DELETE FROM set_files WHERE set_id=?", (sid,))
+    import shutil
+    shutil.rmtree(os.path.join(FILES, f"set-{sid}"), ignore_errors=True)
     log(c, w, "Set deleted", ss["set_no"])
     changed()
     return jsonify({"ok": True})

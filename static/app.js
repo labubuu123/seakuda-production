@@ -849,10 +849,10 @@ async function anStep(id) {
 
 // ------------------------------------------------------------------ shipping sets (final stage: all products packed together)
 const setProducts = () => (S.meta?.products || []).filter(p => p.in_set);
-function setSlots(set) {
+function setSlots(set) { // one line per product: name + serial (or Missing)
   return setProducts().map(p => {
     const u = set.units.find(x => x.product === p.code);
-    return `<span class="ss-slot ${u ? 'on' : ''}" title="${esc(p.name)}${u ? ': ' + esc(u.serial) : ' missing'}"><i style="background:${prod(p.code).color}"></i>${esc(p.name)}${u ? ' ✓' : ''}</span>`;
+    return `<div class="ss-line ${u ? 'on' : ''}"><i style="background:${prod(p.code).color}"></i><span class="pn">${esc(p.name)}</span>${u ? `<b class="ser">${esc(u.serial)}</b>${u.status === 'Failed' ? '<span class="pill st-Failed">Failed</span>' : ''}` : '<span class="miss">Missing</span>'}</div>`;
   }).join('');
 }
 async function showShipping() {
@@ -884,6 +884,7 @@ async function showSet(id) {
     <div class="card set-serial"><div class="card-b"><div class="ss-lab">Set serial no.</div>
       ${set.serial ? `<b class="ser ss-val">${esc(set.serial)}</b>` : '<span class="muted ss-val">Not added yet</span>'}
       <div class="ss-btns"><button class="btn sm ${set.serial ? '' : 'pri'}" data-act="setSerialCam">${IC.cam}Scan QR</button><button class="btn sm" data-act="setSerialType">${IC.edit}${set.serial ? 'Change' : 'Type'}</button></div></div></div>
+    ${setFilesCard(set)}
     ${open ? '' : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
@@ -893,6 +894,113 @@ async function showSet(id) {
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;
+}
+// Files attached to a set (cycle test results, usually CSV) + SOC chart
+const isCsv = f => /\.csv$/i.test(f.name);
+function setFilesCard(set) {
+  const files = set.files || [], nCsv = files.filter(isCsv).length;
+  return `<div class="card set-files"><div class="card-b">
+    <div class="sf-h"><span>${IC.clip}Cycle test results &amp; files <b>${files.length}</b></span>
+      <span class="row" style="gap:8px"><button class="btn sm" data-act="setAttach">${IC.plus}Attach file</button>
+      <button class="btn sm pri" data-act="socChart" ${nCsv ? '' : 'disabled title="Attach a cycle test CSV first"'}>${IC.trend}SOC chart</button></span></div>
+    ${files.length ? `<div class="sf-list">${files.map(f => {
+      const x = (f.name.includes('.') ? f.name.split('.').pop() : 'file').slice(0, 4).toLowerCase();
+      return `<div class="sf-i"><a href="/api/setfiles/${f.id}" target="_blank" rel="noopener"><span class="sf-t"><b style="background:${FTYPE[x] || '#64748b'}">${esc(x.toUpperCase())}</b></span>
+        <span class="sf-n"><span>${esc(f.name)}</span><small>${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
+        <button data-act="setDelFile" data-id="${f.id}" title="Remove file" aria-label="Remove ${esc(f.name)}">${IC.x}</button></div>`;
+    }).join('')}</div>` : '<div class="muted small">No files yet. Attach the cycle test result (CSV) here, then press SOC chart.</div>'}
+  </div></div>`;
+}
+// upload files with a progress label on the button; resolves with the server's JSON
+function uploadFiles(url, files, btn) {
+  return new Promise((resolve, reject) => {
+    const big = files.find(f => f.size > 50 * 1048576);
+    if (big) { toast(`${big.name} is larger than 50 MB`, 'err'); return reject(new Error('too big')); }
+    const fd = new FormData(); fd.append('worker', S.worker); files.forEach(f => fd.append('files', f, f.name));
+    const label = btn.innerHTML; btn.disabled = true;
+    const x = new XMLHttpRequest(); x.open('POST', url);
+    x.upload.onprogress = e => { if (e.lengthComputable) btn.innerHTML = `Uploading ${Math.round(100 * e.loaded / e.total)}%`; };
+    const done = () => { btn.disabled = false; btn.innerHTML = label; };
+    x.onload = () => {
+      let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { }
+      if (x.status === 401) { location.href = '/login'; return; }
+      done();
+      if (x.status !== 200) { toast(d.error || 'Upload failed', 'err'); return reject(new Error(d.error)); }
+      resolve(d);
+    };
+    x.onerror = () => { done(); toast('Upload failed - check the connection', 'err'); reject(new Error('network')); };
+    x.send(fd);
+  });
+}
+const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+async function socChart(ids) {
+  const set = S.set, csv = set.files.filter(isCsv);
+  ids = ids || csv.slice(-SERIES.length).map(f => f.id);
+  const m = modal({ title: 'SOC chart', sub: esc(set.set_no) + ' · loading…', wide: true, body: '<div class="loading-steps"><i></i><i></i><i></i></div>',
+    foot: `<button class="btn" onclick="closeModal()">Close</button>` });
+  m.classList.add('xwide');
+  let data;
+  try { data = await Promise.all(ids.map(id => api(`/api/setfiles/${id}/soc`))); }
+  catch (e) { closeModal(); return; }
+  const xMode = S.socX || 'elapsed';
+  const color = id => SERIES[csv.findIndex(f => f.id === id) % SERIES.length];
+  m.querySelector('.modal-h p').innerHTML = `${esc(set.set_no)} · ${data.length} file${data.length > 1 ? 's' : ''} · MB_SOC (%) over time`;
+  m.querySelector('.modal-b').innerHTML = `
+    <div class="soc-bar"><div class="seg">${[['elapsed', 'Time from start'], ['clock', 'Clock time']].map(([v, l]) => `<button class="${v === xMode ? 'on' : ''}" data-x="${v}">${l}</button>`).join('')}</div>
+      ${csv.length > 1 ? `<div class="soc-pick">${csv.map(f => `<label><input type="checkbox" value="${f.id}" ${ids.includes(f.id) ? 'checked' : ''}><i style="background:${color(f.id)}"></i>${esc(f.name)}</label>`).join('')}</div>` : ''}</div>
+    <div class="soc-legend">${data.map(d => `<span><i style="background:${color(d.id)}"></i><b>${esc(d.name)}</b><small>${esc(d.start.slice(5, 16))} → ${esc(d.end.slice(5, 16))} · ${d.readings.toLocaleString()} readings${d.skipped ? ` · ${d.skipped} without battery left out` : ''}</small></span>`).join('')}</div>
+    <div class="soc-wrap"><svg class="soc-svg" viewBox="0 0 900 380" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>`;
+  m.querySelectorAll('.soc-bar .seg button').forEach(b => b.onclick = () => { S.socX = b.dataset.x; socChart(ids); });
+  m.querySelectorAll('.soc-pick input').forEach(c => c.onchange = () => {
+    const sel = [...m.querySelectorAll('.soc-pick input:checked')].map(x => +x.value);
+    if (!sel.length) { c.checked = true; return; }
+    if (sel.length > SERIES.length) { c.checked = false; return toast(`At most ${SERIES.length} files at once`, 'err'); }
+    socChart(sel);
+  });
+  drawSoc(m, data, xMode, color);
+}
+function drawSoc(m, data, xMode, color) {
+  const svg = m.querySelector('.soc-svg'), tip = m.querySelector('.soc-tip');
+  const W = 900, H = 380, L = 44, R = 14, T = 12, B = 34, pw = W - L - R, ph = H - T - B;
+  const ts = s => new Date(s.replace(' ', 'T')).getTime() / 1000;
+  const series = data.map(d => ({ d, xs: d.points.map(p => xMode === 'clock' ? ts(d.start) + p[0] : p[0]), ys: d.points.map(p => p[1]), modes: d.points.map(p => p[2]) }));
+  const x0 = Math.min(...series.map(s => s.xs[0])), x1 = Math.max(...series.map(s => s.xs[s.xs.length - 1]), x0 + 60);
+  const X = v => L + (v - x0) / (x1 - x0) * pw, Y = v => T + (1 - v / 100) * ph;
+  const fmtX = v => {
+    if (xMode === 'clock') { const t = new Date(v * 1000); return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (x1 - x0 > 86400 ? ' ' + t.toLocaleDateString([], { day: 'numeric', month: 'short' }) : ''); }
+    const h = Math.floor(v / 3600), mm = Math.floor(v % 3600 / 60); return `${h}h${String(mm).padStart(2, '0')}`;
+  };
+  const span = x1 - x0, stepT = [600, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find(s => span / s <= 8) || 86400;
+  const ticks = []; for (let v = Math.ceil(x0 / stepT) * stepT; v <= x1; v += stepT) ticks.push(v);
+  let g = '';
+  for (const v of [0, 25, 50, 75, 100]) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="soc-grid"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" class="soc-ax">${v}%</text>`;
+  for (const v of ticks) g += `<text x="${X(v)}" y="${H - 10}" text-anchor="middle" class="soc-ax">${fmtX(v)}</text>`;
+  g += series.map(s => `<polyline fill="none" stroke="${color(s.d.id)}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${s.xs.map((x, i) => X(x).toFixed(1) + ',' + Y(s.ys[i]).toFixed(1)).join(' ')}"/>`).join('');
+  g += `<line class="soc-cross" y1="${T}" y2="${T + ph}" x1="-10" x2="-10"/>` + series.map((s, i) => `<circle class="soc-dot" r="4" cx="-10" cy="-10" fill="${color(s.d.id)}" data-i="${i}"/>`).join('');
+  svg.innerHTML = g;
+  const cross = svg.querySelector('.soc-cross'), dots = svg.querySelectorAll('.soc-dot');
+  const near = (arr, v) => { let lo = 0, hi = arr.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < v) lo = mid + 1; else hi = mid; } return lo > 0 && Math.abs(arr[lo - 1] - v) < Math.abs(arr[lo] - v) ? lo - 1 : lo; };
+  const move = e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
+    if (px < L || px > W - R) return leave();
+    const v = x0 + (px - L) / pw * (x1 - x0);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px);
+    const rows = [];
+    series.forEach((s, i) => {
+      const inside = v >= s.xs[0] - 30 && v <= s.xs[s.xs.length - 1] + 30, k = near(s.xs, v);
+      dots[i].setAttribute('cx', inside ? X(s.xs[k]) : -10); dots[i].setAttribute('cy', inside ? Y(s.ys[k]) : -10);
+      if (inside) rows.push({ c: color(s.d.id), n: s.d.name, y: s.ys[k], md: s.modes[k] });
+    });
+    tip.hidden = false;
+    tip.innerHTML = '';
+    const head = document.createElement('b'); head.textContent = fmtX(v); tip.appendChild(head);
+    rows.forEach(r0 => { const d = document.createElement('div'); const i = document.createElement('i'); i.style.background = r0.c; d.appendChild(i);
+      const t = document.createElement('span'); t.textContent = `${r0.y}%${r0.md ? ' · ' + r0.md : ''} — ${r0.n}`; d.appendChild(t); tip.appendChild(d); });
+    const wrap = svg.parentElement.getBoundingClientRect(), left = e.clientX - wrap.left;
+    tip.style.left = Math.min(left + 14, wrap.width - tip.offsetWidth - 4) + 'px'; tip.style.top = '8px';
+  };
+  const leave = () => { tip.hidden = true; cross.setAttribute('x1', -10); cross.setAttribute('x2', -10); dots.forEach(d => { d.setAttribute('cx', -10); d.setAttribute('cy', -10); }); };
+  svg.onpointermove = move; svg.onpointerdown = move; svg.onpointerleave = leave;
 }
 async function setAdd(body) {
   if (!requireWorker()) return null;
@@ -1144,6 +1252,24 @@ const ACT = {
     if (r === null || !r.trim() || r.trim() === S.set.set_no) return;
     await api('/api/sets/' + S.set.id, { method: 'PATCH', body: { name: r } }); toast('Set renamed'); showSet(S.set.id);
   },
+  setAttach: el => {
+    if (!requireWorker()) return;
+    const sid = S.set.id, inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
+    inp.onchange = async () => {
+      const list = [...inp.files]; if (!list.length) return;
+      try { await uploadFiles(`/api/sets/${sid}/files`, list, el); } catch (e) { return; }
+      toast(list.length === 1 ? `${list[0].name} attached` : `${list.length} files attached`);
+      if (S.set && S.set.id === sid) showSet(sid);
+    };
+    inp.click();
+  },
+  setDelFile: async el => {
+    if (!requireWorker()) return;
+    const f = S.set.files.find(x => x.id === +el.dataset.id);
+    if (!f || !await ask({ title: 'Remove this file?', message: `“${esc(f.name)}” will be deleted. This is written in the history.`, okText: 'Remove', danger: true })) return;
+    await api('/api/setfiles/' + f.id, { method: 'DELETE', body: {} }); toast('File removed'); showSet(S.set.id);
+  },
+  socChart: () => socChart(),
   setSerialType: async () => {
     if (!requireWorker()) return;
     const r = await ask({ title: 'Set serial no.', input: { label: 'Serial number of this set (leave empty to remove it)', value: S.set.serial || '', placeholder: 'Scan or type' }, okText: 'Save' });

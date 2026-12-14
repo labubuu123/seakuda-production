@@ -55,6 +55,13 @@ At the end, one Battery + one UPS + one LCD + one Cradle are packed together and
 - When all four are in, press **Ship this set** and enter the DO / invoice number. All four units become *Shipped* and are locked.
 - The Excel file has a **Shipping Sets** sheet, one row per set with each product's serial number.
 
+## Attaching files to a step
+Every process step has **Attach file**. Any file type is allowed: photos, PDF, Excel, Word, and so on. The limit is 50 MB per file, and you can pick several files at once.
+- On a phone, Attach file can also take a photo with the camera.
+- Pictures and PDFs open in the browser; other files download.
+- Files are kept on the laptop in `data/attachments/` (not on GitHub). The Excel file has an **Attachments** sheet listing them.
+- Attaching and removing files is written in the unit's history.
+
 ## Failed units
 On the Summary page, click **Failed / on hold** (or *Failed* under a product, or the red *fail* tag on a process step). The first failed unit opens, and **Next ›** goes to the second, third and so on.
 

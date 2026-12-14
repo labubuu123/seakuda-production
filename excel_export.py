@@ -143,6 +143,15 @@ def build(conn, path, ts):
         if x[9] in ("PASS", "FAIL", "N/A"):
             sh.cell(row=i, column=10).fill = {"PASS": PASS, "FAIL": FAIL, "N/A": NA}[x[9]]
 
+    # ---- Attachments (files themselves are in data/attachments/<unit id>/)
+    data = conn.execute(
+        """SELECT p.name, u.serial, s.name, a.name, ROUND(a.size / 1024.0, 1), a.uploaded_by, a.uploaded_at
+           FROM attachments a JOIN units u ON u.id=a.unit_id JOIN steps s ON s.id=a.step_id
+           JOIN products p ON p.code=u.product ORDER BY a.id DESC""").fetchall()
+    sh = wb.create_sheet("Attachments")
+    _table(sh, ["Product", "Serial No.", "Process / Test", "File", "Size (KB)", "Attached By", "Attached At"],
+           [tuple(x) for x in data], [10, 22, 30, 40, 10, 14, 19])
+
     # ---- Sequences
     sh = wb.create_sheet("Process Sequences")
     data = conn.execute(

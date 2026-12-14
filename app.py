@@ -26,6 +26,9 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "data")
 BACKUPS = os.path.join(DATA, "backups")
 os.makedirs(BACKUPS, exist_ok=True)
+FILES = os.path.join(DATA, "attachments")  # files attached to process steps: data/attachments/<unit id>/
+os.makedirs(FILES, exist_ok=True)
+MAX_FILE_MB = 50
 
 CONFIG = {"port": 8080, "excel_path": os.path.join(DATA, "Seakuda_Production_Records.xlsx")}
 _cfg_file = os.path.join(BASE, "config.json")
@@ -53,7 +56,8 @@ def _secret_key():
 
 app.secret_key = _secret_key()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                  PERMANENT_SESSION_LIFETIME=dt.timedelta(days=180))
+                  PERMANENT_SESSION_LIFETIME=dt.timedelta(days=180),
+                  MAX_CONTENT_LENGTH=260 * 1024 * 1024)  # one upload (several files) at most 260 MB
 
 
 # ---------------------------------------------------------------- helpers
@@ -150,6 +154,11 @@ CREATE TABLE IF NOT EXISTS ship_sets(
   id INTEGER PRIMARY KEY, set_no TEXT UNIQUE NOT NULL, status TEXT DEFAULT 'Packing',
   remark TEXT DEFAULT '', ship_ref TEXT DEFAULT '', created_by TEXT, created_at TEXT NOT NULL,
   shipped_by TEXT, shipped_at TEXT);
+CREATE TABLE IF NOT EXISTS attachments(
+  id INTEGER PRIMARY KEY, unit_id INTEGER NOT NULL, step_id INTEGER NOT NULL,
+  name TEXT NOT NULL, stored TEXT NOT NULL, size INTEGER, mime TEXT,
+  uploaded_by TEXT, uploaded_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_att_unit ON attachments(unit_id, step_id);
 CREATE INDEX IF NOT EXISTS ix_units_product ON units(product, status);
 CREATE INDEX IF NOT EXISTS ix_log_ts ON log(ts);
 """
@@ -181,6 +190,10 @@ def checklist(conn, u):
     """Steps that belong to this unit, merged with what has been recorded."""
     steps = conn.execute("SELECT * FROM steps WHERE product=? ORDER BY sort, id", (u["product"],)).fetchall()
     recs = {r["step_id"]: r for r in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
+    files = {}
+    for f in conn.execute("SELECT id, step_id, name, size, mime, uploaded_by, uploaded_at FROM attachments WHERE unit_id=? ORDER BY id",
+                          (u["id"],)):
+        files.setdefault(f["step_id"], []).append(dict(f))
     items = []
     for s in steps:
         r = recs.get(s["id"])
@@ -194,6 +207,7 @@ def checklist(conn, u):
         it["done"] = bool(r and r["done"])
         for k in ("value", "result", "remark", "done_by", "done_at", "attempts"):
             it[k] = r[k] if r else None
+        it["files"] = files.get(s["id"], [])
         items.append(it)
     return items
 
@@ -827,6 +841,81 @@ def reorder_steps():
     refresh_product(c, d.get("product"))
     changed()
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- attachments (any file, per process step)
+SAFE_INLINE = {"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"}  # shown in the browser; all else downloads
+
+
+@app.post("/api/units/<int:uid>/steps/<int:sid>/files")
+def upload_files(uid, sid):
+    w = (request.form.get("worker") or "").strip()
+    if not w:
+        raise ApiError("Please select your name (top right) before saving.")
+    c = db()
+    u = get_unit(c, uid)
+    if u["state"] in ("scrapped", "shipped"):
+        raise ApiError(f"This unit is {u['state']} - its records are locked.")
+    s = c.execute("SELECT name FROM steps WHERE id=? AND product=?", (sid, u["product"])).fetchone()
+    if not s:
+        raise ApiError("Step not found for this product.", 404)
+    got = request.files.getlist("files")
+    if not got:
+        raise ApiError("No file received.")
+    folder = os.path.join(FILES, str(uid))
+    os.makedirs(folder, exist_ok=True)
+    names = []
+    for f in got:
+        name = os.path.basename((f.filename or "file").replace("\\", "/")).strip() or "file"
+        ext = os.path.splitext(name)[1][:12]
+        stored = os.urandom(12).hex() + "".join(ch for ch in ext if ch.isalnum() or ch == ".")
+        path = os.path.join(folder, stored)
+        f.save(path)
+        size = os.path.getsize(path)
+        if size > MAX_FILE_MB * 1024 * 1024:
+            os.remove(path)
+            raise ApiError(f"{name} is larger than {MAX_FILE_MB} MB.")
+        c.execute("""INSERT INTO attachments(unit_id, step_id, name, stored, size, mime, uploaded_by, uploaded_at)
+                     VALUES (?,?,?,?,?,?,?,?)""", (uid, sid, name, stored, size, f.mimetype or "", w, now()))
+        names.append(name)
+    log(c, w, "File attached", f"{s['name']}: " + ", ".join(names), u["product"], u["serial"])
+    changed()
+    return jsonify(unit_payload(c, get_unit(c, uid)))
+
+
+@app.get("/api/files/<int:fid>")
+def get_file(fid):
+    f = db().execute("SELECT * FROM attachments WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("File not found.", 404)
+    inline = (f["mime"] or "").lower() in SAFE_INLINE and not request.args.get("download")
+    r = send_from_directory(os.path.join(FILES, str(f["unit_id"])), f["stored"], as_attachment=not inline,
+                            download_name=f["name"], mimetype=f["mime"] or None)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Content-Security-Policy"] = "sandbox"  # an uploaded file can never run scripts in Seakuda
+    return r
+
+
+@app.delete("/api/files/<int:fid>")
+def delete_file(fid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    f = c.execute("SELECT * FROM attachments WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("File not found.", 404)
+    u = get_unit(c, f["unit_id"])
+    if u["state"] in ("scrapped", "shipped"):
+        raise ApiError(f"This unit is {u['state']} - its records are locked.")
+    c.execute("DELETE FROM attachments WHERE id=?", (fid,))
+    try:
+        os.remove(os.path.join(FILES, str(f["unit_id"]), f["stored"]))
+    except OSError:
+        pass
+    step = c.execute("SELECT name FROM steps WHERE id=?", (f["step_id"],)).fetchone()
+    log(c, w, "File removed", f"{step['name'] if step else ''}: {f['name']}", u["product"], u["serial"])
+    changed()
+    return jsonify(unit_payload(c, u))
 
 
 # ---------------------------------------------------------------- shipping sets

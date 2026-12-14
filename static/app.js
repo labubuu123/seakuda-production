@@ -58,6 +58,9 @@ const IC = {
   alert: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
   cam: '<svg class="ic" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
   ship: '<svg class="ic" viewBox="0 0 24 24"><path d="M1 3h15v13H1zM16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>',
+  clip: '<svg class="ic" viewBox="0 0 24 24"><path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>',
+  file: '<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  img: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>',
   trend: '<svg class="ic" viewBox="0 0 24 24"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>',
 };
 
@@ -472,6 +475,18 @@ function limitText(s) {
   if (hi !== null) return `Limit ≤ ${fmtN(hi)}${u}`;
   return '';
 }
+const fmtSize = b => b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+// Files attached to a step (any type). Pictures and PDFs open in the browser; other files download.
+function stepFiles(s, locked) {
+  const files = s.files || [];
+  if (!files.length && locked) return '';
+  return `<div class="step-files">${files.map(f => {
+    const isImg = /^image\//.test(f.mime || ''), x = (f.name.split('.').pop() || '').slice(0, 4).toUpperCase();
+    return `<span class="fchip" title="${esc(f.name)} · ${fmtSize(f.size || 0)} · by ${esc(f.uploaded_by)} ${fmtT(f.uploaded_at)}">
+      <a href="/api/files/${f.id}" target="_blank" rel="noopener">${isImg ? IC.img : IC.file}<span class="fn">${esc(f.name)}</span><em>${esc(x)} · ${fmtSize(f.size || 0)}</em></a>
+      ${locked ? '' : `<button data-act="delFile" data-id="${f.id}" title="Remove file">${IC.x}</button>`}</span>`;
+  }).join('')}${locked ? '' : `<button class="btn sm ghost att-btn" data-act="attachFile" data-id="${s.step_id}">${IC.clip}Attach file</button>`}</div>`;
+}
 function stepCard(s, i, u, locked) {
   const editing = S.editing.has(s.step_id);
   const isNext = u.next_step_id === s.step_id && !locked && !u.fail_step;
@@ -504,7 +519,7 @@ function stepCard(s, i, u, locked) {
     if (editing) out += `<button class="btn ghost" type="button" data-act="cancelEdit" data-id="${s.step_id}">Cancel</button>`;
     out += `</form>`;
   }
-  return out + '</div></div>';
+  return out + stepFiles(s, locked) + '</div></div>';
 }
 function bindStepForms() {
   document.querySelectorAll('.step-form').forEach(f => {
@@ -992,6 +1007,36 @@ const ACT = {
   },
   exportNow: async () => { const st = await api('/api/export', { method: 'POST' }); renderExcel(st); toast(st.ok ? 'Excel updated' : st.message, st.ok ? 'ok' : 'err'); showSettings(); },
   newUnits: el => newUnits(el.dataset.p),
+  attachFile: el => {
+    if (!requireWorker()) return;
+    const sid = +el.dataset.id, uid = S.unitId;
+    const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
+    inp.onchange = () => {
+      const list = [...inp.files]; if (!list.length) return;
+      const big = list.find(f => f.size > 50 * 1048576);
+      if (big) return toast(`${big.name} is larger than 50 MB`, 'err');
+      const fd = new FormData(); fd.append('worker', S.worker); list.forEach(f => fd.append('files', f, f.name));
+      el.disabled = true; const label = el.innerHTML;
+      const x = new XMLHttpRequest(); x.open('POST', `/api/units/${uid}/steps/${sid}/files`);
+      x.upload.onprogress = e => { if (e.lengthComputable) el.innerHTML = `${IC.clip}Uploading ${Math.round(100 * e.loaded / e.total)}%`; };
+      x.onload = () => {
+        let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { }
+        if (x.status === 401) { location.href = '/login'; return; }
+        if (x.status !== 200) { el.disabled = false; el.innerHTML = label; return toast(d.error || 'Upload failed', 'err'); }
+        if (S.unitId === uid) { S.unit = d; renderDrawer(); }
+        toast(list.length === 1 ? `${list[0].name} attached` : `${list.length} files attached`);
+      };
+      x.onerror = () => { el.disabled = false; el.innerHTML = label; toast('Upload failed - check the connection', 'err'); };
+      x.send(fd);
+    };
+    inp.click();
+  },
+  delFile: async el => {
+    if (!requireWorker()) return;
+    const f = S.unit.steps.flatMap(s => s.files || []).find(x => x.id === +el.dataset.id);
+    if (!f || !await ask({ title: 'Remove this file?', message: `“${esc(f.name)}” will be deleted. This is written in the history.`, okText: 'Remove', danger: true })) return;
+    S.unit = await api('/api/files/' + f.id, { method: 'DELETE', body: {} }); renderDrawer(); toast('File removed');
+  },
   queueFailed: async (el, e) => {
     e && e.stopPropagation();
     if (el.dataset.stepid) { // the red "N fail" tag on a process step: units with a FAIL result on that step

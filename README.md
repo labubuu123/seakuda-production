@@ -1,4 +1,4 @@
-# Seakuda Production – Production Record System
+﻿# Seakuda Production – Production Record System
 
 Tracks every Battery, UPS, LCD and Cradle unit through its process and test steps. The app is where work is done. The Excel file is generated automatically as the record.
 
@@ -48,6 +48,7 @@ The first time each phone opens the https address, the browser warns that the co
 
 ## Shipping sets (final stage)
 At the end, one Battery + one UPS + one LCD + one Cradle are packed together and shipped as a **set**.
+**BUB** (the backup battery that sits inside the UPS) is a record only: it has its own process steps and Excel sheet, but it is not part of shipping sets.
 - Open **Shipping sets** (left menu on a PC, or **More** on a phone) and press **New shipping set**.
 - Fill each product slot by scanning or typing any serial number (Seakuda puts it in the right slot), by **Choose from list**, or on a phone with **Scan all** (scan the four QR codes one after another).
 - Only **Completed** units can be packed, and each unit can be in only one set.

@@ -118,15 +118,16 @@ def build(conn, path, ts):
 
     # ---- Shipping sets (one row per set, one column per product's serial number)
     sh = wb.create_sheet("Shipping Sets")
+    set_products = [p for p in products if p["in_set"]]
     sets = conn.execute("SELECT * FROM ship_sets ORDER BY id DESC").fetchall()
     data = []
     for ss in sets:
         ser = {r["product"]: r["serial"] for r in conn.execute("SELECT product, serial FROM units WHERE set_id=?", (ss["id"],))}
-        data.append((ss["set_no"], ss["status"], ss["ship_ref"]) + tuple(ser.get(p["code"], "") for p in products)
+        data.append((ss["set_no"], ss["status"], ss["ship_ref"]) + tuple(ser.get(p["code"], "") for p in set_products)
                     + (ss["created_by"], ss["created_at"], ss["shipped_by"], ss["shipped_at"], ss["remark"]))
-    _table(sh, ["Set No.", "Status", "DO / Invoice"] + [p["name"] for p in products]
+    _table(sh, ["Set No.", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
            + ["Created By", "Created At", "Shipped By", "Shipped At", "Remark"], data,
-           [18, 10, 16] + [22] * len(products) + [13, 19, 13, 19, 24])
+           [18, 10, 16] + [22] * len(set_products) + [13, 19, 13, 19, 24])
 
     # ---- Test details (long format: one row per recorded step - best for pivot tables)
     data = conn.execute(

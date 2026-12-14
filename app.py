@@ -121,7 +121,7 @@ def log(conn, worker, action, detail="", product="", serial=""):
 # ---------------------------------------------------------------- schema
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS products(
-  code TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER DEFAULT 0);
+  code TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER DEFAULT 0, in_set INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS workers(
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS steps(
@@ -168,6 +168,10 @@ def init_db():
         c.execute("ALTER TABLE units ADD COLUMN set_id INTEGER")
     if not c.execute("SELECT 1 FROM products").fetchone():
         seed.seed(c, now())
+    if "in_set" not in [r[1] for r in c.execute("PRAGMA table_info(products)")]:  # added later
+        c.execute("ALTER TABLE products ADD COLUMN in_set INTEGER DEFAULT 1")
+    # BUB = backup battery that sits inside the UPS: its own records only, not part of shipping sets
+    c.execute("INSERT OR IGNORE INTO products(code, name, sort, in_set) VALUES('BUB', 'BUB', 4, 0)")
     c.commit()
     c.close()
 
@@ -544,7 +548,7 @@ def summary():
         completed_ever = c.execute("SELECT COUNT(*) FROM units WHERE product=? AND completed_at IS NOT NULL",
                                    (code,)).fetchone()[0]
         out.append({
-            "code": code, "name": p["name"],
+            "code": code, "name": p["name"], "in_set": p["in_set"],
             "total": sum(counts.values()), "counts": counts,
             "created_today": c.execute("SELECT COUNT(*) FROM units WHERE product=? AND created_at LIKE ?",
                                        (code, t + "%")).fetchone()[0],
@@ -924,6 +928,8 @@ def set_add_unit(sid):
     if u["set_id"]:
         other = c.execute("SELECT set_no FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
         raise ApiError(f"{pname} {u['serial']} is already in set {other['set_no'] if other else '?'}.")
+    if not c.execute("SELECT in_set FROM products WHERE code=?", (u["product"],)).fetchone()["in_set"]:
+        raise ApiError(f"{pname} {u['serial']} is not part of a shipping set (it is a record only).")
     if u["state"] != "active" or u["status"] != "Completed":
         raise ApiError(f"{pname} {u['serial']} is {u['status']}. Only Completed units can be packed for shipping.")
     have = c.execute("SELECT serial FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
@@ -959,7 +965,7 @@ def ship_set(sid):
     ref = (d.get("ship_ref") or "").strip()
     if not ref:
         raise ApiError("Please enter the DO / invoice number.")
-    products = c.execute("SELECT code, name FROM products ORDER BY sort").fetchall()
+    products = c.execute("SELECT code, name FROM products WHERE in_set=1 ORDER BY sort").fetchall()
     have = {u["product"]: u for u in ss["units"]}
     missing = [p["name"] for p in products if p["code"] not in have]
     if missing:

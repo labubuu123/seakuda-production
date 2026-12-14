@@ -459,7 +459,7 @@ body.touch .cam-only{display:inline-flex}
   .scan .cam-btn{display:none!important} /* the big Scan button in the tab bar does this on phones */
   .view{padding:14px 12px calc(92px + env(safe-area-inset-bottom))}
   /* bottom tab bar */
-  .tabbar{display:grid;grid-template-columns:repeat(5,1fr);align-items:end;position:fixed;left:0;right:0;bottom:0;z-index:30;
+  .tabbar{display:grid;grid-template-columns:repeat(5,1fr);align-items:center;position:fixed;left:0;right:0;bottom:0;z-index:30;
     background:rgba(255,255,255,.97);backdrop-filter:blur(10px);border-top:1px solid var(--line);
     padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(15,23,42,.06)}
   .tb{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 0 4px;border:0;background:none;color:var(--ink3);
@@ -467,11 +467,11 @@ body.touch .cam-only{display:inline-flex}
   .tb .ic{width:23px;height:23px;stroke-width:1.9}
   .tb.on{color:var(--blue)}
   .tb.on .ic{stroke-width:2.3}
-  .tb-scan{justify-self:center;display:flex;flex-direction:column;align-items:center;gap:4px;border:0;background:none;cursor:pointer;
-    color:var(--blue);font:700 11px/1 inherit;font-family:inherit;margin-top:-26px;-webkit-tap-highlight-color:transparent}
-  .tb-scan .ic{width:58px;height:58px;padding:16px;border-radius:50%;color:#fff;stroke-width:2;
-    background:linear-gradient(145deg,#3b6fd6,#2f5cb8);box-shadow:0 8px 20px rgba(47,92,184,.45),0 0 0 5px #fff}
-  .tb-scan:active .ic{transform:scale(.94)}
+  .tb-scan{justify-self:center;align-self:center;border:0;background:none;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .tb-scan .fab{width:54px;height:54px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(145deg,#3b6fd6,#2f5cb8);box-shadow:0 6px 16px rgba(47,92,184,.4);transition:transform .12s}
+  .tb-scan .fab .ic{width:26px;height:26px;color:#fff;stroke-width:2}
+  .tb-scan:active .fab{transform:scale(.93)}
   .toasts{bottom:calc(96px + env(safe-area-inset-bottom));width:92vw}
   /* product switcher on product pages */
   .prod-switch{display:flex;gap:6px;overflow-x:auto;margin:-2px -12px 14px;padding:2px 12px 4px;scrollbar-width:none}
@@ -492,8 +492,13 @@ body.touch .cam-only{display:inline-flex}
   .mm-row{display:flex;align-items:center;gap:14px;padding:13px 10px;border:0;background:none;border-radius:12px;text-align:left;
     color:var(--ink);text-decoration:none;cursor:pointer;font:inherit;width:100%}
   .mm-row:active{background:var(--bg)}
-  .mm-row>.ic{width:40px;height:40px;padding:10px;border-radius:11px;background:var(--blue-s);color:var(--blue);flex:none}
+  .mm-row .mi{width:40px;height:40px;border-radius:11px;background:var(--blue-s);color:var(--blue);flex:none;display:flex;align-items:center;justify-content:center}
+  .mm-row .mi .ic{width:20px;height:20px}
   .mm-row span{display:flex;flex-direction:column}
   .mm-row small,.mm-user small{color:var(--ink3);font-size:12.5px}
-  .mm-row[data-act=logout]>.ic{background:var(--red-s);color:var(--red)}
+  .mm-row[data-act=logout] .mi{background:var(--red-s);color:var(--red)}
+  .mm-mode{display:flex;align-items:center;gap:12px;padding:10px;margin-bottom:4px;border-bottom:1px solid var(--line2)}
+  .mm-mode span{flex:1;display:flex;flex-direction:column}
+  .mm-mode small{color:var(--ink3);font-size:12.5px}
+  .mm-mode .seg{width:auto}
 }

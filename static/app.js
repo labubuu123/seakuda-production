@@ -133,19 +133,21 @@ function renderTabbar(page) {
   $('#tabbar').innerHTML =
     t(page === 'dashboard', '#/dashboard', IC.home, 'Summary') +
     t(page === 'product', prodHref, IC.box, 'Products') +
-    `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code">${IC.cam}<span>Scan</span></button>` +
+    `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     t(page === 'log', '#/log', IC.log, 'Activity') +
     `<button class="tb ${page === 'sequences' || page === 'settings' ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
   const row = (act, icon, label, sub = '', href = '') => href
-    ? `<a class="mm-row" href="${href}" onclick="closeModal()">${icon}<span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></a>`
-    : `<button class="mm-row" data-act="${act}">${icon}<span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+    ? `<a class="mm-row" href="${href}" onclick="closeModal()"><i class="mi">${icon}</i><span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></a>`
+    : `<button class="mm-row" data-act="${act}"><i class="mi">${icon}</i><span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
   modal({
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
+      <div class="mm-mode"><span><b>Scan with</b><small>${scanMode() === 'photo' ? 'Phone camera app: take a photo of the QR code' : 'Live camera: reads the QR code automatically'}</small></span>
+        <div class="seg"><button class="${scanMode() === 'photo' ? 'on' : ''}" data-act="setScanMode" data-m="photo">Photo</button><button class="${scanMode() === 'live' ? 'on' : ''}" data-act="setScanMode" data-m="live">Live</button></div></div>
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
       ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
       ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
@@ -553,20 +555,34 @@ function beep() {
     o.start(); o.stop(a.currentTime + 0.09);
   } catch (e) { }
 }
+// Opens the phone's own camera app (proper autofocus); the QR code is read from the photo.
+async function shrinkPhoto(file) {
+  try { // big phone photos: resize to 2000 px before upload (faster over the internet)
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const sc = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    if (sc === 1) return file;
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', 0.92));
+  } catch (e) { return file; }
+}
 function photoScan(onCode) {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+  inp.style.cssText = 'position:fixed;left:-999px;opacity:0';
+  document.body.appendChild(inp); // iPhone needs it on the page
   inp.onchange = async () => {
-    const f = inp.files[0]; if (!f) return;
-    toast('Reading barcode…', 'info');
+    const f = inp.files[0]; inp.remove(); if (!f) return;
+    toast('Reading QR code…', 'info');
     try {
-      const t = await decodeBlob(f);
+      const t = await decodeBlob(await shrinkPhoto(f));
       if (t) { beep(); onCode(t); }
-      else toast('No QR code found. Hold the phone closer, keep it steady, and use good light.', 'err');
+      else toast('No QR code found in the photo. Take it again a little closer, with the QR code sharp and in the middle.', 'err');
     } catch (e) { toast(e.message, 'err'); }
   };
   inp.click();
 }
+const scanMode = () => localStorage.getItem('seakuda.scanMode') || 'photo';
 function stopCamera() {
   CAM.on = false; clearTimeout(CAM.timer);
   if (CAM.stream) CAM.stream.getTracks().forEach(t => t.stop());
@@ -575,6 +591,7 @@ function stopCamera() {
 }
 // continuous = keep the camera open and report every new code (used to register many units in a row)
 async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }) {
+  if (scanMode() === 'photo') return photoScan(onCode); // must stay before any await (phones need the tap)
   if (!liveCamOK()) {
     if (!S.camTipShown) { S.camTipShown = true; toast('Live camera needs the https:// address. Taking a photo instead.', 'info'); }
     return photoScan(onCode);
@@ -808,6 +825,7 @@ const ACT = {
   camScan: () => cameraScan({ onCode: t => scan(t) }),
   camFill: el => { const inp = el.parentElement.querySelector('input[name=value]'); cameraScan({ onCode: t => { inp.value = t; inp.focus(); } }); },
   pickWorker, closeDrawer, editUnit, moreMenu,
+  setScanMode: el => { localStorage.setItem('seakuda.scanMode', el.dataset.m); toast(el.dataset.m === 'photo' ? 'Scan opens the phone camera: take a photo' : 'Scan uses the live camera'); moreMenu(); },
   refresh: el => { el.classList.add('spin'); location.reload(); },
   setWorker: el => { S.worker = el.dataset.name; localStorage.setItem('seakuda.worker', S.worker); renderWorker(); closeModal(); toast(`Hello, ${S.worker}!`); },
   addWorkerQuick: async () => {

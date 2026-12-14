@@ -810,6 +810,14 @@ def export():
 
 
 # ---------------------------------------------------------------- camera barcode / QR decoding
+SCAN_LOG = []  # last 30 camera reads, to see why a phone can't scan
+
+
+@app.get("/api/decode/log")
+def decode_log():
+    return jsonify(SCAN_LOG[::-1])
+
+
 @app.post("/api/decode")
 def decode_image():
     """Phones send a camera frame or photo; we read any barcode / QR code in it (works offline)."""
@@ -849,6 +857,9 @@ def decode_image():
         codes = [r for r in zxingcpp.read_barcodes(t, formats=QR) if r.text.strip()]
         if codes:
             break
+    SCAN_LOG.append({"at": now(), "from": client_ip(), "agent": request.headers.get("User-Agent", "")[:120],
+                     "size": f"{w}x{h}", "bytes": len(raw), "found": codes[0].text.strip() if codes else None})
+    del SCAN_LOG[:-30]
     if not codes:
         return jsonify({"text": None, "all": []})
     return jsonify({"text": codes[0].text.strip(), "format": str(codes[0].format).split(".")[-1],

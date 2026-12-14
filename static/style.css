@@ -779,3 +779,4 @@ body{line-height:1.5}
 .set-serial .ss-btns{display:flex;gap:8px}
 @media (max-width:700px){.set-serial .ss-btns{width:100%}.set-serial .ss-btns .btn{flex:1;height:42px}}
 .card.set-serial{margin-bottom:16px}
+.cam-bad{color:#fca5a5;font-weight:600}

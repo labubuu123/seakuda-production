@@ -90,14 +90,14 @@ def _close(_exc):
 
 
 class ApiError(Exception):
-    def __init__(self, msg, code=400):
+    def __init__(self, msg, code=400, **extra):
         super().__init__(msg)
-        self.msg, self.code = msg, code
+        self.msg, self.code, self.extra = msg, code, extra
 
 
 @app.errorhandler(ApiError)
 def _api_error(e):
-    return jsonify({"error": e.msg}), e.code
+    return jsonify({"error": e.msg, **e.extra}), e.code
 
 
 def body():
@@ -1077,7 +1077,7 @@ def set_add_unit(sid):
     else:
         u = c.execute("SELECT * FROM units WHERE serial=?", ((d.get("serial") or "").strip(),)).fetchone()
     if not u:
-        raise ApiError(f"Serial number '{(d.get('serial') or '').strip()}' is not registered.")
+        raise ApiError(f"{(d.get('serial') or '').strip()} is not in the system. Register it under its product first.")
     pname = c.execute("SELECT name FROM products WHERE code=?", (u["product"],)).fetchone()["name"]
     if d.get("product") and d["product"] != u["product"]:  # scanned from a product slot: must be that product
         want = c.execute("SELECT name FROM products WHERE code=?", (d["product"],)).fetchone()
@@ -1085,8 +1085,10 @@ def set_add_unit(sid):
     if u["set_id"] == sid:
         return jsonify({**set_detail(c, sid), "added": None, "message": f"{pname} {u['serial']} is already in this set."})
     if u["set_id"]:
-        other = c.execute("SELECT set_no FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
-        raise ApiError(f"{pname} {u['serial']} is already in set {other['set_no'] if other else '?'}.")
+        other = c.execute("SELECT id, set_no FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
+        raise ApiError(f"{pname} {u['serial']} is already in set {other['set_no'] if other else '?'}.",
+                       other_set={"id": other["id"], "set_no": other["set_no"]} if other else None,
+                       unit={"product": pname, "serial": u["serial"]})
     if not c.execute("SELECT in_set FROM products WHERE code=?", (u["product"],)).fetchone()["in_set"]:
         raise ApiError(f"{pname} {u['serial']} is not part of a set (it is a record only).")
     if u["state"] != "active":

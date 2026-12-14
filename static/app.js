@@ -71,7 +71,7 @@ async function api(path, opts = {}) {
   try { res = await fetch(path, o); } catch (e) { toast('Cannot reach the Seakuda program. Is its window still running?', 'err'); throw e; }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.login) { location.href = '/login'; throw new Error('login'); }
-  if (!res.ok) { toast(data.error || 'Something went wrong', 'err'); throw new Error(data.error); }
+  if (!res.ok) { if (!opts.quiet) toast(data.error || 'Something went wrong', 'err'); const e = new Error(data.error); e.data = data; throw e; }
   return data;
 }
 function toast(msg, kind = 'ok') {
@@ -97,12 +97,12 @@ function modal({ title, sub = '', body = '', foot = '', wide = false, onOpen }) 
 function closeModal() { $('#modalWrap').classList.remove('open'); $('#modalWrap').innerHTML = ''; }
 $('#modalWrap').addEventListener('mousedown', e => { if (e.target.id === 'modalWrap') closeModal(); });
 
-function ask({ title, message = '', input = null, okText = 'Confirm', danger = false, required = false }) {
+function ask({ title, message = '', input = null, okText = 'Confirm', cancelText = 'Cancel', danger = false, required = false }) {
   return new Promise(resolve => {
     const m = modal({
       title, sub: message,
       body: input !== null ? `<label class="f">${esc(input.label || '')}</label><input class="inp" id="askIn" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}">` : '',
-      foot: `<button class="btn" id="askNo">Cancel</button><button class="btn ${danger ? 'bad' : 'pri'}" id="askOk">${okText}</button>`,
+      foot: `<button class="btn" id="askNo">${cancelText}</button><button class="btn ${danger ? 'bad' : 'pri'}" id="askOk">${okText}</button>`,
     });
     const inp = $('#askIn', m);
     const done = v => { closeModal(); resolve(v); };
@@ -709,9 +709,13 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
     if (continuous && seen.has(text.toLowerCase())) { msg.textContent = `Already added: ${text}`; return; }
     beep(); st.found = text;
     if (!continuous) { stopCamera(); onCode(text); return; }
-    seen.add(text.toLowerCase()); onCode(text);
-    msg.innerHTML = `<span class="cam-ok">✓ ${esc(text)}</span> — scan the next one`;
-    $('#camGot', w).insertAdjacentHTML('afterbegin', `<span class="schip">${esc(text)}</span>`);
+    seen.add(text.toLowerCase());
+    const ok = () => { if (!CAM.on) return; msg.innerHTML = `<span class="cam-ok">✓ ${esc(text)}</span> — scan the next one`; $('#camGot', w).insertAdjacentHTML('afterbegin', `<span class="schip">${esc(text)}</span>`); };
+    const r = onCode(text); // may return a promise: then wait for the server's answer before showing ✓
+    if (r && r.then) {
+      msg.textContent = `Checking ${text}…`;
+      r.then(ok, e => { seen.delete(text.toLowerCase()); if (CAM.on) msg.innerHTML = `<span class="cam-bad">✕ ${esc(e && e.message || 'Not accepted: ' + text)}</span>`; });
+    } else ok();
   };
   // The part of the video inside the on-screen square (plus a margin), at full camera detail
   const crop = document.createElement('canvas'), full = document.createElement('canvas'), up = document.createElement('canvas');
@@ -836,7 +840,6 @@ async function showSet(id) {
       ${set.serial ? `<b class="ser ss-val">${esc(set.serial)}</b>` : '<span class="muted ss-val">Not added yet</span>'}
       <div class="ss-btns"><button class="btn sm ${set.serial ? '' : 'pri'}" data-act="setSerialCam">${IC.cam}Scan QR</button><button class="btn sm" data-act="setSerialType">${IC.edit}${set.serial ? 'Change' : 'Type'}</button></div></div></div>
     ${open ? `<div class="card set-scan"><div class="card-b">
-      <label class="f">Scan the QR on each Battery, UPS, LCD and Cradle (or type the serial) — Seakuda puts each one in the right slot</label>
       <div class="row"><div class="search grow">${IC.search}<input class="inp" id="setIn" placeholder="Serial number" autocomplete="off"></div>
         <button class="btn pri" data-act="setAddTyped">Add</button>
         <button class="btn pri" data-act="setCam">${IC.cam}Scan QR codes</button></div></div></div>` : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
@@ -853,7 +856,17 @@ async function showSet(id) {
 }
 async function setAdd(body) {
   if (!requireWorker()) return null;
-  const r = await api(`/api/sets/${S.set.id}/units`, { method: 'POST', body });
+  let r;
+  try { r = await api(`/api/sets/${S.set.id}/units`, { method: 'POST', body, quiet: true }); }
+  catch (e) {
+    const o = e.data && e.data.other_set;
+    if (!o) { if (e.data) toast(e.message || 'Something went wrong', 'err'); throw e; }
+    // the product is packed in another set: say which one and offer to open it
+    stopCamera();
+    const go = await ask({ title: 'Already in another set', message: `${esc(e.data.unit.product)} <b class="ser">${esc(e.data.unit.serial)}</b> belongs to set <b>${esc(o.set_no)}</b>.<br>Remove it from that set first if it should go in this one.`, okText: `Open set ${esc(o.set_no)}`, cancelText: 'Stay here' });
+    if (go) location.hash = '#/shipping/' + o.id;
+    throw e;
+  }
   if (r.added) toast(`${r.added.name} ${r.added.serial} packed`); else if (r.message) toast(r.message);
   await showSet(S.set.id);
   return r;
@@ -1077,7 +1090,7 @@ const ACT = {
     if (!requireWorker()) return;
     cameraScan({ title: `Scan each product's QR (${setProducts().map(p => p.name).join(', ')})`, continuous: true, onCode: t => setAdd({ serial: t }).then(() => {
       if (S.set.units.length === setProducts().length) { stopCamera(); toast('All products packed — ready'); }
-    }).catch(() => { }) });
+    }) });
   },
   setCamOne: el => { if (!requireWorker()) return; cameraScan({ title: 'Scan the ' + prodName(el.dataset.p) + ' QR', onCode: t => setAdd({ serial: t, product: el.dataset.p }).catch(() => { }) }); },
   setRemove: async el => {

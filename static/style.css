@@ -819,3 +819,6 @@ body{line-height:1.5}
 .pipe-row .nm .t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pipe-row .nm .f{flex:none;margin-left:8px}
 @media (max-width:700px){.pipe-row .nm{flex-wrap:wrap;row-gap:3px}.pipe-row .nm .t{white-space:normal;overflow:visible}}
+.slot>.row{flex-wrap:wrap;row-gap:6px;min-width:0}
+.slot-st{display:flex;align-items:center;gap:8px;margin-bottom:-6px}
+.slot-ser .ser{font-size:14.5px;word-break:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

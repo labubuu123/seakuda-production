@@ -888,8 +888,8 @@ async function showSet(id) {
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
       return `<div class="card slot ${u ? 'filled' : ''}">
-        <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${u ? (u.status === 'Completed' ? '<span class="pill st-Completed">Packed</span>' : `<span class="pill st-${u.status.replace(/ /g, '')}" title="Packed, but not all steps are completed">Packed · ${esc(u.status)}</span>`) : '<span class="pill st-New">Missing</span>'}</div>
-        ${u ? `<div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>`
+        <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${u ? '<span class="pill st-Completed">Packed</span>' : '<span class="pill st-New">Missing</span>'}</div>
+        ${u ? `<div class="slot-st"><span class="muted small">Unit status</span>${pill(u.status)}</div><div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>`
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;

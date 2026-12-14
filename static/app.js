@@ -46,6 +46,9 @@ const IC = {
   up: '<svg class="ic" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>',
   down: '<svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
   edit: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  more: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
+  home: '<svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
+  logout: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
   x: '<svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   xl: '<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13l4 5M12 13l-4 5"/></svg>',
   undo: '<svg class="ic" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>',
@@ -120,6 +123,35 @@ function renderNav() {
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
+  renderTabbar(r.split('/')[0]);
+}
+// Phone bottom tab bar: Summary · Products · [Scan] · Activity · More
+function renderTabbar(page) {
+  const first = (S.meta?.products || [])[0];
+  const prodHref = '#/product/' + (S.lastProduct || (first ? first.code : 'BATTERY'));
+  const t = (on, href, icon, label) => `<a class="tb ${on ? 'on' : ''}" href="${href}">${icon}<span>${label}</span></a>`;
+  $('#tabbar').innerHTML =
+    t(page === 'dashboard', '#/dashboard', IC.home, 'Summary') +
+    t(page === 'product', prodHref, IC.box, 'Products') +
+    `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code">${IC.cam}<span>Scan</span></button>` +
+    t(page === 'log', '#/log', IC.log, 'Activity') +
+    `<button class="tb ${page === 'sequences' || page === 'settings' ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+}
+function moreMenu() {
+  const st = S.summary?.excel || S.meta?.excel || {};
+  const row = (act, icon, label, sub = '', href = '') => href
+    ? `<a class="mm-row" href="${href}" onclick="closeModal()">${icon}<span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></a>`
+    : `<button class="mm-row" data-act="${act}">${icon}<span><b>${label}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`;
+  modal({
+    title: 'More',
+    body: `<div class="mm">
+      <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
+      ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
+      ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
+      ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
+      ${row('logout', IC.logout, 'Log out this device')}
+    </div>`,
+  });
 }
 function renderWorker() {
   const b = $('#workerBtn');
@@ -225,12 +257,20 @@ function feedItem(l) {
 }
 
 // ------------------------------------------------------------------ product list
+function prodSwitch(code) {
+  return `<div class="prod-switch">${(S.meta?.products || []).map(p => {
+    const n = (S.summary?.products.find(x => x.code === p.code) || {}).total;
+    return `<a class="${p.code === code ? 'on' : ''}" href="#/product/${p.code}"><i style="background:${prod(p.code).color}"></i>${esc(p.name)}${n !== undefined ? `<em>${n}</em>` : ''}</a>`;
+  }).join('')}</div>`;
+}
 async function showProduct(code) {
   const pc = prod(code);
+  S.lastProduct = code;
   if (!S.summary) S.summary = await api('/api/summary');
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
   const stepName = S.list.step ? (ps.steps.find(s => String(s.id) === String(S.list.step)) || {}).name : '';
   view().innerHTML = `
+    ${prodSwitch(code)}
     <div class="page-h"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
       <div><h1>${esc(prodName(code))}</h1><p>${ps.total} units · ${ps.steps.length} process steps · click a unit to update its progress</p></div>
       <div class="sp"></div>
@@ -596,26 +636,39 @@ async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }
     msg.innerHTML = `<span class="cam-ok">✓ ${esc(text)}</span> — scan the next one`;
     $('#camGot', w).insertAdjacentHTML('afterbegin', `<span class="schip">${esc(text)}</span>`);
   };
+  let n = 0, errs = 0;
+  const serverRead = async () => {
+    // Use the full camera picture, scaled to at most 1280 px on the long side
+    const sc = Math.min(1, 1280 / Math.max(vid.videoWidth, vid.videoHeight));
+    canvas.width = Math.round(vid.videoWidth * sc); canvas.height = Math.round(vid.videoHeight * sc);
+    canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.85));
+    return blob ? decodeBlob(blob) : null;
+  };
   const loop = async () => {
     if (!CAM.on) return;
     if (vid.readyState >= 2 && vid.videoWidth) {
+      n++;
       try {
         let text = null;
         if (detector) {
-          const r = await detector.detect(vid); text = r.length ? r[0].rawValue : null;
-        } else {
-          const sc = Math.min(1, 1280 / vid.videoWidth);
-          canvas.width = vid.videoWidth * sc; canvas.height = vid.videoHeight * sc;
-          canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
-          const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.85));
-          text = await decodeBlob(blob);
+          try { const r = await detector.detect(vid); text = r.length ? r[0].rawValue : null; }
+          catch (e) { detector = null; }
         }
+        // the Seakuda reader always checks too (every frame without a detector, every 3rd with one)
+        if (!text && CAM.on && (!detector || n % 3 === 0)) text = await serverRead();
+        errs = 0;
         if (text && CAM.on) hit(text);
-      } catch (e) { if (detector) detector = null; }
+      } catch (e) {
+        if (++errs >= 3 && CAM.on) msg.textContent = 'Reader problem: ' + (e.message || 'no connection') + ' — still trying…';
+      }
     }
-    if (CAM.on) CAM.timer = setTimeout(loop, detector ? 120 : 200);
+    if (CAM.on) CAM.timer = setTimeout(loop, detector ? 120 : 150);
   };
-  vid.onloadeddata = loop;
+  // Start the loop straight away (it waits for the video itself). Waiting for a "video ready"
+  // event could miss it on real phones, so scanning never started.
+  vid.play().catch(() => { });
+  loop();
 }
 
 // ------------------------------------------------------------------ scanner / global search
@@ -754,7 +807,7 @@ async function showSettings() {
 const ACT = {
   camScan: () => cameraScan({ onCode: t => scan(t) }),
   camFill: el => { const inp = el.parentElement.querySelector('input[name=value]'); cameraScan({ onCode: t => { inp.value = t; inp.focus(); } }); },
-  pickWorker, closeDrawer, editUnit,
+  pickWorker, closeDrawer, editUnit, moreMenu,
   refresh: el => { el.classList.add('spin'); location.reload(); },
   setWorker: el => { S.worker = el.dataset.name; localStorage.setItem('seakuda.worker', S.worker); renderWorker(); closeModal(); toast(`Hello, ${S.worker}!`); },
   addWorkerQuick: async () => {

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1b2d">
+<meta name="robots" content="noindex, nofollow">
+<title>Seakuda Production · Log in</title>
+<link rel="icon" href="/static/logo.svg">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;color:#0f172a;
+    background:radial-gradient(1200px 600px at 20% -10%,#1e3a64 0,transparent 60%),#0f1b2d;display:grid;place-items:center;padding:20px}
+  .box{width:min(400px,100%);background:#fff;border-radius:18px;padding:30px 28px 26px;box-shadow:0 30px 80px rgba(0,0,0,.35)}
+  .brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+  .logo{border:1px solid #e5e9f0;border-radius:11px;padding:8px 7px}.logo img{width:46px;height:20px;display:block}
+  .brand b{display:block;letter-spacing:.14em;font-size:16px}
+  .brand span{font-size:12.5px;color:#64748b}
+  h1{font-size:20px;margin:0 0 4px}
+  p{margin:0 0 18px;color:#475569;font-size:14px}
+  label{display:block;font-size:13px;font-weight:600;color:#475569;margin-bottom:6px}
+  .pw{position:relative}
+  input{width:100%;height:48px;border:1.5px solid #e5e9f0;border-radius:11px;padding:0 48px 0 14px;font:inherit;font-size:16px;outline:0;transition:.12s}
+  input:focus{border-color:#2f5cb8;box-shadow:0 0 0 4px #e9effb}
+  .eye{position:absolute;right:6px;top:6px;width:36px;height:36px;border:0;background:none;cursor:pointer;color:#94a3b8;font-size:17px;border-radius:8px}
+  .eye:hover{background:#f1f5f9}
+  button.go{margin-top:16px;width:100%;height:48px;border:0;border-radius:11px;background:#2f5cb8;color:#fff;font:inherit;font-weight:700;font-size:16px;cursor:pointer}
+  button.go:hover{background:#1d4ed8}
+  button.go[disabled]{opacity:.6}
+  .err{min-height:22px;margin-top:10px;color:#dc2626;font-weight:600;font-size:14px}
+  .foot{margin-top:6px;font-size:12px;color:#94a3b8;text-align:center}
+</style>
+</head>
+<body>
+<form class="box" id="f" autocomplete="on">
+  <div class="brand"><div class="logo"><img src="/static/logo.svg" alt="Seakuda logo"></div><div><b>SEAKUDA</b><span>Production Records</span></div></div>
+  <h1>Welcome</h1>
+  <p>Enter the company password to continue. You only need to do this once on each phone or PC.</p>
+  <label for="pw">Company password</label>
+  <div class="pw"><input id="pw" type="password" autocomplete="current-password" autofocus required><button type="button" class="eye" id="eye" title="Show / hide password">👁</button></div>
+  <button class="go" id="go" type="submit">Log in</button>
+  <div class="err" id="err"></div>
+  <div class="foot">Ask your supervisor if you don't know the password.</div>
+</form>
+<script>
+const pw = document.getElementById('pw'), err = document.getElementById('err'), go = document.getElementById('go');
+document.getElementById('eye').onclick = () => { pw.type = pw.type === 'password' ? 'text' : 'password'; pw.focus(); };
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault(); err.textContent = ''; go.disabled = true; go.textContent = 'Checking…';
+  try {
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw.value }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) { location.href = '/'; return; }
+    err.textContent = d.error || 'Could not log in.'; pw.select();
+  } catch (x) { err.textContent = 'Cannot reach the Seakuda program.'; }
+  go.disabled = false; go.textContent = 'Log in';
+};
+</script>
+</body>
+</html>

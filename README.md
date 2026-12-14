@@ -7,6 +7,11 @@ Double-click **`Start Seakuda.bat`**. The app opens in its own window. Keep the 
 
 The first start installs the Python components it needs (Flask, openpyxl, waitress, a barcode reader and HTTPS support). Python 3.10 or newer is needed.
 
+## Company password
+The first time the app starts, the black console window asks you to set the **company password**. Every phone or PC needs it once, then stays logged in for 180 days.
+Change it on **Workers & Excel → Company password**. Changing it logs out every other device.
+Forgot it? Close the app and run `python app.py --reset-password` in this folder to set a new one.
+
 ## Daily workflow
 1. **Choose your name** (top right). Every tick and test result is stamped with your name and the time.
 2. **Register units**: use the *New units* button, or scan a serial that isn't registered yet and the app offers to register it. You can scan one by one, paste a list from Excel, or generate a range (e.g. `BT2412-0001 … 0050`).
@@ -48,6 +53,10 @@ On phones and tablets a blue **camera button** appears:
 - next to *Text* steps (e.g. scan the battery serial fitted inside a UPS).
 
 Point the camera at the barcode or QR code. It beeps and vibrates when it reads one. Use **💡 Light** in dark areas. If the phone uses the plain `http://` address, the live camera isn't allowed, so the button takes a photo instead and reads the code from it.
+
+## Open it over the internet (Tailscale Funnel)
+Tailscale is installed on this laptop as **seakuda**. With the app running, it is reachable from anywhere at a fixed https link: `https://seakuda.<your-tailnet>.ts.net` (run `tailscale funnel status` to see it).
+The laptop must be on, awake and running Seakuda. To switch the internet link off: `tailscale funnel --https=443 off`.
 
 ## GitHub
 Only the program is on GitHub. The `data` folder (database, Excel, backups) and `config.json` are kept out on purpose by `.gitignore`. Records stay on the PC or server running the app. Back up `data/backups` yourself (USB drive or network share).

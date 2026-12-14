@@ -16,7 +16,8 @@ import sqlite3
 import threading
 import time
 
-from flask import Flask, g, jsonify, request, send_file, send_from_directory
+from flask import Flask, g, jsonify, redirect, request, send_file, send_from_directory, session
+from werkzeug.security import check_password_hash, generate_password_hash
 
 import excel_export
 import seed
@@ -38,6 +39,21 @@ STEP_KINDS = ("check", "number", "passfail", "text")
 STATES = ("active", "hold", "scrapped", "shipped")
 
 app = Flask(__name__, static_folder=os.path.join(BASE, "static"), static_url_path="/static")
+
+
+def _secret_key():
+    """Random key that signs the login cookie; made once and kept in data/ (never on GitHub)."""
+    path = os.path.join(DATA, "secret.key")
+    if not os.path.exists(path):
+        with open(path, "wb") as f:
+            f.write(os.urandom(32))
+    with open(path, "rb") as f:
+        return f.read()
+
+
+app.secret_key = _secret_key()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  PERMANENT_SESSION_LIFETIME=dt.timedelta(days=180))
 
 
 # ---------------------------------------------------------------- helpers
@@ -129,6 +145,7 @@ CREATE TABLE IF NOT EXISTS records(
   PRIMARY KEY(unit_id, step_id));
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, ts TEXT, worker TEXT, product TEXT, serial TEXT, action TEXT, detail TEXT);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS ix_units_product ON units(product, status);
 CREATE INDEX IF NOT EXISTS ix_log_ts ON log(ts);
 """
@@ -314,6 +331,117 @@ def changed():
 
 
 # ---------------------------------------------------------------- routes: static
+# ---------------------------------------------------------------- company password
+# One shared password protects the whole app (needed once it is reachable from the internet).
+# Each device logs in once and stays logged in for 180 days. Changing the password logs everyone out.
+OPEN_PATHS = {"/login", "/api/login", "/static/logo.svg"}
+_fails = {}  # ip -> (count, first_fail_time): slows down password guessing
+
+
+def get_setting(conn, key, default=None):
+    r = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r["value"] if r else default
+
+
+def set_password(conn, pw):
+    conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('password_hash', ?)", (generate_password_hash(pw),))
+    conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('password_version', ?)", (os.urandom(8).hex(),))
+
+
+def client_ip():
+    fwd = request.headers.get("X-Forwarded-For", "")
+    return fwd.split(",")[0].strip() if fwd and request.remote_addr in ("127.0.0.1", "::1") else request.remote_addr
+
+
+@app.before_request
+def require_login():
+    if request.path in OPEN_PATHS:
+        return None
+    version = get_setting(db(), "password_version")
+    if version and session.get("auth") == version:
+        return None
+    if request.path.startswith("/api/") or request.path.startswith("/download/"):
+        return jsonify({"error": "Please log in again.", "login": True}), 401
+    if request.path.startswith("/static/") and not request.path.endswith((".html", ".js")):
+        return None  # css / images are harmless
+    return redirect("/login")
+
+
+@app.get("/login")
+def login_page():
+    return send_from_directory(app.static_folder, "login.html")
+
+
+@app.post("/api/login")
+def api_login():
+    ip, t = client_ip(), time.time()
+    count, first = _fails.get(ip, (0, t))
+    if t - first > 900:
+        count, first = 0, t
+    if count >= 8:
+        raise ApiError("Too many wrong tries. Please wait 15 minutes.", 429)
+    pw = str((request.get_json(silent=True) or {}).get("password", ""))
+    c = db()
+    h = get_setting(c, "password_hash")
+    if not h or not check_password_hash(h, pw):
+        _fails[ip] = (count + 1, first)
+        time.sleep(0.6)
+        raise ApiError("Wrong password.", 401)
+    _fails.pop(ip, None)
+    session.permanent = True
+    session["auth"] = get_setting(c, "password_version")
+    return jsonify({"ok": True})
+
+
+@app.post("/api/logout")
+def api_logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/password")
+def change_password():
+    d = body()
+    c = db()
+    if not check_password_hash(get_setting(c, "password_hash", ""), str(d.get("current", ""))):
+        raise ApiError("Current password is wrong.")
+    new = str(d.get("new", ""))
+    if len(new) < 6:
+        raise ApiError("New password must be at least 6 characters.")
+    set_password(c, new)
+    log(c, d.get("worker", ""), "Company password changed")
+    c.commit()
+    session["auth"] = get_setting(c, "password_version")  # stay logged in on this device
+    return jsonify({"ok": True})
+
+
+def ensure_password(force=False):
+    """First start (or --reset-password): ask for the company password in this console window."""
+    import getpass
+    c = connect()
+    if get_setting(c, "password_hash") and not force:
+        c.close()
+        return
+    print("=" * 60)
+    print("  Set the COMPANY PASSWORD for Seakuda Production.")
+    print("  Everyone needs it once on each phone / PC to open the app.")
+    print("  (Typing is hidden. At least 6 characters.)")
+    print("=" * 60)
+    while True:
+        a = getpass.getpass("  New password    : ")
+        b = getpass.getpass("  Type it again   : ")
+        if len(a) < 6:
+            print("  Too short - use at least 6 characters.\n")
+        elif a != b:
+            print("  The two passwords are different - try again.\n")
+        else:
+            break
+    set_password(c, a)
+    c.commit()
+    c.close()
+    print("  Password saved.\n")
+
+
 @app.get("/")
 def index():
     return send_from_directory(app.static_folder, "index.html")
@@ -805,6 +933,7 @@ def start_https(host, port):
 
 if __name__ == "__main__":
     init_db()
+    ensure_password(force="--reset-password" in os.sys.argv)
     excel.start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json

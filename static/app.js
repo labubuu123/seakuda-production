@@ -62,6 +62,7 @@ async function api(path, opts = {}) {
   let res;
   try { res = await fetch(path, o); } catch (e) { toast('Cannot reach the Seakuda program. Is its window still running?', 'err'); throw e; }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.login) { location.href = '/login'; throw new Error('login'); }
   if (!res.ok) { toast(data.error || 'Something went wrong', 'err'); throw new Error(data.error); }
   return data;
 }
@@ -191,7 +192,7 @@ async function showDashboard() {
     </div>
     <div class="dash-cols">
       <div class="prod-grid">${P.map(prodCard).join('')}</div>
-      <div class="card"><div class="card-h"><h3>Recent activity</h3><span class="sp grow"></span><a class="btn sm ghost" href="#/log">View all</a></div>
+      <div class="card feed-card"><div class="card-h"><h3>Recent activity</h3><span class="sp grow"></span><a class="btn sm ghost" href="#/log">View all</a></div>
         <div class="card-b feed">${S.summary.recent.length ? S.summary.recent.map(feedItem).join('') : '<div class="empty">No activity yet</div>'}</div></div>
     </div>`;
 }
@@ -499,6 +500,7 @@ async function decodeBlob(blob) {
   const fd = new FormData(); fd.append('image', blob, 'scan.jpg');
   const r = await fetch('/api/decode', { method: 'POST', body: fd });
   const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && d.login) { location.href = '/login'; throw new Error('login'); }
   if (!r.ok) throw new Error(d.error || 'Barcode reader error');
   return d.text || null;
 }
@@ -730,6 +732,15 @@ async function showSettings() {
         <p class="small muted">The Excel file is rewritten automatically a moment after every change. It contains a Summary sheet, one sheet per product (one row per unit, one column per step), a Test Details sheet for pivot tables, the process sequences and the full activity log.<br><br><b>Tip:</b> If someone has the file open in Excel it cannot be updated - the app keeps retrying and catches up as soon as it is closed. To view it while working, use “Download copy”.</p>
         <div class="row"><button class="btn pri" data-act="exportNow">${IC.xl}Update Excel now</button><a class="btn" href="/download/excel">Download copy</a></div>
       </div></div>
+      <div class="card"><div class="card-h"><h3>Company password</h3></div><div class="card-b">
+        <p class="small muted" style="margin-top:0">Everyone needs this password once on each phone / PC. Changing it logs out every other device, so they must enter the new one.</p>
+        <div class="fgrid">
+          <div class="full"><label class="f">Current password</label><input class="inp" type="password" id="pwCur" autocomplete="current-password"></div>
+          <div><label class="f">New password</label><input class="inp" type="password" id="pwNew" autocomplete="new-password"></div>
+          <div><label class="f">New password again</label><input class="inp" type="password" id="pwNew2" autocomplete="new-password"></div>
+        </div>
+        <div class="row" style="margin-top:14px"><button class="btn pri" data-act="changePw">Change password</button><span class="grow"></span><button class="btn" data-act="logout">Log out this device</button></div>
+      </div></div>
     </div>`;
   $('#swName').onkeydown = e => { if (e.key === 'Enter') $('[data-act=addWorker]').click(); };
 }
@@ -748,6 +759,17 @@ const ACT = {
   },
   addWorker: async () => { const n = $('#swName').value.trim(); if (!n) return; await api('/api/workers', { method: 'POST', body: { name: n, worker: S.worker || n } }); toast('Worker added'); showSettings(); },
   toggleWorker: async el => { await api('/api/workers/' + el.dataset.id, { method: 'PATCH', body: { active: el.dataset.on === '1' } }); showSettings(); },
+  changePw: async () => {
+    const cur = $('#pwCur').value, a = $('#pwNew').value, b = $('#pwNew2').value;
+    if (a.length < 6) return toast('New password must be at least 6 characters', 'err');
+    if (a !== b) return toast('The two new passwords are different', 'err');
+    await api('/api/password', { method: 'POST', body: { current: cur, new: a } });
+    toast('Password changed. Other devices must log in again.'); showSettings();
+  },
+  logout: async () => {
+    if (!await ask({ title: 'Log out this device?', message: 'You will need the company password to open Seakuda again here.', okText: 'Log out' })) return;
+    await api('/api/logout', { method: 'POST' }); location.href = '/login';
+  },
   exportNow: async () => { const st = await api('/api/export', { method: 'POST' }); renderExcel(st); toast(st.ok ? 'Excel updated' : st.message, st.ok ? 'ok' : 'err'); showSettings(); },
   newUnits: el => newUnits(el.dataset.p),
   openUnit: el => openUnit(+el.dataset.id),

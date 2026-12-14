@@ -920,3 +920,4 @@ body{line-height:1.5}
 .sc-warn.acked b{color:var(--ink2)}
 .sc-warn.acked>.ic{color:var(--ink3);stroke:var(--ink3)}
 .sc-chip.acked{background:#f1f3f7;color:var(--ink3)}
+.feed-d{overflow-wrap:anywhere}

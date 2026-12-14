@@ -1200,7 +1200,13 @@ def set_serial_checked(sid):
         raise ApiError("There is no serial number mismatch in this set.")
     c.execute("UPDATE ship_sets SET serial_ack=?, serial_ack_by=?, serial_ack_at=? WHERE id=?",
               (sc["signature"], w, now(), sid))
-    log(c, w, "Serial mismatch checked", f"{ss['set_no']}: " + sc["signature"].replace("|", ", "))
+    names = {r["code"]: r["name"] for r in c.execute("SELECT code, name FROM products")}
+    parts = []
+    for item in sc["signature"].split("|"):  # "UPS:<tested>><packed>"
+        code, rest = item.split(":", 1)
+        tested, packed = rest.split(">", 1)
+        parts.append(f"{names.get(code, code)} tested {tested}, packed {packed}")
+    log(c, w, "Serial mismatch checked", f"{ss['set_no']} - " + "; ".join(parts))
     changed()
     return jsonify(set_detail(c, sid))
 

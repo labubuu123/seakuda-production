@@ -263,9 +263,13 @@ function prodCard(p) {
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
   </div>`;
 }
+// older "Serial mismatch checked" entries were saved as "SET-x: UPS:<tested>><packed>" - show them as a sentence
+const logDetail = l => l.action === 'Serial mismatch checked'
+  ? l.detail.replace(/^(\S+): /, '$1 - ').replace(/([A-Z]+):(\S+?)>(\S+?)(,|$)/g, (m, c, t, p, end) => `${prodName(c)} tested ${t}, packed ${p}${end ? ';' : ''}`)
+  : l.detail;
 function feedItem(l) {
   return `<div class="feed-i">${avatar(l.worker)}<div class="grow"><div><b>${esc(l.worker)}</b> · ${esc(l.action)}${l.serial ? ` · <a data-act="openSerial" data-serial="${esc(l.serial)}">${esc(l.serial)}</a>` : ''}</div>
-    <div class="muted small">${esc(l.detail)}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}</div></div></div>`;
+    <div class="muted small feed-d">${esc(logDetail(l))}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}</div></div></div>`;
 }
 
 // ------------------------------------------------------------------ product list
@@ -1168,7 +1172,7 @@ async function showLog() {
     const rowsL = await api('/api/log?' + new URLSearchParams(q));
     $('#logTable').innerHTML = rowsL.length ? `<table class="t"><thead><tr><th>Time</th><th>Worker</th><th>Product</th><th>Serial</th><th>Action</th><th>Detail</th></tr></thead><tbody>
       ${rowsL.map(l => `<tr ${l.serial ? `data-act="openSerial" data-serial="${esc(l.serial)}"` : ''}><td class="small" style="white-space:nowrap">${esc(l.ts)}</td><td><div class="row">${avatar(l.worker).replace('class="avatar"', 'class="avatar" style="width:26px;height:26px;font-size:10px;background:hsl(' + hue(l.worker) + ' 55% 48%)"')}${esc(l.worker)}</div></td>
-        <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted">${esc(l.detail)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No matching activity</div>';
+        <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${esc(logDetail(l))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No matching activity</div>';
   };
   $('#lgP').onchange = e => { q.product = e.target.value; load(); };
   $('#lgD').onchange = e => { q.date = e.target.value; load(); };

@@ -431,7 +431,7 @@ function renderDrawer() {
     'On Hold': ['amber', IC.alert, 'This unit is ON HOLD. Press “Resume” to continue work.'],
     'Scrapped': ['gray', IC.x, 'This unit is SCRAPPED. Records are locked.'],
     'Shipped': ['teal', IC.box, `Shipped ${fmtT(u.shipped_at)}${u.ship_ref ? ' · Ref: ' + esc(u.ship_ref) : ''}. Records are locked.`],
-    'Completed': ['green', IC.check, `All steps done and passed · completed ${fmtT(u.completed_at)}.${(S.meta?.products.find(p => p.code === u.product) || {}).in_set ? ' Ready to ship.' : ''}`],
+    'Completed': ['green', IC.check, `All steps done and passed · completed ${fmtT(u.completed_at)}.${(S.meta?.products.find(p => p.code === u.product) || {}).in_set ? ' Ready.' : ''}`],
   }[u.status];
   const q = S.queue;
   $('#drawer').innerHTML = `
@@ -850,7 +850,7 @@ async function setPick(code) {
     title: `Choose ${esc(prodName(code))}`, sub: 'Completed units that are not in any set yet.',
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
       <div class="pick-list">${list.map(u => `<button class="pick-i" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b><span class="small muted">completed ${fmtT(u.completed_at)}</span></button>`).join('')}</div>`
-      : `<div class="empty" style="padding:20px">No completed ${esc(prodName(code))} units are waiting to be shipped.</div>`,
+      : `<div class="empty" style="padding:20px">No completed ${esc(prodName(code))} units are ready.</div>`,
     foot: `<button class="btn" onclick="closeModal()">Close</button>`,
     onOpen: m => { const q = $('#pkQ', m); if (q) { if (!isTouch()) q.focus(); q.oninput = () => m.querySelectorAll('.pick-i').forEach(b => b.hidden = !b.dataset.s.includes(q.value.trim().toLowerCase())); } },
   });
@@ -1030,13 +1030,13 @@ const ACT = {
   setCam: () => {
     if (!requireWorker()) return;
     cameraScan({ title: 'Scan each product', continuous: true, onCode: t => setAdd({ serial: t }).then(() => {
-      if (S.set.units.length === setProducts().length) { stopCamera(); toast('All products packed — ready to ship'); }
+      if (S.set.units.length === setProducts().length) { stopCamera(); toast('All products packed — ready'); }
     }).catch(() => { }) });
   },
   setCamOne: el => { if (!requireWorker()) return; cameraScan({ title: 'Scan ' + prodName(el.dataset.p), onCode: t => setAdd({ serial: t }).catch(() => { }) }); },
   setRemove: async el => {
     const u = S.set.units.find(x => x.id === +el.dataset.id);
-    if (!requireWorker() || !await ask({ title: `Remove ${esc(u.serial)} from this set?`, message: 'The unit goes back to “ready to ship”.', okText: 'Remove' })) return;
+    if (!requireWorker() || !await ask({ title: `Remove ${esc(u.serial)} from this set?`, message: 'The unit goes back to “Ready”.', okText: 'Remove' })) return;
     await api(`/api/sets/${S.set.id}/units/${u.id}`, { method: 'DELETE', body: {} }); showSet(S.set.id);
   },
   setRemark: async () => {
@@ -1046,7 +1046,7 @@ const ACT = {
     await api('/api/sets/' + S.set.id, { method: 'PATCH', body: { remark: r } }); showSet(S.set.id);
   },
   deleteSet: async () => {
-    if (!requireWorker() || !await ask({ title: `Delete ${S.set.set_no}?`, message: 'Its units go back to “ready to ship”. Nothing else is deleted.', okText: 'Delete set', danger: true })) return;
+    if (!requireWorker() || !await ask({ title: `Delete ${S.set.set_no}?`, message: 'Its units go back to “Ready”. Nothing else is deleted.', okText: 'Delete set', danger: true })) return;
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
   shipSet: async () => {

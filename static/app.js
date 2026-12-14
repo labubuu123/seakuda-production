@@ -29,7 +29,11 @@ const PROD = {
   BUB: { color: '#d946ef', icon: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="10" rx="1.8"/><path d="M20.5 11.3v3.4"/><path d="M8.4 10.4 6.6 13.3h3.2l-1.8 2.8" stroke-width="1.7"/><path d="M12.5 13h3" stroke-width="1.7"/></svg>' },
   CRADLE: { color: '#f59e0b', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 15h16l-2 5H6zM8 15V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v9M11 8h2"/></svg>' },
 };
-const prod = code => PROD[code] || { color: '#64748b', icon: PROD.UPS.icon };
+const prod = code => { // colour + icon; the icon is the product's photo when it has one
+  const base = PROD[code] || { color: '#64748b', icon: PROD.UPS.icon };
+  const m = S.meta && S.meta.products.find(p => p.code === code);
+  return m && m.photo ? { ...base, photo: true, icon: `<img class="pic" src="/api/products/${encodeURIComponent(code)}/photo?v=${m.photo}" alt="">` } : base;
+};
 const prodName = code => (S.meta?.products.find(p => p.code === code) || {}).name || code;
 const KIND = {
   check: { label: 'Checkbox', desc: 'Tick when done' },

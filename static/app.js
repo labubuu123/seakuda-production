@@ -257,7 +257,7 @@ function prodCard(p) {
     </div>
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>waiting</span></div>
     <div class="pipe">${p.steps.map((s, i) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''}" ${s.fails ? `data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Click to see the units that failed here"` : `data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Click to see units waiting here"`}>
-        <span class="n">${i + 1}</span><span class="nm">${esc(s.name)}${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span>
+        <span class="n">${i + 1}</span><span class="nm"><span class="t">${esc(s.name)}</span>${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>

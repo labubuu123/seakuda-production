@@ -385,6 +385,101 @@ class ExcelWriter(threading.Thread):
 excel = ExcelWriter()
 
 
+def default_backup_dir():
+    """OneDrive (so a copy leaves this PC) when it is set up here, otherwise Documents."""
+    for od in (os.environ.get("OneDrive"), os.environ.get("OneDriveConsumer"),
+               os.path.join(os.path.expanduser("~"), "OneDrive")):
+        if od and os.path.isdir(od):
+            return os.path.join(od, "Seakuda Backup")
+    return os.path.join(os.path.expanduser("~"), "Documents", "Seakuda Backup")
+
+
+BACKUP_DIR = CONFIG.get("backup_dir") or default_backup_dir()
+BACKUP_KEEP_DAYS = int(CONFIG.get("backup_keep_days", 30))
+
+
+class OffsiteBackup(threading.Thread):
+    """Once a day: a zip of the database + Excel file in <backup folder>/daily (the last 30 days are kept),
+    and every attached file copied to <backup folder>/attachments (new files only, nothing is deleted)."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.lock = threading.Lock()
+        self.status = {"ok": None, "message": "Waiting for the first backup", "last": None, "folder": BACKUP_DIR}
+
+    def zip_name(self, day):
+        return os.path.join(BACKUP_DIR, "daily", f"Seakuda_backup_{day}.zip")
+
+    def run_backup(self):
+        import shutil, zipfile
+        with self.lock:
+            day = today()
+            daily = os.path.join(BACKUP_DIR, "daily")
+            os.makedirs(daily, exist_ok=True)
+            # 1. database (a consistent copy, safe while the app is running) + Excel file -> one zip
+            tmp_db = os.path.join(DATA, "_backup_tmp.db")
+            src, dst = connect(), sqlite3.connect(tmp_db)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close(); src.close()
+            part = self.zip_name(day) + ".part"
+            try:
+                with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+                    z.write(tmp_db, "seakuda.db")
+                    if os.path.isfile(EXCEL_PATH):
+                        z.write(EXCEL_PATH, os.path.basename(EXCEL_PATH))
+                    z.writestr("HOW TO RESTORE.txt",
+                               "1. Close Seakuda.\n2. Copy seakuda.db into the app's data folder (replace the old one).\n"
+                               "3. Copy the 'attachments' folder from the backup folder into the data folder.\n4. Start Seakuda.\n")
+                os.replace(part, self.zip_name(day))
+            finally:
+                for f in (tmp_db, part):
+                    if os.path.exists(f):
+                        os.remove(f)
+            # 2. attached files: copy what is new or changed (thumbnails and chart caches are rebuilt by the app)
+            copied = 0
+            dest_root = os.path.join(BACKUP_DIR, "attachments")
+            for root, _dirs, files in os.walk(FILES):
+                for f in files:
+                    if f.startswith("thumb_") or f.endswith(".soc.json"):
+                        continue
+                    a = os.path.join(root, f)
+                    b = os.path.join(dest_root, os.path.relpath(a, FILES))
+                    if not os.path.isfile(b) or os.path.getsize(b) != os.path.getsize(a):
+                        os.makedirs(os.path.dirname(b), exist_ok=True)
+                        shutil.copy2(a, b)
+                        copied += 1
+            # 3. keep only the newest daily zips
+            zips = sorted(f for f in os.listdir(daily) if f.startswith("Seakuda_backup_") and f.endswith(".zip"))
+            for f in zips[:-BACKUP_KEEP_DAYS]:
+                os.remove(os.path.join(daily, f))
+            self.status = {"ok": True, "last": now(), "folder": BACKUP_DIR, "kept": min(len(zips), BACKUP_KEEP_DAYS),
+                           "message": f"Backed up ({copied} new file{'s' if copied != 1 else ''} copied)"}
+
+    def backup_now(self):
+        try:
+            self.run_backup()
+        except Exception as e:  # never stop the app because of a backup problem
+            self.status = {"ok": False, "last": self.status.get("last"), "folder": BACKUP_DIR,
+                           "message": f"Backup failed: {e}"}
+        return self.status
+
+    def run(self):
+        time.sleep(20)
+        while True:
+            if not os.path.isfile(self.zip_name(today())) or self.status["ok"] is None:
+                if not os.path.isfile(self.zip_name(today())):
+                    self.backup_now()
+                elif self.status["ok"] is None:  # today's backup was made before a restart
+                    self.status = {"ok": True, "folder": BACKUP_DIR, "message": "Backed up today",
+                                   "last": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(self.zip_name(today()))))}
+            time.sleep(60 if self.status["ok"] is False else 600)
+
+
+offsite = OffsiteBackup()
+
+
 def changed():
     db().commit()
     excel.mark()
@@ -541,6 +636,7 @@ def meta():
         "workers": rows(c.execute("SELECT * FROM workers ORDER BY active DESC, name")),
         "excel": excel.status,
         "excel_path": EXCEL_PATH,
+        "backup": offsite.status,
         "server_time": now(),
     })
 
@@ -1384,6 +1480,21 @@ def export():
     return jsonify(excel.status)
 
 
+@app.get("/api/backup")
+def backup_status():
+    return jsonify(offsite.status)
+
+
+@app.post("/api/backup")
+def backup_run():
+    st = offsite.backup_now()
+    log(db(), body().get("worker") or "", "Backup made", st.get("message", ""))
+    db().commit()
+    if not st.get("ok"):
+        raise ApiError(st.get("message") or "Backup failed.", 500)
+    return jsonify(st)
+
+
 # ---------------------------------------------------------------- camera barcode / QR decoding
 SCAN_LOG = []  # last 30 camera reads, to see why a phone can't scan
 SCAN_LOG_FILE = os.path.join(DATA, "scan_log.txt")
@@ -1564,6 +1675,7 @@ if __name__ == "__main__":
     init_db()
     ensure_password(force="--reset-password" in os.sys.argv)
     excel.start()
+    offsite.start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
     url = f"http://127.0.0.1:{port}"
@@ -1580,6 +1692,7 @@ if __name__ == "__main__":
     else:
         print("  Mode       : this PC only (set share_on_lan in config.json to share)")
     print(f"  Excel file : {EXCEL_PATH}")
+    print(f"  Backup     : {BACKUP_DIR}  (daily)")
     print("  Keep this window open while using the app.")
     print("=" * 60)
     if "--no-window" not in os.sys.argv:

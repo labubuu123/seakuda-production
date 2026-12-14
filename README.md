@@ -65,6 +65,12 @@ Every process step has **Attach file**. Any file type is allowed: photos, PDF, E
 ## Cycle test results and SOC chart
 On a set's page, **Attach file** stores files for the whole set (normally the cycle test CSV). **SOC chart** draws the MB_SOC (%) of each attached CSV as its own line (up to 8 at once); switch between *Time from start* (lines on top of each other, to compare runs) and *Clock time*. Rows where no battery was read (empty MB_SN) are left out. Files are kept in `data/attachments/set-<id>/`.
 
+## Backup
+Once a day the app saves the records (database + Excel file) as a zip in `OneDrive\Seakuda Backup\daily` (the last 30 days are kept) and copies every attached file to `OneDrive\Seakuda Backup\attachments`. Without OneDrive it uses `Documents\Seakuda Backup`; set `backup_dir` in config.json to choose another folder. Status and a **Back up now** button are on the *Workers & Excel* page. To restore: close the app, copy `seakuda.db` from a zip into `data\`, copy the `attachments` folder into `data\`, start the app.
+
+## Start automatically
+Run `powershell -ExecutionPolicy Bypass -File install-autostart.ps1` once: the app then starts minimized whenever you sign in to Windows (add `-Remove` to undo).
+
 ## Failure analysis
 **Failure analysis** (side menu, or More on a phone) shows, for each product, a bar for every process step with how many times it has failed (Today / 7 days / 30 days / All time). Failures that later passed a retest still count; 'open' means units still failed there now. Click a bar to see the serial numbers, then open them one by one.
 

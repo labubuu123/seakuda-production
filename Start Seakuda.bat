@@ -9,5 +9,5 @@ python -c "import flask, openpyxl, waitress, zxingcpp, PIL, cheroot, cryptograph
   echo Installing required components...
   python -m pip install --user -r requirements.txt || (pause & exit /b)
 )
-python app.py
+python app.py %*
 pause

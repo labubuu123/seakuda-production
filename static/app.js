@@ -225,7 +225,7 @@ async function showDashboard() {
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
       ${kpi('Completed today', sum(p => p.completed_today), `${sum(p => p.created_today)} new units started today`, IC.check, '#059669', '#e3f6ee')}
       ${kpi('Failed / on hold', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
-      ${kpi('Ready to ship', sum(p => p.in_set ? c(p, 'Completed') : 0), 'Completed, waiting to ship', IC.trend, '#0d9488', '#dcf3f1')}
+      ${kpi('Ready', sum(p => p.in_set ? c(p, 'Completed') : 0), 'All steps completed', IC.trend, '#0d9488', '#dcf3f1')}
     </div>
     <div class="dash-cols">
       <div class="prod-grid">${P.map(prodCard).join('')}</div>

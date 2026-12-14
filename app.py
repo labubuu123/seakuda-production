@@ -888,6 +888,24 @@ def get_file(fid):
     f = db().execute("SELECT * FROM attachments WHERE id=?", (fid,)).fetchone()
     if not f:
         raise ApiError("File not found.", 404)
+    folder = os.path.join(FILES, str(f["unit_id"]))
+    if request.args.get("thumb") and (f["mime"] or "").lower().startswith("image/"):
+        # small preview (about 5 KB) so phones don't download full photos just to show the list
+        tname = "thumb_" + os.path.splitext(f["stored"])[0] + ".jpg"
+        tpath = os.path.join(folder, tname)
+        if not os.path.exists(tpath):
+            try:
+                from PIL import Image, ImageOps
+                with Image.open(os.path.join(folder, f["stored"])) as im:
+                    im = ImageOps.exif_transpose(im).convert("RGB")
+                    im.thumbnail((160, 160))
+                    im.save(tpath, "JPEG", quality=78)
+            except Exception:
+                tname = None
+        if tname:
+            r = send_from_directory(folder, tname, mimetype="image/jpeg", max_age=86400)
+            r.headers["X-Content-Type-Options"] = "nosniff"
+            return r
     inline = (f["mime"] or "").lower() in SAFE_INLINE and not request.args.get("download")
     r = send_from_directory(os.path.join(FILES, str(f["unit_id"])), f["stored"], as_attachment=not inline,
                             download_name=f["name"], mimetype=f["mime"] or None)
@@ -908,10 +926,11 @@ def delete_file(fid):
     if u["state"] in ("scrapped", "shipped"):
         raise ApiError(f"This unit is {u['state']} - its records are locked.")
     c.execute("DELETE FROM attachments WHERE id=?", (fid,))
-    try:
-        os.remove(os.path.join(FILES, str(f["unit_id"]), f["stored"]))
-    except OSError:
-        pass
+    for name in (f["stored"], "thumb_" + os.path.splitext(f["stored"])[0] + ".jpg"):
+        try:
+            os.remove(os.path.join(FILES, str(f["unit_id"]), name))
+        except OSError:
+            pass
     step = c.execute("SELECT name FROM steps WHERE id=?", (f["step_id"],)).fetchone()
     log(c, w, "File removed", f"{step['name'] if step else ''}: {f['name']}", u["product"], u["serial"])
     changed()

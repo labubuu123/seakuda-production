@@ -477,15 +477,19 @@ function limitText(s) {
 }
 const fmtSize = b => b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 // Files attached to a step (any type). Pictures and PDFs open in the browser; other files download.
+const FTYPE = { pdf: '#dc2626', xls: '#16a34a', xlsx: '#16a34a', csv: '#16a34a', doc: '#2563eb', docx: '#2563eb', ppt: '#ea580c', pptx: '#ea580c', zip: '#64748b', rar: '#64748b', txt: '#475569' };
 function stepFiles(s, locked) {
   const files = s.files || [];
-  if (!files.length && locked) return '';
-  return `<div class="step-files">${files.map(f => {
-    const isImg = /^image\//.test(f.mime || ''), x = (f.name.split('.').pop() || '').slice(0, 4).toUpperCase();
-    return `<span class="fchip" title="${esc(f.name)} · ${fmtSize(f.size || 0)} · by ${esc(f.uploaded_by)} ${fmtT(f.uploaded_at)}">
-      <a href="/api/files/${f.id}" target="_blank" rel="noopener">${isImg ? IC.img : IC.file}<span class="fn">${esc(f.name)}</span><em>${esc(x)} · ${fmtSize(f.size || 0)}</em></a>
-      ${locked ? '' : `<button data-act="delFile" data-id="${f.id}" title="Remove file">${IC.x}</button>`}</span>`;
-  }).join('')}${locked ? '' : `<button class="btn sm ghost att-btn" data-act="attachFile" data-id="${s.step_id}">${IC.clip}Attach file</button>`}</div>`;
+  if (!files.length) return locked ? '' : `<div class="step-files empty"><button class="att-add" data-act="attachFile" data-id="${s.step_id}">${IC.clip}Attach file</button></div>`;
+  return `<div class="step-files"><div class="sf-h"><span>${IC.clip}Attachments <b>${files.length}</b></span>
+      ${locked ? '' : `<button class="att-add" data-act="attachFile" data-id="${s.step_id}">${IC.plus}Add</button>`}</div>
+    <div class="sf-list">${files.map(f => {
+      const isImg = /^image\/(png|jpe?g|gif|webp)$/i.test(f.mime || ''), x = (f.name.includes('.') ? f.name.split('.').pop() : 'file').slice(0, 4).toLowerCase();
+      const thumb = isImg ? `<img src="/api/files/${f.id}?thumb=1" alt="" loading="lazy">` : `<b style="background:${FTYPE[x] || '#64748b'}">${esc(x.toUpperCase())}</b>`;
+      return `<div class="sf-i"><a href="/api/files/${f.id}" target="_blank" rel="noopener"><span class="sf-t">${thumb}</span>
+        <span class="sf-n"><span>${esc(f.name)}</span><small>${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
+        ${locked ? '' : `<button data-act="delFile" data-id="${f.id}" title="Remove file" aria-label="Remove ${esc(f.name)}">${IC.x}</button>`}</div>`;
+    }).join('')}</div></div>`;
 }
 function stepCard(s, i, u, locked) {
   const editing = S.editing.has(s.step_id);

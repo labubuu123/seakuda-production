@@ -734,21 +734,40 @@ body{line-height:1.5}
 .pipe-row.has-fail:hover{background:#fff4f4}
 
 /* ---- files attached to a process step */
-.step-files{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
-.fchip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--line);background:#f8fafc;border-radius:10px;overflow:hidden}
-.fchip a{display:flex;align-items:center;gap:8px;padding:6px 10px;color:var(--ink);text-decoration:none;min-width:0}
-.fchip a:hover{background:var(--blue-s)}
-.fchip .ic{width:16px;height:16px;color:var(--blue)}
-.fchip .fn{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
-.fchip em{font-style:normal;font-size:11.5px;color:var(--ink3);white-space:nowrap}
-.fchip button{border:0;border-left:1px solid var(--line);background:none;cursor:pointer;color:var(--ink3);padding:0 8px;align-self:stretch;display:flex;align-items:center}
-.fchip button:hover{color:var(--red);background:var(--red-s)}
-.fchip button .ic{width:14px;height:14px;color:inherit}
-.att-btn{color:var(--ink2)}
-.att-btn .ic{width:15px;height:15px}
+.step-files{margin-top:14px}
+.step-files.empty{margin-top:10px}
+.att-add{display:inline-flex;align-items:center;gap:6px;border:0;background:none;color:var(--blue);font-weight:600;font-size:13px;cursor:pointer;padding:6px 8px;margin-left:-8px;border-radius:8px}
+.att-add:hover{background:var(--blue-s)}
+.att-add .ic{width:15px;height:15px}
+.att-add[disabled]{opacity:.6}
+.sf-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--ink2);font-weight:600;padding-bottom:6px}
+.sf-h span{display:inline-flex;align-items:center;gap:6px}
+.sf-h .ic{width:14px;height:14px}
+.sf-h b{background:var(--gray-s);border-radius:99px;padding:0 7px;font-size:11.5px}
+.sf-h .att-add{margin:0}
+.sf-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.sf-i{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:#fff;min-width:0;overflow:hidden}
+.sf-i a{display:flex;align-items:center;gap:10px;padding:7px 8px;flex:1;min-width:0;color:var(--ink);text-decoration:none}
+.sf-i a:hover{background:#f6f9ff}
+.sf-t{width:40px;height:40px;border-radius:8px;overflow:hidden;flex:none;display:grid;place-items:center;background:var(--gray-s)}
+.sf-t img{width:100%;height:100%;object-fit:cover;display:block}
+.sf-t b{width:100%;height:100%;display:grid;place-items:center;color:#fff;font-size:10.5px;letter-spacing:.03em}
+.sf-n{display:flex;flex-direction:column;min-width:0;line-height:1.3}
+.sf-n span{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.sf-n small{color:var(--ink3);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sf-i button{border:0;background:none;color:var(--ink3);cursor:pointer;width:40px;align-self:stretch;display:grid;place-items:center;flex:none}
+.sf-i button:hover{color:var(--red);background:var(--red-s)}
+.sf-i button .ic{width:15px;height:15px}
 @media (max-width:700px){
-  .fchip{flex:1 1 100%}
-  .fchip a{flex:1;padding:9px 10px}
-  .fchip .fn{max-width:none;flex:1}
-  .att-btn{flex:1 1 100%;height:42px;border:1.5px dashed var(--line)}
+  .step-files{margin-top:12px;padding-top:10px;border-top:1px solid var(--line2)}
+  .step-files.empty{border:0;padding:0;margin-top:6px}
+  .att-add{padding:10px 8px;font-size:14px}
+  .sf-h{padding-bottom:4px}
+  .sf-h .att-add{padding:8px 12px;background:var(--blue-s);border-radius:99px}
+  .sf-list{grid-template-columns:1fr;gap:6px}
+  .sf-i a{padding:6px 8px;gap:10px}
+  .sf-t{width:44px;height:44px}
+  .sf-n span{font-size:13.5px}
+  .sf-i button{width:44px}
 }
+.step-files.empty{display:flex;justify-content:flex-start}

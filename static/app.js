@@ -27,7 +27,7 @@ const PROD = {
   UPS: { color: '#6366f1', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>' },
   LCD: { color: '#0ea5e9', icon: '<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>' },
   BUB: { color: '#d946ef', icon: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="10" rx="1.8"/><path d="M20.5 11.3v3.4"/><path d="M8.4 10.4 6.6 13.3h3.2l-1.8 2.8" stroke-width="1.7"/><path d="M12.5 13h3" stroke-width="1.7"/></svg>' },
-  CRADLE: { color: '#f59e0b', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 15h16l-2 5H6zM8 15V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v9M11 8h2"/></svg>' },
+  CRADLE: { color: '#f59e0b', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M8.2 1.8h7.6a1 1 0 0 1 1 1v14H7.2v-14a1 1 0 0 1 1-1z" fill="#fff" stroke-width="1.3"/><rect x="10" y="2.6" width="4" height="2.6" rx=".7" fill="#84cc16" stroke="none"/><path d="M12 5.6v11" stroke="#94a3b8" stroke-width="1.2"/><rect x="11.1" y="7.8" width="1.8" height="4.2" rx=".9" fill="#84cc16" stroke="none"/><rect x="7.6" y="16.6" width="8.8" height="4" rx="1" fill="#fff" stroke-width="1.3"/><path d="M8 19.8c-4 .6-3.6 3.4 0 3.4h9.2c1.8 0 2.4-1.6 1.4-3.2" stroke-width="1.5"/></svg>' },
 };
 const prod = code => PROD[code] || { color: '#64748b', icon: PROD.UPS.icon };
 const prodName = code => (S.meta?.products.find(p => p.code === code) || {}).name || code;

@@ -803,23 +803,18 @@ function setSlots(set) {
   }).join('');
 }
 async function showShipping() {
-  const [packing, shipped] = await Promise.all([api('/api/sets?status=Packing'), api('/api/sets?status=Shipped')]);
+  const packing = await api('/api/sets?status=Packing');
   const nP = setProducts().length;
   view().innerHTML = `
-    <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together and shipped as a set.</p></div>
+    <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
       <div class="sp"></div><button class="btn pri lg" data-act="newSet">${IC.plus}New set</button></div>
     <h3 class="sec-h">Packing now <span class="c">${packing.length}</span></h3>
     <div class="ss-grid">${packing.map(set => `<a class="card ss-card" href="#/shipping/${set.id}">
         <div class="row"><b class="ser">${esc(set.set_no)}</b><span class="grow"></span><span class="pill ${set.units.length === nP ? 'st-Completed' : 'st-InProgress'}">${set.units.length}/${nP} packed</span></div>
         <div class="ss-slots">${setSlots(set)}</div>
         <div class="small muted">Started ${fmtT(set.created_at)} by ${esc(set.created_by)}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`).join('')
-      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>
-    <h3 class="sec-h">Shipped <span class="c">${shipped.length}</span></h3>
-    <div class="card"><div class="tbl-wrap">${shipped.length ? `<table class="t"><thead><tr><th>Set</th><th>DO / Invoice</th>${setProducts().map(p => `<th>${esc(p.name)}</th>`).join('')}<th>Shipped</th><th>By</th></tr></thead><tbody>
-      ${shipped.map(set => `<tr onclick="location.hash='#/shipping/${set.id}'"><td class="ser">${esc(set.set_no)}</td><td><b>${esc(set.ship_ref)}</b></td>
-        ${setProducts().map(p => `<td class="ser small">${esc((set.units.find(x => x.product === p.code) || {}).serial || '')}</td>`).join('')}
-        <td class="small" style="white-space:nowrap">${fmtT(set.shipped_at)}</td><td>${esc(set.shipped_by)}</td></tr>`).join('')}</tbody></table>`
-      : '<div class="empty">No sets shipped yet</div>'}</div></div>`;
+      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>`;
+
 }
 async function showSet(id) {
   const set = S.set = await api('/api/sets/' + id);

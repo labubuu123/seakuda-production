@@ -672,7 +672,7 @@ def unit_detail(uid):
 def unit_payload(c, u):
     return ({
         "unit": dict(u),
-        "set": dict(ss) if (ss := c.execute("SELECT id, set_no, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()) else None,
+        "set": dict(ss) if (ss := c.execute("SELECT id, set_no, serial, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()) else None,
         "steps": checklist(c, u),
         "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
     })

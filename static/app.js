@@ -450,6 +450,8 @@ function renderDrawer() {
       </div>
       <div class="dr-meta"><span>Steps <b>${u.done_count}/${u.total_count}</b></span><span>Created <b>${fmtT(u.created_at)}</b> by <b>${esc(u.created_by)}</b></span>
         ${u.remark ? `<span>Remark <b>${esc(u.remark)}</b></span>` : ''}</div>
+      ${uset ? `<div class="dr-set on">${IC.ship}<span class="grow">${uset.status === 'Shipped' ? 'Shipped in set' : 'In set'} <b>${esc(uset.set_no)}</b>${uset.serial ? ` <span class="ser small">· ${esc(uset.serial)}</span>` : ''}</span><button class="btn sm pri" data-act="openSet" data-id="${uset.id}">Open set</button></div>`
+        : (S.meta?.products.find(p => p.code === u.product) || {}).in_set ? `<div class="dr-set">${IC.ship}<span class="grow">Not in a set yet</span></div>` : ''}
       <div class="dr-actions">
         <button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
         ${u.state !== 'active' ? `<button class="btn sm" data-act="setState" data-state="active">${u.state === 'hold' ? 'Resume' : 'Reactivate'}</button>` : ''}
@@ -460,7 +462,6 @@ function renderDrawer() {
     </div>
     <div class="dr-body">
       ${banner ? `<div class="banner ${banner[0]}">${banner[1]}<span>${banner[2]}</span></div>` : ''}
-      ${uset ? `<div class="banner teal">${IC.ship}<span>${uset.status === 'Packing' ? 'Packed in' : 'Shipped in'} set <a href="#/shipping/${uset.id}"><b>${esc(uset.set_no)}</b></a></span></div>` : ''}
       ${S.drawerTab === 'steps'
         ? `<div class="steps">${steps.map((s, i) => stepCard(s, i, u, locked)).join('')}</div>`
         : `<div class="card"><div class="card-b hist">${history.map(h => `<div class="hist-i"><div class="t">${esc(h.ts)}<br><b style="color:var(--ink)">${esc(h.worker)}</b></div><div><b>${esc(h.action)}</b><div class="muted">${esc(h.detail)}</div></div></div>`).join('') || '<div class="empty">No history</div>'}</div></div>`}
@@ -1125,6 +1126,7 @@ const ACT = {
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
   goSets: () => { location.hash = '#/shipping'; },
+  openSet: el => { S.queue = null; S.unitId = null; $('#drawerWrap').classList.remove('open'); location.hash = '#/shipping/' + el.dataset.id; },
   openUnit: el => openUnit(+el.dataset.id),
   openSerial: el => scan(el.dataset.serial),
   goStatus: el => goList(el.dataset.p, { status: el.dataset.s, step: '' }),

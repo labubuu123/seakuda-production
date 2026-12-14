@@ -181,6 +181,9 @@ def init_db():
         c.execute("ALTER TABLE products ADD COLUMN in_set INTEGER DEFAULT 1")
     # BUB = backup battery that sits inside the UPS: its own records only, not part of shipping sets
     c.execute("INSERT OR IGNORE INTO products(code, name, sort, in_set) VALUES('BUB', 'BUB', 4, 0)")
+    if "serial" not in [r[1] for r in c.execute("PRAGMA table_info(ship_sets)")]:  # added later: the set's own serial no.
+        c.execute("ALTER TABLE ship_sets ADD COLUMN serial TEXT DEFAULT ''")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_set_serial ON ship_sets(serial) WHERE serial <> ''")
     c.commit()
     c.close()
 
@@ -637,6 +640,10 @@ def lookup():
     s = (request.args.get("serial") or "").strip()
     c = db()
     u = c.execute("SELECT * FROM units WHERE serial=?", (s,)).fetchone()
+    if not u and s:  # not a unit: maybe the serial number of a set
+        ss = c.execute("SELECT id, set_no FROM ship_sets WHERE serial=?", (s,)).fetchone()
+        if ss:
+            return jsonify({"set_id": ss["id"], "set_no": ss["set_no"]})
     if u and request.args.get("detail"):  # whole unit in one go (saves round trips on slow phone connections)
         return jsonify(unit_payload(c, u))
     return jsonify({"id": u["id"], "product": u["product"], "serial": u["serial"]} if u else None)
@@ -970,6 +977,21 @@ def clean_set_name(c, name, sid=None):
     return name
 
 
+def clean_set_serial(c, serial, sid=None):
+    """The set's own serial number: must not belong to another set or to a unit."""
+    serial = (serial or "").strip()[:80]
+    if not serial:
+        return ""
+    other = c.execute("SELECT set_no FROM ship_sets WHERE serial=? AND id IS NOT ?", (serial, sid)).fetchone()
+    if other:
+        raise ApiError(f"Serial number {serial} is already used by set {other['set_no']}.")
+    u = c.execute("SELECT p.name FROM units u JOIN products p ON p.code=u.product WHERE u.serial=?", (serial,)).fetchone()
+    if u:
+        raise ApiError(f"{serial} is the serial number of a {u['name']} unit, not a set. "
+                       "To pack the unit, use 'Scan QR codes' above.")
+    return serial
+
+
 @app.post("/api/sets")
 def create_set():
     d = body()
@@ -980,8 +1002,8 @@ def create_set():
     while c.execute("SELECT 1 FROM ship_sets WHERE set_no=?", (f"{prefix}{n:02d}",)).fetchone():
         n += 1
     set_no = clean_set_name(c, d.get("name")) or f"{prefix}{n:02d}"
-    cur = c.execute("INSERT INTO ship_sets(set_no, remark, created_by, created_at) VALUES(?,?,?,?)",
-                    (set_no, (d.get("remark") or "").strip(), w, now()))
+    cur = c.execute("INSERT INTO ship_sets(set_no, serial, remark, created_by, created_at) VALUES(?,?,?,?,?)",
+                    (set_no, clean_set_serial(c, d.get("serial")), (d.get("remark") or "").strip(), w, now()))
     log(c, w, "Set created", set_no)
     changed()
     return jsonify(set_detail(c, cur.lastrowid))
@@ -1005,6 +1027,12 @@ def edit_set(sid):
         if name != ss["set_no"]:
             c.execute("UPDATE ship_sets SET set_no=? WHERE id=?", (name, sid))
             log(c, w, "Set renamed", f"{ss['set_no']} → {name}")
+            changed()
+    if "serial" in d:
+        ser = clean_set_serial(c, d["serial"], sid)
+        if ser != (ss.get("serial") or ""):
+            c.execute("UPDATE ship_sets SET serial=? WHERE id=?", (ser, sid))
+            log(c, w, "Set serial no. " + ("set" if ser else "cleared"), f"{ss['set_no']}: {ser or ss.get('serial')}")
             changed()
     if "remark" in d:
         c.execute("UPDATE ship_sets SET remark=? WHERE id=?", ((d["remark"] or "").strip(), sid))

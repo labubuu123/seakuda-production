@@ -773,3 +773,9 @@ body{line-height:1.5}
 .step-files.empty{display:flex;justify-content:flex-start}
 .set-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap;word-break:break-word}
 .set-title .btn{color:var(--ink3)}
+.set-serial .card-b{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.set-serial .ss-lab{font-size:12.5px;font-weight:600;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
+.set-serial .ss-val{font-size:16px;flex:1;min-width:0;word-break:break-all}
+.set-serial .ss-btns{display:flex;gap:8px}
+@media (max-width:700px){.set-serial .ss-btns{width:100%}.set-serial .ss-btns .btn{flex:1;height:42px}}
+.card.set-serial{margin-bottom:16px}

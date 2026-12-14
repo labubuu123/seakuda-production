@@ -780,6 +780,10 @@ async function scan(serial) {
   const d = await api('/api/lookup?detail=1&serial=' + encodeURIComponent(serial));
   const ms = Math.round(performance.now() - t0);
   $('#scanInput').value = '';
+  if (d && d.set_id) { // the serial number of a set
+    $('#drawerWrap').classList.remove('open'); S.unitId = null;
+    location.hash = '#/shipping/' + d.set_id; toast('Set ' + d.set_no); return;
+  }
   if (d) {
     if (d.unit) showUnit(d); else await openUnit(d.id); // (older server without detail)
     const total = Math.round(performance.now() - t0);
@@ -811,6 +815,7 @@ async function showShipping() {
     <h3 class="sec-h">Packing now <span class="c">${packing.length}</span></h3>
     <div class="ss-grid">${packing.map(set => `<a class="card ss-card" href="#/shipping/${set.id}">
         <div class="row"><b class="ser">${esc(set.set_no)}</b><span class="grow"></span><span class="pill ${set.units.length === nP ? 'st-Completed' : 'st-InProgress'}">${set.units.length}/${nP} packed</span></div>
+        ${set.serial ? `<div class="small"><span class="muted">Serial</span> <b class="ser">${esc(set.serial)}</b></div>` : ''}
         <div class="ss-slots">${setSlots(set)}</div>
         <div class="small muted">Started ${fmtT(set.created_at)} by ${esc(set.created_by)}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`).join('')
       || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>`;
@@ -822,11 +827,14 @@ async function showSet(id) {
   const open = set.status === 'Packing', full = set.units.length === P.length;
   view().innerHTML = `
     <div class="page-h"><div><a class="small" href="#/shipping">← All sets</a><h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
-      <p>${open ? `${set.units.length} of ${P.length} products packed` : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
+      <p>${open ? (full ? `<b style="color:var(--green)">Complete</b> · all ${P.length} products packed` : `${set.units.length} of ${P.length} products packed`) : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
       <div class="sp"></div>
       ${open ? `<button class="btn ghost" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
       <button class="btn" data-act="setRemark">${IC.edit}Remark</button>
-      ${open ? `<button class="btn ok lg" data-act="shipSet" ${full ? '' : 'disabled title="Pack one of every product first"'}>${IC.ship}Ship this set</button>` : ''}</div>
+</div>
+    <div class="card set-serial"><div class="card-b"><div class="ss-lab">Set serial no.</div>
+      ${set.serial ? `<b class="ser ss-val">${esc(set.serial)}</b>` : '<span class="muted ss-val">Not added yet</span>'}
+      <div class="ss-btns"><button class="btn sm ${set.serial ? '' : 'pri'}" data-act="setSerialCam">${IC.cam}Scan QR</button><button class="btn sm" data-act="setSerialType">${IC.edit}${set.serial ? 'Change' : 'Type'}</button></div></div></div>
     ${open ? `<div class="card set-scan"><div class="card-b">
       <label class="f">Scan the QR on each Battery, UPS, LCD and Cradle (or type the serial) — Seakuda puts each one in the right slot</label>
       <div class="row"><div class="search grow">${IC.search}<input class="inp" id="setIn" placeholder="Serial number" autocomplete="off"></div>
@@ -1083,6 +1091,20 @@ const ACT = {
     if (r === null || !r.trim() || r.trim() === S.set.set_no) return;
     await api('/api/sets/' + S.set.id, { method: 'PATCH', body: { name: r } }); toast('Set renamed'); showSet(S.set.id);
   },
+  setSerialType: async () => {
+    if (!requireWorker()) return;
+    const r = await ask({ title: 'Set serial no.', input: { label: 'Serial number of this set (leave empty to remove it)', value: S.set.serial || '', placeholder: 'Scan or type' }, okText: 'Save' });
+    if (r === null) return;
+    await api('/api/sets/' + S.set.id, { method: 'PATCH', body: { serial: r } }); toast(r.trim() ? 'Set serial no. saved' : 'Set serial no. removed'); showSet(S.set.id);
+  },
+  setSerialCam: () => {
+    if (!requireWorker()) return;
+    const sid = S.set.id;
+    cameraScan({ title: 'Scan the set\'s QR code', onCode: async t => {
+      try { await api('/api/sets/' + sid, { method: 'PATCH', body: { serial: t } }); toast('Set serial no. saved: ' + t); } catch (e) { }
+      if (S.set && S.set.id === sid) showSet(sid);
+    } });
+  },
   setRemark: async () => {
     if (!requireWorker()) return;
     const r = await ask({ title: 'Remark', input: { label: 'Remark (customer, box no., etc.)', value: S.set.remark || '' }, okText: 'Save' });
@@ -1092,13 +1114,6 @@ const ACT = {
   deleteSet: async () => {
     if (!requireWorker() || !await ask({ title: `Delete ${S.set.set_no}?`, message: 'Its units go back to “Ready”. Nothing else is deleted.', okText: 'Delete set', danger: true })) return;
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
-  },
-  shipSet: async () => {
-    if (!requireWorker()) return;
-    const r = await ask({ title: `Ship ${S.set.set_no}`, message: 'All units in this set will be marked Shipped and locked.', input: { label: 'Delivery order / invoice / customer', placeholder: 'e.g. DO-24-0123' }, okText: 'Ship set', required: true });
-    if (!r) return;
-    await api(`/api/sets/${S.set.id}/ship`, { method: 'POST', body: { ship_ref: r } });
-    toast(`🚚 ${S.set.set_no} shipped`); showSet(S.set.id);
   },
   openUnit: el => openUnit(+el.dataset.id),
   openSerial: el => scan(el.dataset.serial),

@@ -1,0 +1,830 @@
+"""
+Seakuda Production - production record & process tracking server.
+
+Run:  python app.py          (then open http://<this-pc-ip>:8080 on any PC/tablet on the LAN)
+
+Data lives in ./data :
+  seakuda.db                         - the real database (SQLite). Do not edit by hand.
+  Seakuda_Production_Records.xlsx    - auto-generated Excel record, rewritten after every change.
+  backups/                           - one database backup per day (last 60 kept).
+"""
+import datetime as dt
+import json
+import os
+import socket
+import sqlite3
+import threading
+import time
+
+from flask import Flask, g, jsonify, request, send_file, send_from_directory
+
+import excel_export
+import seed
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(BASE, "data")
+BACKUPS = os.path.join(DATA, "backups")
+os.makedirs(BACKUPS, exist_ok=True)
+
+CONFIG = {"port": 8080, "excel_path": os.path.join(DATA, "Seakuda_Production_Records.xlsx")}
+_cfg_file = os.path.join(BASE, "config.json")
+if os.path.exists(_cfg_file):
+    with open(_cfg_file, encoding="utf-8") as f:
+        CONFIG.update(json.load(f))
+
+DB_PATH = os.path.join(DATA, "seakuda.db")
+EXCEL_PATH = CONFIG["excel_path"]
+STEP_KINDS = ("check", "number", "passfail", "text")
+STATES = ("active", "hold", "scrapped", "shipped")
+
+app = Flask(__name__, static_folder=os.path.join(BASE, "static"), static_url_path="/static")
+
+
+# ---------------------------------------------------------------- helpers
+def now():
+    return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def today():
+    return dt.date.today().isoformat()
+
+
+def connect():
+    c = sqlite3.connect(DB_PATH, timeout=20)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys=ON")
+    return c
+
+
+def db():
+    if "db" not in g:
+        g.db = connect()
+    return g.db
+
+
+@app.teardown_appcontext
+def _close(_exc):
+    c = g.pop("db", None)
+    if c is not None:
+        c.close()
+
+
+class ApiError(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.msg, self.code = msg, code
+
+
+@app.errorhandler(ApiError)
+def _api_error(e):
+    return jsonify({"error": e.msg}), e.code
+
+
+def body():
+    return request.get_json(silent=True) or {}
+
+
+def need_worker(data):
+    w = (data.get("worker") or "").strip()
+    if not w:
+        raise ApiError("Please select your name (top right) before saving.")
+    return w
+
+
+def rows(cur):
+    return [dict(r) for r in cur]
+
+
+def log(conn, worker, action, detail="", product="", serial=""):
+    conn.execute(
+        "INSERT INTO log(ts, worker, product, serial, action, detail) VALUES (?,?,?,?,?,?)",
+        (now(), worker, product, serial, action, detail),
+    )
+
+
+# ---------------------------------------------------------------- schema
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS products(
+  code TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS workers(
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS steps(
+  id INTEGER PRIMARY KEY, product TEXT NOT NULL REFERENCES products(code),
+  name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'check',
+  unit TEXT DEFAULT '', min REAL, max REAL, instructions TEXT DEFAULT '',
+  sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1,
+  created_by TEXT DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS units(
+  id INTEGER PRIMARY KEY, product TEXT NOT NULL REFERENCES products(code),
+  serial TEXT UNIQUE NOT NULL COLLATE NOCASE, model TEXT DEFAULT '', batch TEXT DEFAULT '',
+  remark TEXT DEFAULT '', state TEXT DEFAULT 'active', ship_ref TEXT DEFAULT '',
+  status TEXT DEFAULT 'New', done_count INTEGER DEFAULT 0, total_count INTEGER DEFAULT 0,
+  next_step_id INTEGER, next_step TEXT DEFAULT '',
+  created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT, updated_by TEXT,
+  completed_at TEXT, shipped_at TEXT);
+CREATE TABLE IF NOT EXISTS records(
+  unit_id INTEGER NOT NULL REFERENCES units(id), step_id INTEGER NOT NULL REFERENCES steps(id),
+  done INTEGER DEFAULT 1, value TEXT DEFAULT '', result TEXT, remark TEXT DEFAULT '',
+  attempts INTEGER DEFAULT 1, done_by TEXT, done_at TEXT,
+  PRIMARY KEY(unit_id, step_id));
+CREATE TABLE IF NOT EXISTS log(
+  id INTEGER PRIMARY KEY, ts TEXT, worker TEXT, product TEXT, serial TEXT, action TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS ix_units_product ON units(product, status);
+CREATE INDEX IF NOT EXISTS ix_log_ts ON log(ts);
+"""
+
+
+def init_db():
+    c = connect()
+    c.execute("PRAGMA journal_mode=WAL")
+    c.executescript(SCHEMA)
+    cols = [r[1] for r in c.execute("PRAGMA table_info(units)")]
+    if "fail_step" not in cols:  # added later: name of the step a failed unit failed at
+        c.execute("ALTER TABLE units ADD COLUMN fail_step TEXT DEFAULT ''")
+        for r in c.execute("SELECT id FROM units").fetchall():
+            refresh_unit(c, r["id"])
+    if not c.execute("SELECT 1 FROM products").fetchone():
+        seed.seed(c, now())
+    c.commit()
+    c.close()
+
+
+# ---------------------------------------------------------------- unit status engine
+def checklist(conn, u):
+    """Steps that belong to this unit, merged with what has been recorded."""
+    steps = conn.execute("SELECT * FROM steps WHERE product=? ORDER BY sort, id", (u["product"],)).fetchall()
+    recs = {r["step_id"]: r for r in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
+    items = []
+    for s in steps:
+        r = recs.get(s["id"])
+        # A unit that is already completed is "frozen": steps added to the sequence later don't apply to it.
+        applies = bool(s["active"]) and (not u["completed_at"] or s["created_at"] <= u["completed_at"])
+        if not applies and not r:
+            continue
+        it = dict(s)
+        it["step_id"] = s["id"]
+        it["applies"] = applies
+        it["done"] = bool(r and r["done"])
+        for k in ("value", "result", "remark", "done_by", "done_at", "attempts"):
+            it[k] = r[k] if r else None
+        items.append(it)
+    return items
+
+
+def refresh_unit(conn, unit_id):
+    u = conn.execute("SELECT * FROM units WHERE id=?", (unit_id,)).fetchone()
+    items = checklist(conn, u)
+    req = [i for i in items if i["applies"]]
+    done = sum(1 for i in req if i["done"])
+    failed = any(i["done"] and i["result"] == "FAIL" for i in req)
+    nxt = next((i for i in req if not i["done"]), None)
+    fail_at = next((i["name"] for i in req if i["done"] and i["result"] == "FAIL"), "")
+    complete = bool(req) and done == len(req) and not failed
+
+    completed_at = u["completed_at"]
+    if complete and not completed_at:
+        completed_at = now()
+    if not complete and completed_at:
+        completed_at = None
+        # recompute with the frozen-list lifted (newer steps now apply again)
+        conn.execute("UPDATE units SET completed_at=NULL WHERE id=?", (unit_id,))
+        return refresh_unit(conn, unit_id)
+
+    if u["state"] == "scrapped":
+        status = "Scrapped"
+    elif u["state"] == "shipped":
+        status = "Shipped"
+    elif u["state"] == "hold":
+        status = "On Hold"
+    elif failed:
+        status = "Failed"
+    elif complete:
+        status = "Completed"
+    elif done == 0:
+        status = "New"
+    else:
+        status = "In Progress"
+
+    conn.execute(
+        """UPDATE units SET status=?, done_count=?, total_count=?, next_step_id=?, next_step=?,
+           fail_step=?, completed_at=? WHERE id=?""",
+        (status, done, len(req), nxt["step_id"] if nxt else None, nxt["name"] if nxt else "",
+         fail_at, completed_at, unit_id),
+    )
+
+
+def refresh_product(conn, product):
+    for r in conn.execute("SELECT id FROM units WHERE product=?", (product,)).fetchall():
+        refresh_unit(conn, r["id"])
+
+
+def evaluate(step, value):
+    """Return (stored_value, result) for a submitted value. result: PASS / FAIL / None."""
+    kind = step["kind"]
+    value = "" if value is None else str(value).strip()
+    if kind == "check":
+        return "", None
+    if kind == "passfail":
+        v = value.upper()
+        if v not in ("PASS", "FAIL"):
+            raise ApiError("Choose PASS or FAIL.")
+        return v, v
+    if kind == "number":
+        if value == "":
+            raise ApiError(f"Enter the measured value for '{step['name']}'.")
+        try:
+            num = float(value)
+        except ValueError:
+            raise ApiError(f"'{value}' is not a number.")
+        lo, hi = step["min"], step["max"]
+        if lo is None and hi is None:
+            return value, None
+        ok = (lo is None or num >= lo) and (hi is None or num <= hi)
+        return value, "PASS" if ok else "FAIL"
+    if kind == "text":
+        if value == "":
+            raise ApiError(f"Enter a value for '{step['name']}'.")
+        return value, None
+    return value, None
+
+
+# ---------------------------------------------------------------- excel background writer
+class ExcelWriter(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.dirty_at = time.time()
+        self.lock = threading.Lock()
+        self.status = {"ok": None, "message": "Waiting for first export", "last_export": None}
+
+    def mark(self):
+        with self.lock:
+            self.dirty_at = time.time()
+
+    def export_now(self):
+        with self.lock:
+            self.dirty_at = None
+        conn = connect()
+        try:
+            excel_export.build(conn, EXCEL_PATH, now())
+            self.status = {"ok": True, "message": "Excel up to date", "last_export": now()}
+        except PermissionError:
+            self.mark()  # retry later
+            self.status = {"ok": False, "last_export": self.status.get("last_export"),
+                           "message": "Excel file is open on some PC - close it and it will update automatically."}
+        except Exception as e:  # keep the app running whatever happens
+            self.mark()
+            self.status = {"ok": False, "message": f"Excel export error: {e}",
+                           "last_export": self.status.get("last_export")}
+        finally:
+            conn.close()
+
+    def backup(self):
+        target = os.path.join(BACKUPS, f"seakuda_{today()}.db")
+        if os.path.exists(target):
+            return
+        src, dst = connect(), sqlite3.connect(target)
+        src.backup(dst)
+        dst.close()
+        src.close()
+        old = sorted(f for f in os.listdir(BACKUPS) if f.endswith(".db"))
+        for f in old[:-60]:
+            os.remove(os.path.join(BACKUPS, f))
+
+    def run(self):
+        while True:
+            time.sleep(2)
+            try:
+                self.backup()
+            except Exception:
+                pass
+            with self.lock:
+                due = self.dirty_at is not None and time.time() - self.dirty_at >= 1.5
+            if due:
+                self.export_now()
+                if not self.status["ok"]:
+                    time.sleep(8)
+
+
+excel = ExcelWriter()
+
+
+def changed():
+    db().commit()
+    excel.mark()
+
+
+# ---------------------------------------------------------------- routes: static
+@app.get("/")
+def index():
+    return send_from_directory(app.static_folder, "index.html")
+
+
+@app.get("/download/excel")
+def download_excel():
+    if not os.path.exists(EXCEL_PATH):
+        excel.export_now()
+    return send_file(EXCEL_PATH, as_attachment=True,
+                     download_name=f"Seakuda_Production_Records_{today()}.xlsx")
+
+
+# ---------------------------------------------------------------- routes: meta / workers
+@app.get("/api/meta")
+def meta():
+    c = db()
+    return jsonify({
+        "products": rows(c.execute("SELECT * FROM products ORDER BY sort")),
+        "workers": rows(c.execute("SELECT * FROM workers ORDER BY active DESC, name")),
+        "excel": excel.status,
+        "excel_path": EXCEL_PATH,
+        "server_time": now(),
+    })
+
+
+@app.post("/api/workers")
+def add_worker():
+    d = body()
+    name = (d.get("name") or "").strip()
+    if not name:
+        raise ApiError("Name is required.")
+    c = db()
+    if c.execute("SELECT 1 FROM workers WHERE name=?", (name,)).fetchone():
+        c.execute("UPDATE workers SET active=1 WHERE name=?", (name,))
+    else:
+        c.execute("INSERT INTO workers(name) VALUES (?)", (name,))
+    log(c, d.get("worker") or name, "Worker added", name)
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.patch("/api/workers/<int:wid>")
+def edit_worker(wid):
+    d = body()
+    c = db()
+    c.execute("UPDATE workers SET active=? WHERE id=?", (1 if d.get("active") else 0, wid))
+    changed()
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- routes: summary
+@app.get("/api/summary")
+def summary():
+    c = db()
+    t = today()
+    out = []
+    for p in c.execute("SELECT * FROM products ORDER BY sort").fetchall():
+        code = p["code"]
+        counts = {r["status"]: r["n"] for r in
+                  c.execute("SELECT status, COUNT(*) n FROM units WHERE product=? GROUP BY status", (code,))}
+        steps = []
+        for s in c.execute("SELECT * FROM steps WHERE product=? AND active=1 ORDER BY sort, id", (code,)):
+            waiting = c.execute(
+                "SELECT COUNT(*) FROM units WHERE next_step_id=? AND state='active' AND status!='Failed'",
+                (s["id"],)).fetchone()[0]
+            done_today = c.execute("SELECT COUNT(*) FROM records WHERE step_id=? AND done_at LIKE ?",
+                                   (s["id"], t + "%")).fetchone()[0]
+            fails = c.execute("SELECT COUNT(*) FROM records WHERE step_id=? AND result='FAIL'",
+                              (s["id"],)).fetchone()[0]
+            steps.append({"id": s["id"], "name": s["name"], "waiting": waiting,
+                          "done_today": done_today, "fails": fails})
+        # first-pass yield: completed units whose every record needed only 1 attempt
+        fp = c.execute("""SELECT COUNT(*) FROM units u WHERE product=? AND completed_at IS NOT NULL
+                          AND NOT EXISTS (SELECT 1 FROM records r WHERE r.unit_id=u.id AND r.attempts>1)""",
+                       (code,)).fetchone()[0]
+        completed_ever = c.execute("SELECT COUNT(*) FROM units WHERE product=? AND completed_at IS NOT NULL",
+                                   (code,)).fetchone()[0]
+        out.append({
+            "code": code, "name": p["name"],
+            "total": sum(counts.values()), "counts": counts,
+            "created_today": c.execute("SELECT COUNT(*) FROM units WHERE product=? AND created_at LIKE ?",
+                                       (code, t + "%")).fetchone()[0],
+            "completed_today": c.execute("SELECT COUNT(*) FROM units WHERE product=? AND completed_at LIKE ?",
+                                         (code, t + "%")).fetchone()[0],
+            "first_pass_yield": round(100 * fp / completed_ever, 1) if completed_ever else None,
+            "steps": steps,
+        })
+    recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
+    return jsonify({"products": out, "recent": recent, "excel": excel.status})
+
+
+# ---------------------------------------------------------------- routes: units
+UNIT_SORTS = {"updated": "COALESCE(updated_at, created_at) DESC", "serial": "serial", "created": "created_at DESC"}
+
+
+@app.get("/api/units")
+def list_units():
+    c = db()
+    where, args = ["1=1"], []
+    if request.args.get("product"):
+        where.append("product=?"); args.append(request.args["product"])
+    if request.args.get("status"):
+        where.append("status=?"); args.append(request.args["status"])
+    if request.args.get("q"):
+        q = f"%{request.args['q']}%"
+        where.append("(serial LIKE ? OR remark LIKE ?)"); args += [q] * 2
+    if request.args.get("step"):
+        where.append("next_step_id=?"); args.append(request.args["step"])
+    order = UNIT_SORTS.get(request.args.get("sort"), UNIT_SORTS["updated"])
+    limit = min(int(request.args.get("limit", 500)), 5000)
+    sql = f"SELECT * FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
+    return jsonify(rows(c.execute(sql, args)))
+
+
+@app.post("/api/units")
+def create_units():
+    d = body()
+    w = need_worker(d)
+    c = db()
+    product = d.get("product")
+    if not c.execute("SELECT 1 FROM products WHERE code=?", (product,)).fetchone():
+        raise ApiError("Unknown product.")
+    serials = [s.strip() for s in (d.get("serials") or []) if s and s.strip()]
+    if not serials:
+        raise ApiError("Enter at least one serial number.")
+    seen, dupes = set(), []
+    for s in serials:
+        if s.lower() in seen or c.execute("SELECT 1 FROM units WHERE serial=?", (s,)).fetchone():
+            dupes.append(s)
+        seen.add(s.lower())
+    if dupes:
+        raise ApiError("Serial number already exists: " + ", ".join(dupes[:10]))
+    created = []
+    for s in serials:
+        cur = c.execute(
+            """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by)
+               VALUES (?,?,?,?,?,?,?)""",
+            (product, s, d.get("remark", "").strip(),
+             w, now(), now(), w))
+        refresh_unit(c, cur.lastrowid)
+        log(c, w, "Unit created", d.get("remark", "").strip(), product, s)
+        created.append(cur.lastrowid)
+    changed()
+    return jsonify({"ok": True, "ids": created})
+
+
+@app.get("/api/lookup")
+def lookup():
+    s = (request.args.get("serial") or "").strip()
+    u = db().execute("SELECT id, product, serial FROM units WHERE serial=?", (s,)).fetchone()
+    return jsonify(dict(u) if u else None)
+
+
+def get_unit(c, uid):
+    u = c.execute("SELECT * FROM units WHERE id=?", (uid,)).fetchone()
+    if not u:
+        raise ApiError("Unit not found.", 404)
+    return u
+
+
+@app.get("/api/units/<int:uid>")
+def unit_detail(uid):
+    c = db()
+    u = get_unit(c, uid)
+    return jsonify({
+        "unit": dict(u),
+        "steps": checklist(c, u),
+        "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
+    })
+
+
+@app.patch("/api/units/<int:uid>")
+def edit_unit(uid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    u = get_unit(c, uid)
+    changes = []
+    for f in ("serial", "remark", "ship_ref"):
+        if f in d and (d[f] or "").strip() != (u[f] or ""):
+            v = (d[f] or "").strip()
+            if f == "serial":
+                if not v:
+                    raise ApiError("Serial number cannot be empty.")
+                if c.execute("SELECT 1 FROM units WHERE serial=? AND id!=?", (v, uid)).fetchone():
+                    raise ApiError("That serial number already exists.")
+            c.execute(f"UPDATE units SET {f}=? WHERE id=?", (v, uid))
+            changes.append(f"{f}: '{u[f] or ''}' -> '{v}'")
+    if "state" in d and d["state"] != u["state"]:
+        st = d["state"]
+        if st not in STATES:
+            raise ApiError("Bad state.")
+        if st == "shipped" and u["status"] != "Completed":
+            raise ApiError("Only Completed units can be marked as shipped.")
+        c.execute("UPDATE units SET state=?, shipped_at=? WHERE id=?",
+                  (st, now() if st == "shipped" else None, uid))
+        changes.append(f"state: {u['state']} -> {st}" + (f" ({d.get('reason')})" if d.get("reason") else ""))
+    if changes:
+        c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
+        refresh_unit(c, uid)
+        log(c, w, "Unit edited", "; ".join(changes), u["product"], d.get("serial") or u["serial"])
+        changed()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/units/<int:uid>/steps/<int:sid>")
+def record_step(uid, sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    u = get_unit(c, uid)
+    if u["state"] in ("scrapped", "shipped"):
+        raise ApiError(f"This unit is {u['state']} - reactivate it first to change records.")
+    s = c.execute("SELECT * FROM steps WHERE id=? AND product=?", (sid, u["product"])).fetchone()
+    if not s:
+        raise ApiError("Step not found for this product.", 404)
+    prev = c.execute("SELECT * FROM records WHERE unit_id=? AND step_id=?", (uid, sid)).fetchone()
+    remark = (d.get("remark") or "").strip()
+
+    if not d.get("done", True):  # un-tick
+        if prev:
+            c.execute("DELETE FROM records WHERE unit_id=? AND step_id=?", (uid, sid))
+            log(c, w, "Step un-ticked", f"{s['name']}" + (f" - {remark}" if remark else ""), u["product"], u["serial"])
+    elif d.get("skip"):  # not needed for this unit: counts as finished, result N/A, reason required
+        if not remark:
+            raise ApiError("Please write a remark explaining why this step is not needed.")
+        attempts = (prev["attempts"] + 1) if prev else 1
+        c.execute(
+            """INSERT OR REPLACE INTO records(unit_id, step_id, done, value, result, remark, attempts, done_by, done_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (uid, sid, 1, "", "N/A", remark, attempts, w, now()))
+        log(c, w, "Step N/A (remark)", f"{s['name']}: {remark}", u["product"], u["serial"])
+    elif d.get("fail"):  # worker judges this step failed: unit goes to Failed until retested
+        if not remark:
+            raise ApiError("Please write what failed.")
+        value = str(d.get("value") or "").strip()
+        attempts = (prev["attempts"] + 1) if prev else 1
+        c.execute(
+            """INSERT OR REPLACE INTO records(unit_id, step_id, done, value, result, remark, attempts, done_by, done_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (uid, sid, 1, value, "FAIL", remark, attempts, w, now()))
+        log(c, w, "Step FAIL", f"{s['name']}" + (f": {value} {s['unit'] or ''}".rstrip() if value else "") + f" ({remark})",
+            u["product"], u["serial"])
+    else:
+        value, result = evaluate(s, d.get("value"))
+        attempts = (prev["attempts"] + 1) if prev else 1
+        c.execute(
+            """INSERT OR REPLACE INTO records(unit_id, step_id, done, value, result, remark, attempts, done_by, done_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (uid, sid, 1, value, result, remark, attempts, w, now()))
+        shown = (f"{value} {s['unit'] or ''}".strip() if value else "done") + (f" -> {result}" if result else "")
+        log(c, w, "Retest" if prev else "Step done", f"{s['name']}: {shown}" + (f" ({remark})" if remark else ""),
+            u["product"], u["serial"])
+    c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
+    refresh_unit(c, uid)
+    changed()
+    return unit_detail(uid)
+
+
+# ---------------------------------------------------------------- routes: process / test sequences
+@app.get("/api/steps")
+def list_steps():
+    c = db()
+    p = request.args.get("product")
+    sql = "SELECT * FROM steps" + (" WHERE product=?" if p else "") + " ORDER BY product, sort, id"
+    return jsonify(rows(c.execute(sql, (p,) if p else ())))
+
+
+def clean_step(d):
+    kind = d.get("kind", "check")
+    if kind not in STEP_KINDS:
+        raise ApiError("Bad step type.")
+    name = (d.get("name") or "").strip()
+    if not name:
+        raise ApiError("Step name is required.")
+
+    def num(v):
+        if v in (None, ""):
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            raise ApiError(f"Limit '{v}' is not a number.")
+    lo, hi = (num(d.get("min")), num(d.get("max"))) if kind == "number" else (None, None)
+    if lo is not None and hi is not None and lo > hi:
+        raise ApiError("Min limit is bigger than max limit.")
+    return {"name": name, "kind": kind, "unit": (d.get("unit") or "").strip() if kind == "number" else "",
+            "min": lo, "max": hi, "instructions": (d.get("instructions") or "").strip()}
+
+
+@app.post("/api/steps")
+def add_step():
+    d = body()
+    w = need_worker(d)
+    c = db()
+    product = d.get("product")
+    if not c.execute("SELECT 1 FROM products WHERE code=?", (product,)).fetchone():
+        raise ApiError("Unknown product.")
+    s = clean_step(d)
+    sort = c.execute("SELECT COALESCE(MAX(sort),0)+10 FROM steps WHERE product=?", (product,)).fetchone()[0]
+    c.execute("""INSERT INTO steps(product, name, kind, unit, min, max, instructions, sort, created_by, created_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?)""",
+              (product, s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sort, w, now()))
+    log(c, w, "Sequence: step added", f"{s['name']} ({s['kind']})", product)
+    refresh_product(c, product)
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.patch("/api/steps/<int:sid>")
+def edit_step(sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    old = c.execute("SELECT * FROM steps WHERE id=?", (sid,)).fetchone()
+    if not old:
+        raise ApiError("Step not found.", 404)
+    if "active" in d and len(d) <= 2:
+        c.execute("UPDATE steps SET active=? WHERE id=?", (1 if d["active"] else 0, sid))
+        log(c, w, "Sequence: step " + ("enabled" if d["active"] else "disabled"), old["name"], old["product"])
+    else:
+        s = clean_step({**dict(old), **d})
+        c.execute("UPDATE steps SET name=?, kind=?, unit=?, min=?, max=?, instructions=? WHERE id=?",
+                  (s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sid))
+        log(c, w, "Sequence: step edited",
+            f"{old['name']} -> {s['name']} ({s['kind']} {s['min']}..{s['max']} {s['unit']})", old["product"])
+    refresh_product(c, old["product"])
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/steps/reorder")
+def reorder_steps():
+    d = body()
+    w = need_worker(d)
+    c = db()
+    for i, sid in enumerate(d.get("ids") or []):
+        c.execute("UPDATE steps SET sort=? WHERE id=? AND product=?", ((i + 1) * 10, sid, d.get("product")))
+    log(c, w, "Sequence: reordered", "", d.get("product", ""))
+    refresh_product(c, d.get("product"))
+    changed()
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- routes: log / excel
+@app.get("/api/log")
+def get_log():
+    c = db()
+    where, args = ["1=1"], []
+    for f in ("product", "worker"):
+        if request.args.get(f):
+            where.append(f"{f}=?"); args.append(request.args[f])
+    if request.args.get("q"):
+        q = f"%{request.args['q']}%"
+        where.append("(serial LIKE ? OR action LIKE ? OR detail LIKE ?)"); args += [q] * 3
+    if request.args.get("date"):
+        where.append("ts LIKE ?"); args.append(request.args["date"] + "%")
+    return jsonify(rows(c.execute(f"SELECT * FROM log WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT 1000", args)))
+
+
+@app.post("/api/export")
+def export():
+    excel.export_now()
+    return jsonify(excel.status)
+
+
+# ---------------------------------------------------------------- camera barcode / QR decoding
+@app.post("/api/decode")
+def decode_image():
+    """Phones send a camera frame or photo; we read any barcode / QR code in it (works offline)."""
+    try:
+        import io
+        import zxingcpp
+        from PIL import Image, ImageOps
+    except ImportError:
+        raise ApiError("Barcode reader not installed. Run: python -m pip install --user -r requirements.txt", 500)
+    f = request.files.get("image")
+    raw = f.read() if f else request.get_data()
+    if not raw:
+        raise ApiError("No image received")
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+    except Exception:
+        raise ApiError("Could not read the picture")
+    img = img.convert("L")
+    # Try a few sizes: phone photos are large and a barcode can be lost at any single scale.
+    tries = [img]
+    if max(img.size) > 1280:
+        tries = []
+        for size in (1280, 4000, 2000):
+            if size < max(img.size) or size == 4000:
+                t = img.copy()
+                t.thumbnail((size, size))
+                tries.append(t)
+        w, h = img.size  # centre crop at full detail (where people aim)
+        tries.append(img.crop((w // 6, h // 6, w - w // 6, h - h // 6)))
+    codes = []
+    for t in tries:
+        codes = [r for r in zxingcpp.read_barcodes(t) if r.text.strip()]
+        if codes:
+            break
+    if not codes:
+        return jsonify({"text": None, "all": []})
+    return jsonify({"text": codes[0].text.strip(), "format": str(codes[0].format).split(".")[-1],
+                    "all": [c.text.strip() for c in codes]})
+
+
+# ---------------------------------------------------------------- main
+def lan_ips():
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(i for i in ips if not i.startswith("127."))
+
+
+def open_window(url):
+    """Open the app in its own window (Edge/Chrome app mode) so it feels like a desktop program."""
+    import shutil
+    import subprocess
+    import webbrowser
+    # Chrome first (the browser most people here actually use and have set up), Edge as fallback.
+    candidates = [
+        os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+        shutil.which("chrome") or "",
+        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+        shutil.which("msedge") or "",
+    ]
+    for exe in candidates:
+        if exe and os.path.exists(exe):
+            subprocess.Popen([exe, f"--app={url}", "--window-size=1440,900"])
+            return
+    webbrowser.open(url)
+
+
+def ensure_cert():
+    """Self-signed certificate so phones can use the live camera (browsers only allow it on HTTPS)."""
+    import ipaddress
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    folder = os.path.join(DATA, "https")
+    os.makedirs(folder, exist_ok=True)
+    crt, key = os.path.join(folder, "seakuda.crt"), os.path.join(folder, "seakuda.key")
+    ips = ["127.0.0.1"] + lan_ips()
+    if os.path.exists(crt) and os.path.exists(key):
+        try:
+            cert = x509.load_pem_x509_certificate(open(crt, "rb").read())
+            have = {str(i) for i in cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress)}
+            if set(ips) <= have and cert.not_valid_after_utc > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30):
+                return crt, key
+        except Exception:
+            pass
+    pk = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Seakuda Production")])
+    alt = [x509.DNSName("localhost"), x509.DNSName(socket.gethostname())] + [x509.IPAddress(ipaddress.ip_address(i)) for i in ips]
+    start = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(pk.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(start).not_valid_after(start + dt.timedelta(days=3650))
+            .add_extension(x509.SubjectAlternativeName(alt), critical=False).sign(pk, hashes.SHA256()))
+    with open(key, "wb") as f:
+        f.write(pk.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+    with open(crt, "wb") as f:
+        f.write(cert.public_bytes(serialization.Encoding.PEM))
+    return crt, key
+
+
+def start_https(host, port):
+    """Second listener on HTTPS (for phone cameras). Returns True if it started."""
+    try:
+        from cheroot import wsgi
+        from cheroot.ssl.builtin import BuiltinSSLAdapter
+        crt, key = ensure_cert()
+    except Exception as e:  # missing components should never stop the main app
+        print(f"  HTTPS      : not started ({e})")
+        return False
+    server = wsgi.Server((host, port), app, numthreads=8)
+    server.ssl_adapter = BuiltinSSLAdapter(crt, key)
+    threading.Thread(target=server.safe_start, daemon=True).start()
+    return True
+
+
+if __name__ == "__main__":
+    init_db()
+    excel.start()
+    port = int(CONFIG["port"])
+    share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
+    url = f"http://127.0.0.1:{port}"
+    print("=" * 60)
+    print("  SEAKUDA PRODUCTION")
+    print(f"  Opening    : {url}")
+    if share:
+        https_port = int(CONFIG.get("https_port", 8443))
+        use_https = CONFIG.get("https", True) and start_https("0.0.0.0", https_port)
+        for ip in lan_ips():
+            print(f"  On the LAN : http://{ip}:{port}")
+            if use_https:
+                print(f"  Phones     : https://{ip}:{https_port}   (live camera scanning)")
+    else:
+        print("  Mode       : this PC only (set share_on_lan in config.json to share)")
+    print(f"  Excel file : {EXCEL_PATH}")
+    print("  Keep this window open while using the app.")
+    print("=" * 60)
+    if "--no-window" not in os.sys.argv:
+        threading.Timer(1.2, open_window, args=(url,)).start()
+    from waitress import serve
+    serve(app, host="0.0.0.0" if share else "127.0.0.1", port=port, threads=8)

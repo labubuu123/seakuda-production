@@ -1,0 +1,11 @@
+# Production data stays on the PC/server that runs the app (never on GitHub)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.xlsx
+# Per-machine settings (copy config.example.json to config.json)
+config.json
+# Python
+__pycache__/
+*.pyc

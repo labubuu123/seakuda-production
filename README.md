@@ -1,0 +1,57 @@
+# Seakuda Production – Production Record System
+
+Tracks every Battery, UPS, LCD and Cradle unit through its process and test steps. The app is where work is done. The Excel file is generated automatically as the record.
+
+## Start
+Double-click **`Start Seakuda.bat`**. The app opens in its own window. Keep the black console window open while you work; closing it stops the app.
+
+The first start installs the Python components it needs (Flask, openpyxl, waitress, a barcode reader and HTTPS support). Python 3.10 or newer is needed.
+
+## Daily workflow
+1. **Choose your name** (top right). Every tick and test result is stamped with your name and the time.
+2. **Register units**: use the *New units* button, or scan a serial that isn't registered yet and the app offers to register it. You can scan one by one, paste a list from Excel, or generate a range (e.g. `BT2412-0001 … 0050`).
+3. **Work on a unit**: scan its serial number (or press **F2** and type it). Its checklist opens with the **next step highlighted**.
+   - *Checkbox* steps → **Mark as done**
+   - *Measurement* steps → type the value. If limits are set, it is judged PASS/FAIL automatically.
+   - *Pass/Fail* steps → press **PASS** or **FAIL**
+   - *Text* steps → enter or scan a value (e.g. battery serial fitted inside a UPS, firmware version)
+4. **Failed?** The unit turns red. Fix the problem and press **Retest**. The attempt count is kept, and first-pass yield is calculated from it.
+5. **Completed** units can be **Marked shipped** with a DO/invoice number. Units can also be put **On hold** or **Scrapped**, with a reason.
+
+## Process & Tests page
+Add, rename, reorder, disable steps and set measurement limits for each product. Units already completed keep the steps they were completed with. Units still in production pick up new steps.
+
+## Files (`data` folder)
+| File | What it is |
+|---|---|
+| `seakuda.db` | The real database. Don't edit it. |
+| `Seakuda_Production_Records.xlsx` | Auto-updated record: Summary, one sheet per product, Test Details (for pivot tables), Process Sequences, Activity Log. **Rewritten after every change, so edits made in Excel are lost.** If someone has it open, the app waits and updates it after it is closed. |
+| `backups/` | One database backup per day, last 60 kept. |
+
+## Share on the network (PCs, tablets, phones)
+Copy `config.example.json` to `config.json` (next to `app.py`):
+```json
+{ "share_on_lan": true, "port": 8080, "https_port": 8443 }
+```
+Restart. The console window shows the addresses:
+- **PCs**: `http://<this-PC-IP>:8080`
+- **Phones / tablets**: `https://<this-PC-IP>:8443`. Use this one for live camera scanning.
+
+Allow Python through Windows Firewall when asked.
+
+The first time each phone opens the https address, the browser warns that the connection is "not private". That's expected, because the app uses its own certificate. Tap **Advanced → Proceed** (Chrome) or **Show details → visit this website** (iPhone). Then allow the camera when asked.
+
+## Scanning with a phone camera
+On phones and tablets a blue **camera button** appears:
+- in the top scan box (find a unit),
+- in *New units → Scan / type* (scan many units in a row, then press **Done**),
+- next to *Text* steps (e.g. scan the battery serial fitted inside a UPS).
+
+Point the camera at the barcode or QR code. It beeps and vibrates when it reads one. Use **💡 Light** in dark areas. If the phone uses the plain `http://` address, the live camera isn't allowed, so the button takes a photo instead and reads the code from it.
+
+## GitHub
+Only the program is on GitHub. The `data` folder (database, Excel, backups) and `config.json` are kept out on purpose by `.gitignore`. Records stay on the PC or server running the app. Back up `data/backups` yourself (USB drive or network share).
+You can also put the Excel file on a shared folder with `"excel_path": "S:\\QA\\Seakuda_Production_Records.xlsx"`.
+
+## Logo
+`static/logo.svg` is a redrawn copy of the Seakuda logo. To use the official file, replace it with your own SVG of the same name.

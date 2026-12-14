@@ -1,0 +1,5 @@
+{
+  "share_on_lan": true,
+  "port": 8080,
+  "https_port": 8443
+}

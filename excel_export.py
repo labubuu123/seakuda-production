@@ -1,0 +1,155 @@
+"""Builds the Excel record workbook from the database. The Excel file is an output only:
+it is rewritten after every change, so edits made in Excel will be overwritten."""
+import os
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+NAVY = "1F3A5F"
+HEAD = PatternFill("solid", fgColor=NAVY)
+HEAD_FONT = Font(bold=True, color="FFFFFF")
+PASS = PatternFill("solid", fgColor="D9F2E3")
+FAIL = PatternFill("solid", fgColor="F9D6D5")
+DONE = PatternFill("solid", fgColor="E8F0FB")
+NA = PatternFill("solid", fgColor="E5E7EB")
+STATUS_FILL = {
+    "Completed": PASS, "Shipped": PatternFill("solid", fgColor="C9E7D6"),
+    "Failed": FAIL, "Scrapped": PatternFill("solid", fgColor="E0E0E0"),
+    "On Hold": PatternFill("solid", fgColor="FFF0C2"), "In Progress": DONE,
+}
+THIN = Border(bottom=Side(style="thin", color="D0D7E2"))
+STATUSES = ["New", "In Progress", "Failed", "On Hold", "Completed", "Shipped", "Scrapped"]
+
+
+def _header(ws, row, values, height=30):
+    for i, v in enumerate(values, 1):
+        c = ws.cell(row=row, column=i, value=v)
+        c.fill, c.font = HEAD, HEAD_FONT
+        c.alignment = Alignment(vertical="center", wrap_text=True)
+    ws.row_dimensions[row].height = height
+
+
+def _widths(ws, widths):
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+
+def _table(ws, header, data, widths):
+    _header(ws, 1, header)
+    for r in data:
+        ws.append(list(r))
+    _widths(ws, widths)
+    ws.freeze_panes = "A2"
+    if data:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(header))}{len(data) + 1}"
+
+
+def _val(step, rec):
+    if not rec or not rec["done"]:
+        return None
+    if rec["result"] == "N/A":
+        return "N/A"
+    if step["kind"] == "check" and rec["result"] == "FAIL":
+        return "FAIL"
+    if step["kind"] == "check":
+        return "✓"
+    if step["kind"] == "number":
+        try:
+            return float(rec["value"])
+        except (TypeError, ValueError):
+            return rec["value"]
+    return rec["value"]
+
+
+def build(conn, path, ts):
+    wb = Workbook()
+    products = conn.execute("SELECT * FROM products ORDER BY sort").fetchall()
+
+    # ---- Summary
+    ws = wb.active
+    ws.title = "Summary"
+    ws["A1"] = "SEAKUDA PRODUCTION - RECORD SUMMARY"
+    ws["A1"].font = Font(bold=True, size=16, color=NAVY)
+    ws["A2"] = f"Generated automatically: {ts}   (do not edit - this file is rewritten by the app)"
+    ws["A2"].font = Font(italic=True, color="777777")
+    _header(ws, 4, ["Product", "Total"] + STATUSES)
+    for i, p in enumerate(products, 5):
+        counts = {r[0]: r[1] for r in conn.execute(
+            "SELECT status, COUNT(*) FROM units WHERE product=? GROUP BY status", (p["code"],))}
+        ws.cell(row=i, column=1, value=p["name"]).font = Font(bold=True)
+        ws.cell(row=i, column=2, value=sum(counts.values()))
+        for j, s in enumerate(STATUSES, 3):
+            ws.cell(row=i, column=j, value=counts.get(s, 0))
+    _widths(ws, [16, 10] + [13] * len(STATUSES))
+
+    # ---- one sheet per product (one row per unit, one column per process step)
+    for p in products:
+        sh = wb.create_sheet(p["name"][:31])
+        steps = conn.execute(
+            """SELECT * FROM steps WHERE product=? AND (active=1 OR id IN (SELECT step_id FROM records))
+               ORDER BY sort, id""", (p["code"],)).fetchall()
+        base = ["Serial No.", "Status", "Progress", "Next Step / Failed At", "Created By", "Created At",
+                "Completed At", "Ship Ref", "Shipped At", "Remark"]
+        heads = base + [f"{n}. {s['name']}" + (f" ({s['unit']})" if s["unit"] else "")
+                        + ("" if s["active"] else " [disabled]") for n, s in enumerate(steps, 1)]
+        _header(sh, 1, heads, height=60)
+        units = conn.execute("SELECT * FROM units WHERE product=? ORDER BY created_at, serial", (p["code"],)).fetchall()
+        for r, u in enumerate(units, 2):
+            recs = {x["step_id"]: x for x in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
+            vals = [u["serial"], u["status"], f"{u['done_count']}/{u['total_count']}",
+                    ("FAILED at: " + u["fail_step"]) if u["fail_step"] else u["next_step"], u["created_by"], u["created_at"], u["completed_at"], u["ship_ref"],
+                    u["shipped_at"], u["remark"]]
+            for c, v in enumerate(vals, 1):
+                sh.cell(row=r, column=c, value=v)
+            sh.cell(row=r, column=2).fill = STATUS_FILL.get(u["status"], PatternFill())
+            if u["fail_step"]:
+                sh.cell(row=r, column=4).fill = FAIL
+            for k, s in enumerate(steps):
+                rec = recs.get(s["id"])
+                cell = sh.cell(row=r, column=len(base) + 1 + k, value=_val(s, rec))
+                cell.alignment = Alignment(horizontal="center")
+                if rec:
+                    cell.fill = FAIL if rec["result"] == "FAIL" else PASS if rec["result"] == "PASS" else NA if rec["result"] == "N/A" else DONE
+        _widths(sh, [18, 13, 9, 24, 13, 19, 19, 14, 19, 24] + [14] * len(steps))
+        sh.freeze_panes = "B2"
+        if units:
+            sh.auto_filter.ref = f"A1:{get_column_letter(len(heads))}{len(units) + 1}"
+
+    # ---- Test details (long format: one row per recorded step - best for pivot tables)
+    data = conn.execute(
+        """SELECT p.name, u.serial, s.sort, s.name, s.kind, r.value, s.unit, s.min, s.max,
+                  r.result, r.attempts, r.remark, r.done_by, r.done_at
+           FROM records r JOIN units u ON u.id=r.unit_id JOIN steps s ON s.id=r.step_id
+           JOIN products p ON p.code=u.product ORDER BY r.done_at""").fetchall()
+    sh = wb.create_sheet("Test Details")
+    _table(sh, ["Product", "Serial No.", "Seq", "Process / Test", "Type", "Value", "Unit",
+                "Min", "Max", "Result", "Attempts", "Remark", "Done By", "Done At"],
+           [tuple(x) for x in data], [10, 18, 6, 30, 9, 12, 7, 8, 8, 8, 9, 24, 14, 19])
+    for i, x in enumerate(data, 2):
+        if x[9] in ("PASS", "FAIL", "N/A"):
+            sh.cell(row=i, column=10).fill = {"PASS": PASS, "FAIL": FAIL, "N/A": NA}[x[9]]
+
+    # ---- Sequences
+    sh = wb.create_sheet("Process Sequences")
+    data = conn.execute(
+        """SELECT p.name, s.sort, s.name, s.kind, s.unit, s.min, s.max, s.instructions,
+                  CASE s.active WHEN 1 THEN 'Yes' ELSE 'No' END, s.created_by, s.created_at
+           FROM steps s JOIN products p ON p.code=s.product ORDER BY p.sort, s.sort, s.id""").fetchall()
+    _table(sh, ["Product", "Order", "Process / Test", "Type", "Unit", "Min", "Max", "Instructions", "Active",
+                "Created By", "Created At"], [tuple(x) for x in data], [10, 7, 32, 9, 7, 8, 8, 40, 7, 13, 19])
+
+    # ---- Activity log
+    sh = wb.create_sheet("Activity Log")
+    data = conn.execute("SELECT ts, worker, product, serial, action, detail FROM log ORDER BY id DESC").fetchall()
+    _table(sh, ["Time", "Worker", "Product", "Serial No.", "Action", "Detail"], [tuple(x) for x in data],
+           [19, 14, 10, 18, 22, 70])
+
+    tmp = path + ".tmp.xlsx"
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    wb.save(tmp)
+    try:
+        os.replace(tmp, path)
+    except PermissionError:
+        os.remove(tmp)
+        raise

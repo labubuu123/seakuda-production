@@ -146,8 +146,6 @@ function moreMenu() {
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
-      <div class="mm-mode"><span><b>Scan with</b><small>${scanMode() === 'photo' ? 'Phone camera app: take a photo of the QR code' : 'Live camera: reads the QR code automatically'}</small></span>
-        <div class="seg"><button class="${scanMode() === 'photo' ? 'on' : ''}" data-act="setScanMode" data-m="photo">Photo</button><button class="${scanMode() === 'live' ? 'on' : ''}" data-act="setScanMode" data-m="live">Live</button></div></div>
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
       ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
       ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
@@ -531,36 +529,28 @@ async function setState(state) {
   toast('Status updated'); openUnit(u.id);
 }
 
-// ------------------------------------------------------------------ camera scanner (phones / tablets)
-// Live camera needs HTTPS (or this PC). Without it we fall back to "take a photo", which works everywhere.
-// Codes are read by the browser itself when it can (Android Chrome), otherwise by the Seakuda program.
-const CAM = { stream: null, timer: null, on: false };
+// ------------------------------------------------------------------ camera scanner (live QR, phones / tablets)
+// Reads QR codes from the live camera. Two readers work together:
+//  1. on the phone itself (built-in detector on Android, jsQR everywhere) - instant, no internet needed
+//  2. the Seakuda program on the laptop (stronger reader) - gets only the small square around the QR code
+const CAM = { stream: null, timer: null, on: false, stats: null };
 const isTouch = () => matchMedia('(pointer:coarse)').matches || innerWidth < 900;
 const liveCamOK = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
-async function decodeBlob(blob, timeoutMs = 45000) {
+async function decodeBlob(blob, timeoutMs = 15000) {
   const fd = new FormData(); fd.append('image', blob, 'scan.jpg');
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), timeoutMs);
   let r;
   try { r = await fetch('/api/decode', { method: 'POST', body: fd, signal: ctl.signal }); }
-  catch (e) { throw new Error(e.name === 'AbortError' ? 'Sending the photo took too long. Check the phone\'s internet and try again.' : 'Cannot reach Seakuda. Check the phone\'s internet.'); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? 'timeout' : 'no connection'); }
   finally { clearTimeout(timer); }
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && d.login) { location.href = '/login'; throw new Error('login'); }
   if (!r.ok) throw new Error(d.error || `Reader error (${r.status})`);
   return d.text || null;
 }
-function scanReport(stage, detail = '') { // tells the laptop how a photo scan went (for fixing problems)
+function scanReport(stage, detail = '') { // tells the laptop how a scan went (for fixing problems)
   try { fetch('/api/scan/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage, detail: String(detail) }) }).catch(() => { }); } catch (e) { }
-}
-const withTimeout = (p, ms, fallback) => Promise.race([p, new Promise(r => setTimeout(() => r(fallback), ms))]);
-// A status card that stays on screen until the photo scan has finished
-function scanStatus(text, kind = 'busy') {
-  let el = $('#scanStatus');
-  if (!text) { if (el) el.remove(); return; }
-  if (!el) { el = document.createElement('div'); el.id = 'scanStatus'; document.body.appendChild(el); }
-  el.className = 'scan-status ' + kind;
-  el.innerHTML = (kind === 'busy' ? '<i class="spin"></i>' : '') + `<span>${esc(text)}</span>` + (kind === 'busy' ? '' : '<button onclick="scanStatus()">OK</button>');
 }
 function beep() {
   try { navigator.vibrate && navigator.vibrate(90); } catch (e) { }
@@ -571,167 +561,165 @@ function beep() {
     o.start(); o.stop(a.currentTime + 0.09);
   } catch (e) { }
 }
-// ---- QR reading on the phone itself (jsQR): nothing has to be uploaded, so slow internet doesn't matter
-// Reads a canvas: the whole picture first, then the middle at full detail (small labels).
-function readQRLocal(canvas) {
-  if (!window.jsQR) return null;
+// Sharpen a canvas in place (helps slightly blurry QR codes)
+function sharpen(canvas) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const W = canvas.width, H = canvas.height;
-  const tryArea = (x, y, w, h) => {
-    const img = ctx.getImageData(x, y, w, h);
-    const r = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
-    return r && r.data ? r.data.trim() : null;
-  };
-  return tryArea(0, 0, W, H) || tryArea(Math.round(W * .2), Math.round(H * .2), Math.round(W * .6), Math.round(H * .6));
-}
-function drawToCanvas(src, w, h, maxSide) {
-  const sc = Math.min(1, maxSide / Math.max(w, h));
-  const c = document.createElement('canvas'); c.width = Math.round(w * sc); c.height = Math.round(h * sc);
-  c.getContext('2d', { willReadFrequently: true }).drawImage(src, 0, 0, c.width, c.height);
-  return c;
-}
-// Opens the phone's own camera app (proper autofocus); the QR code is read from the photo.
-// Returns { text } if read on the phone, else { blob } small enough to send over a slow connection.
-async function preparePhoto(file) {
-  const bmp = await createImageBitmap(file);
-  try {
-    for (const side of [1600, 1000]) {
-      const t = readQRLocal(drawToCanvas(bmp, bmp.width, bmp.height, side));
-      if (t) return { text: t };
+  const W = canvas.width, H = canvas.height, src = ctx.getImageData(0, 0, W, H), d = src.data;
+  const out = ctx.createImageData(W, H), o = out.data;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = (y * W + x) * 4;
+    for (let c = 0; c < 3; c++) {
+      const v = 5 * d[i + c] - d[i + c - 4] - d[i + c + 4] - d[i + c - W * 4] - d[i + c + W * 4];
+      o[i + c] = v < 0 ? 0 : v > 255 ? 255 : v;
     }
-    const c = drawToCanvas(bmp, bmp.width, bmp.height, 1200); // ~150 KB
-    return { blob: await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('toBlob failed')), 'image/jpeg', 0.8)) };
-  } finally { if (bmp.close) bmp.close(); }
+    o[i + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  return canvas;
 }
-function photoScan(onCode) {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
-  inp.style.cssText = 'position:fixed;left:-999px;opacity:0';
-  document.body.appendChild(inp); // iPhone needs it on the page
-  inp.onchange = async () => {
-    const f = inp.files[0]; inp.remove(); if (!f) return;
-    scanReport('photo', `${f.type || '?'} ${Math.round(f.size / 1024)} KB`);
-    scanStatus('Reading QR code…');
-    let blob = f, text = null;
-    try {
-      const p = await withTimeout(preparePhoto(f), 12000, null);
-      if (!p) scanReport('prepare', 'timed out, sending original');
-      else if (p.text) { text = p.text; scanReport('found-on-phone', text); }
-      else blob = p.blob;
-    } catch (e) { scanReport('prepare', 'failed: ' + e.message + ', sending original'); }
-    try {
-      if (!text) { scanReport('upload', `${Math.round(blob.size / 1024)} KB, phone reader ${window.jsQR ? 'found nothing' : 'missing'}`); text = await decodeBlob(blob); }
-      if (text) { scanStatus(); beep(); scanReport('found', text); onCode(text); }
-      else { scanReport('nocode', `${Math.round(blob.size / 1024)} KB sent`); scanStatus('No QR code found in the photo. Take it again a little closer, with the QR code sharp and in the middle.', 'err'); }
-    } catch (e) { scanReport('error', e.message); if (e.message !== 'login') scanStatus(e.message, 'err'); }
-  };
-  inp.click();
+// How sharp is the picture? (average edge strength relative to contrast; low = blurry / out of focus)
+function sharpness(canvas) {
+  const W = canvas.width, H = canvas.height, d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  let g = 0, n = 0, sum = 0, sum2 = 0;
+  for (let y = 2; y < H - 2; y += 2) for (let x = 2; x < W - 2; x += 2) {
+    const i = (y * W + x) * 4, v = d[i + 1];
+    g += Math.abs(v - d[i + 9]) + Math.abs(v - d[i + 1 + W * 8]); sum += v; sum2 += v * v; n++;
+  }
+  const mean = sum / n, sd = Math.sqrt(Math.max(1, sum2 / n - mean * mean));
+  return (g / n) / sd;
 }
-const scanMode = () => localStorage.getItem('seakuda.scanMode') || 'photo';
+function jsqrRead(canvas) {
+  if (!window.jsQR) return null;
+  const img = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
+  const r = window.jsQR(img.data, canvas.width, canvas.height, { inversionAttempts: 'dontInvert' });
+  return r && r.data ? r.data.trim() : null;
+}
 function stopCamera() {
-  CAM.on = false; clearTimeout(CAM.timer);
+  if (CAM.stats && CAM.stats.frames) scanReport('live', JSON.stringify(CAM.stats));
+  CAM.stats = null; CAM.on = false; clearTimeout(CAM.timer);
   if (CAM.stream) CAM.stream.getTracks().forEach(t => t.stop());
   CAM.stream = null;
   const w = $('#camWrap'); if (w) w.remove();
 }
 // continuous = keep the camera open and report every new code (used to register many units in a row)
 async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }) {
-  if (scanMode() === 'photo') return photoScan(onCode); // must stay before any await (phones need the tap)
-  if (!liveCamOK()) {
-    if (!S.camTipShown) { S.camTipShown = true; toast('Live camera needs the https:// address. Taking a photo instead.', 'info'); }
-    return photoScan(onCode);
-  }
+  if (!liveCamOK()) { toast('The camera only works on the https:// address of Seakuda.', 'err'); return; }
   stopCamera();
   const w = document.createElement('div');
   w.id = 'camWrap'; w.className = 'cam-wrap';
   w.innerHTML = `<div class="cam-top"><b>${esc(title)}</b><span class="grow"></span><button class="cam-x" id="camClose" title="Close">✕</button></div>
-    <div class="cam-view"><video id="camVid" playsinline muted autoplay></video><div class="cam-frame"><i></i></div></div>
+    <div class="cam-view" id="camView"><video id="camVid" playsinline muted autoplay></video><div class="cam-frame"><i id="camBox"></i></div></div>
     <div class="cam-bottom">
       <div class="cam-msg" id="camMsg">Starting camera…</div>
+      <div class="cam-hint">Hold the phone about 20 cm away and fit the QR code inside the square.</div>
       ${continuous ? '<div class="cam-got" id="camGot"></div>' : ''}
-      <div class="cam-btns"><button class="btn" id="camTorch" hidden>💡 Light</button><button class="btn" id="camPhoto">Take photo</button>
+      <div class="cam-btns"><div class="seg cam-zoom" id="camZoom" hidden></div><button class="btn" id="camTorch" hidden>💡 Light</button>
       ${continuous ? '<button class="btn pri" id="camDone">Done</button>' : ''}</div>
     </div>`;
   document.body.appendChild(w);
-  const vid = $('#camVid', w), msg = $('#camMsg', w);
+  const vid = $('#camVid', w), msg = $('#camMsg', w), view = $('#camView', w), box = $('#camBox', w);
   $('#camClose', w).onclick = stopCamera;
   if (continuous) $('#camDone', w).onclick = stopCamera;
-  $('#camPhoto', w).onclick = () => { stopCamera(); photoScan(onCode); };
   try {
-    CAM.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    // ask for the highest resolution the phone offers (more detail on small QR codes)
+    CAM.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
   } catch (e) {
     stopCamera();
-    toast(e.name === 'NotAllowedError' ? 'Camera permission was blocked. Allow the camera for this site in the browser settings.' : 'Cannot open the camera. Taking a photo instead.', 'err');
-    if (e.name !== 'NotAllowedError') photoScan(onCode);
+    toast(e.name === 'NotAllowedError' ? 'Camera permission was blocked. Allow the camera for this site in the browser settings.' : 'Cannot open the camera: ' + (e.message || e.name), 'err');
+    scanReport('live-error', e.name + ' ' + (e.message || ''));
     return;
   }
-  if (!document.body.contains(w)) { CAM.stream.getTracks().forEach(t => t.stop()); return; }
+  if (!document.body.contains(w)) { CAM.stream.getTracks().forEach(t => t.stop()); CAM.stream = null; return; }
   vid.srcObject = CAM.stream; CAM.on = true;
-  msg.textContent = 'Point the camera at the QR code';
+  vid.play().catch(() => { });
+  msg.textContent = 'Looking for the QR code…';
   const track = CAM.stream.getVideoTracks()[0];
-  try { // keep refocusing so small labels close to the lens stay sharp
-    const cp = track.getCapabilities ? track.getCapabilities() : {};
-    if ((cp.focusMode || []).includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-  } catch (e) { }
-  if (track.getCapabilities && track.getCapabilities().torch) {
+  const caps = track.getCapabilities ? track.getCapabilities() : {};
+  const st = CAM.stats = { res: '', frames: 0, phoneReader: '', sent: 0, laptopOk: 0, laptopErr: 0, found: null, zoom: caps.zoom ? `${caps.zoom.min}-${caps.zoom.max}` : 'no', maxRes: caps.width ? `${caps.width.max}x${caps.height.max}` : '?', sharp: [] };
+  try { if ((caps.focusMode || []).includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { }
+  // Zoom (where the phone allows it): lets you hold the phone further away, where it can focus
+  if (caps.zoom && caps.zoom.max >= 1.5) {
+    const zb = $('#camZoom', w); const levels = [1, 2, 3].filter(z => z >= caps.zoom.min && z <= caps.zoom.max);
+    const setZoom = z => { track.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => { }); zb.querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.z === z)); };
+    zb.innerHTML = levels.map(z => `<button data-z="${z}">${z}×</button>`).join(''); zb.hidden = false;
+    zb.onclick = e => { const b = e.target.closest('button'); if (b) setZoom(+b.dataset.z); };
+    setZoom(levels.includes(2) ? 2 : levels[0]);
+  }
+  if (caps.torch) {
     let lit = false; const tb = $('#camTorch', w); tb.hidden = false;
     tb.onclick = () => { lit = !lit; track.applyConstraints({ advanced: [{ torch: lit }] }).catch(() => { }); tb.classList.toggle('pri', lit); };
   }
   let detector = null;
   try {
-    if ('BarcodeDetector' in window) {
-      // QR codes only: the labels also have a shorter 1D barcode that must be ignored
-      const fm = await BarcodeDetector.getSupportedFormats();
-      if (fm.includes('qr_code')) detector = new BarcodeDetector({ formats: ['qr_code'] });
-    }
+    if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) detector = new BarcodeDetector({ formats: ['qr_code'] });
   } catch (e) { detector = null; }
-  const canvas = document.createElement('canvas');
+  st.phoneReader = [detector ? 'detector' : '', window.jsQR ? 'jsQR' : ''].filter(Boolean).join('+') || 'none';
   const seen = new Set(); let last = '', lastAt = 0;
   const hit = text => {
-    text = text.trim(); if (!text) return;
+    text = (text || '').trim(); if (!text || !CAM.on) return;
     if (text === last && Date.now() - lastAt < 2500) return;
     last = text; lastAt = Date.now();
     if (continuous && seen.has(text.toLowerCase())) { msg.textContent = `Already added: ${text}`; return; }
-    beep();
+    beep(); st.found = text;
     if (!continuous) { stopCamera(); onCode(text); return; }
     seen.add(text.toLowerCase()); onCode(text);
     msg.innerHTML = `<span class="cam-ok">✓ ${esc(text)}</span> — scan the next one`;
     $('#camGot', w).insertAdjacentHTML('afterbegin', `<span class="schip">${esc(text)}</span>`);
   };
-  let n = 0, errs = 0;
-  const serverRead = async () => {
-    // Use the full camera picture, scaled to at most 1280 px on the long side
-    const sc = Math.min(1, 1280 / Math.max(vid.videoWidth, vid.videoHeight));
-    canvas.width = Math.round(vid.videoWidth * sc); canvas.height = Math.round(vid.videoHeight * sc);
-    canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.75));
-    return blob ? decodeBlob(blob, 15000) : null;
+  // The part of the video inside the on-screen square (plus a margin), at full camera detail
+  const crop = document.createElement('canvas'), full = document.createElement('canvas'), up = document.createElement('canvas');
+  const squareInVideo = () => {
+    const VW = vid.videoWidth, VH = vid.videoHeight, vr = view.getBoundingClientRect(), br = box.getBoundingClientRect();
+    const scale = Math.max(vr.width / VW, vr.height / VH); // object-fit: cover
+    const side = Math.min(VW, VH, Math.round(br.width * 1.4 / scale));
+    return { x: Math.round((VW - side) / 2), y: Math.round((VH - side) / 2), side };
   };
+  let inflight = false, lastSent = 0, n = 0, blurrySince = 0;
   const loop = async () => {
     if (!CAM.on) return;
     if (vid.readyState >= 2 && vid.videoWidth) {
-      n++;
+      n++; st.frames = n; st.res = `${vid.videoWidth}x${vid.videoHeight}`;
+      let text = null;
       try {
-        let text = null;
-        if (detector) {
-          try { const r = await detector.detect(vid); text = r.length ? r[0].rawValue : null; }
-          catch (e) { detector = null; }
+        const q = squareInVideo();
+        const cs = Math.min(q.side, 800);
+        crop.width = crop.height = cs;
+        crop.getContext('2d', { willReadFrequently: true }).drawImage(vid, q.x, q.y, q.side, q.side, 0, 0, cs, cs);
+        if (detector) { try { const r = await detector.detect(vid); text = r.length ? r[0].rawValue : null; } catch (e) { detector = null; } }
+        if (!text) text = jsqrRead(crop);
+        if (!text && n % 3 === 1 && window.jsQR) { // enlarged + sharpened copy for slightly blurry codes
+          const s2 = Math.min(720, Math.round(cs * 1.6)); up.width = up.height = s2;
+          up.getContext('2d', { willReadFrequently: true }).drawImage(crop, 0, 0, s2, s2);
+          text = jsqrRead(sharpen(up));
         }
-        // read on the phone itself (no upload) when the jsQR reader is available
-        if (!text && window.jsQR) text = readQRLocal(drawToCanvas(vid, vid.videoWidth, vid.videoHeight, 1280));
-        // otherwise the Seakuda program reads it (slower: the picture has to be sent)
-        if (!text && !window.jsQR && CAM.on && (!detector || n % 3 === 0)) text = await serverRead();
-        errs = 0;
-        if (text && CAM.on) hit(text);
-      } catch (e) {
-        if (++errs >= 3 && CAM.on) msg.textContent = 'Reader problem: ' + (e.message || 'no connection') + ' — still trying…';
-      }
+        if (n % 4 === 0) { // blur warning: iPhones can't focus closer than ~15-20 cm
+          const sh = sharpness(crop); if (st.sharp.length < 40) st.sharp.push(Math.round(sh * 100) / 100);
+          if (sh < 0.17) { blurrySince = blurrySince || Date.now(); if (Date.now() - blurrySince > 1200 && !st.found) msg.textContent = 'Picture is blurry — move the phone a little further away'; }
+          else if (blurrySince) { blurrySince = 0; msg.textContent = 'Looking for the QR code…'; }
+        }
+        if (!text && n % 3 === 0) { // whole picture too, in case the QR code is outside the square
+          const sc = Math.min(1, 960 / Math.max(vid.videoWidth, vid.videoHeight));
+          full.width = Math.round(vid.videoWidth * sc); full.height = Math.round(vid.videoHeight * sc);
+          full.getContext('2d', { willReadFrequently: true }).drawImage(vid, 0, 0, full.width, full.height);
+          text = jsqrRead(full);
+        }
+        if (text) return hit(text), CAM.on && (CAM.timer = setTimeout(loop, 150));
+        // laptop reader: send only the square (small), one at a time
+        if (!inflight && Date.now() - lastSent > 350) {
+          inflight = true; lastSent = Date.now(); st.sent++;
+          const us = Math.min(cs, 800); const upc = document.createElement('canvas'); upc.width = upc.height = us;
+          upc.getContext('2d').drawImage(crop, 0, 0, us, us);
+          upc.toBlob(b => {
+            if (!b) { inflight = false; return; }
+            decodeBlob(b, 8000).then(t => { st.laptopOk++; if (t) hit(t); })
+              .catch(e => { st.laptopErr++; if (st.laptopErr === 5 && !st.found && CAM.on) msg.textContent = 'Slow connection to Seakuda — keep the QR code steady in the square…'; })
+              .finally(() => { inflight = false; });
+          }, 'image/jpeg', 0.75);
+        }
+      } catch (e) { /* keep trying */ }
     }
-    if (CAM.on) CAM.timer = setTimeout(loop, (detector || window.jsQR) ? 100 : 150);
+    if (CAM.on) CAM.timer = setTimeout(loop, 110);
   };
-  // Start the loop straight away (it waits for the video itself). Waiting for a "video ready"
-  // event could miss it on real phones, so scanning never started.
-  vid.play().catch(() => { });
   loop();
 }
 
@@ -872,7 +860,6 @@ const ACT = {
   camScan: () => cameraScan({ onCode: t => scan(t) }),
   camFill: el => { const inp = el.parentElement.querySelector('input[name=value]'); cameraScan({ onCode: t => { inp.value = t; inp.focus(); } }); },
   pickWorker, closeDrawer, editUnit, moreMenu,
-  setScanMode: el => { localStorage.setItem('seakuda.scanMode', el.dataset.m); toast(el.dataset.m === 'photo' ? 'Scan opens the phone camera: take a photo' : 'Scan uses the live camera'); moreMenu(); },
   refresh: el => { el.classList.add('spin'); location.reload(); },
   setWorker: el => { S.worker = el.dataset.name; localStorage.setItem('seakuda.worker', S.worker); renderWorker(); closeModal(); toast(`Hello, ${S.worker}!`); },
   addWorkerQuick: async () => {

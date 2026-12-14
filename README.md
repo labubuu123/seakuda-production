@@ -47,12 +47,13 @@ Allow Python through Windows Firewall when asked.
 The first time each phone opens the https address, the browser warns that the connection is "not private". That's expected, because the app uses its own certificate. Tap **Advanced → Proceed** (Chrome) or **Show details → visit this website** (iPhone). Then allow the camera when asked.
 
 ## Scanning with a phone camera
-On phones and tablets a blue **camera button** appears:
-- in the top scan box (find a unit),
-- in *New units → Scan / type* (scan many units in a row, then press **Done**),
-- next to *Text* steps (e.g. scan the battery serial fitted inside a UPS).
+On phones the big blue **Scan** button (bottom bar) opens the live camera. It also appears in *New units → Scan / type* and next to *Text* steps.
+- Hold the phone **about 20 cm away** and fit the **QR code** inside the square. The 1D barcode on the label is ignored.
+- It reads automatically, then beeps and vibrates.
+- If it says *"Picture is blurry"*, move the phone a little further away. iPhones can't focus closer than about 15–20 cm.
+- Use **2×** zoom (where the phone offers it) and **💡 Light** in dark places.
 
-Point the camera at the **QR code** (the 1D barcode on the label is ignored). It beeps and vibrates when it reads one. Use **💡 Light** in dark areas. If the phone uses the plain `http://` address, the live camera isn't allowed, so the button takes a photo instead and reads the code from it.
+The QR code is read on the phone itself, and also by the Seakuda program. Each scan's result is written to `data/scan_log.txt` for troubleshooting.
 
 ## Open it over the internet (Tailscale Funnel)
 Tailscale is installed on this laptop as **seakuda**. With the app running, it is reachable from anywhere at a fixed https link: `https://seakuda.<your-tailnet>.ts.net` (run `tailscale funnel status` to see it).

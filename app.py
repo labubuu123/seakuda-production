@@ -884,9 +884,16 @@ def decode_image():
     w, h = img.size
     if max(img.size) <= 1280:  # live camera frame: also try the middle, where people aim
         tries.append(img.crop((w // 5, h // 5, w - w // 5, h - h // 5)))
+    if max(img.size) <= 1000:  # small square from the live camera: enlarge + sharpen rescues slightly blurry codes
+        from PIL import ImageFilter
+        up = img.resize((img.width * 2, img.height * 2), Image.BICUBIC)
+        tries += [up, up.filter(ImageFilter.UnsharpMask(radius=3, percent=200, threshold=0))]
     codes = []
     for t in tries:
-        codes = [r for r in zxingcpp.read_barcodes(t, formats=QR) if r.text.strip()]
+        for binarizer in (zxingcpp.Binarizer.LocalAverage, zxingcpp.Binarizer.GlobalHistogram):
+            codes = [r for r in zxingcpp.read_barcodes(t, formats=QR, binarizer=binarizer) if r.text.strip()]
+            if codes:
+                break
         if codes:
             break
     scan_note(event="decode", type=kind, size=f"{w}x{h}", bytes=len(raw), ms=int((time.time() - t0) * 1000),

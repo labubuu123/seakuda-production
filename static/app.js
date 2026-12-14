@@ -224,7 +224,7 @@ async function showDashboard() {
       ${kpi('Total units', sum(p => p.total), 'All products, all time', IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
       ${kpi('Completed today', sum(p => p.completed_today), `${sum(p => p.created_today)} new units started today`, IC.check, '#059669', '#e3f6ee')}
-      ${kpi('Failed / on hold', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
+      ${kpi(sum(p => c(p, 'On Hold')) ? 'Failed / on hold' : 'Failed', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
       ${kpi('Ready', sum(p => p.in_set ? c(p, 'Completed') : 0), 'All steps completed', IC.trend, '#0d9488', '#dcf3f1')}
     </div>
     <div class="dash-cols">
@@ -448,9 +448,7 @@ function renderDrawer() {
         ${u.remark ? `<span>Remark <b>${esc(u.remark)}</b></span>` : ''}</div>
       <div class="dr-actions">
         <button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
-        ${u.state === 'active' ? `<button class="btn sm" data-act="setState" data-state="hold">Put on hold</button>` : ''}
         ${u.state !== 'active' ? `<button class="btn sm" data-act="setState" data-state="active">${u.state === 'hold' ? 'Resume' : 'Reactivate'}</button>` : ''}
-        ${u.status === 'Completed' && !uset && (S.meta?.products.find(p => p.code === u.product) || {}).in_set ? `<button class="btn sm ok" data-act="setState" data-state="shipped">${IC.box}Mark shipped</button>` : ''}
         ${u.state !== 'scrapped' && u.state !== 'shipped' ? `<button class="btn sm ghost" style="color:var(--red)" data-act="setState" data-state="scrapped">Scrap</button>` : ''}
       </div>
       <div class="tabs"><button class="tab ${S.drawerTab === 'steps' ? 'on' : ''}" data-act="drTab" data-t="steps">Process checklist</button>
@@ -552,12 +550,6 @@ async function setState(state) {
   if (state === 'scrapped') {
     const r = await ask({ title: `Scrap ${u.serial}?`, message: 'The unit will be locked. You can reactivate it later if needed.', input: { label: 'Reason', placeholder: 'e.g. cell damaged' }, okText: 'Scrap unit', danger: true, required: true });
     if (!r) return; body.reason = r;
-  } else if (state === 'hold') {
-    const r = await ask({ title: `Put ${u.serial} on hold?`, input: { label: 'Reason', placeholder: 'e.g. waiting for parts' }, okText: 'Put on hold', required: true });
-    if (!r) return; body.reason = r;
-  } else if (state === 'shipped') {
-    const r = await ask({ title: `Ship ${u.serial}`, message: 'Records will be locked after shipping.', input: { label: 'Delivery order / invoice / customer', placeholder: 'e.g. DO-24-0123' }, okText: 'Mark shipped' });
-    if (r === null) return; body.ship_ref = r || '';
   }
   await api('/api/units/' + u.id, { method: 'PATCH', body });
   toast('Status updated'); openUnit(u.id);

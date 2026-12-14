@@ -671,8 +671,10 @@ def edit_unit(uid):
         st = d["state"]
         if st not in STATES:
             raise ApiError("Bad state.")
-        if st == "shipped" and u["status"] != "Completed":
-            raise ApiError("Only Completed units can be marked as shipped.")
+        if st == "hold":  # "Put on hold" was removed; units already on hold can still be resumed
+            raise ApiError("Putting units on hold is no longer used.")
+        if st == "shipped":  # shipping is done only through a shipping set (Shipping page)
+            raise ApiError("Units are shipped through a shipping set (Shipping page).")
         if u["set_id"]:
             ss = c.execute("SELECT set_no, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
             if ss and ss["status"] == "Packing":

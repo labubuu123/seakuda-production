@@ -52,7 +52,7 @@ On phones and tablets a blue **camera button** appears:
 - in *New units → Scan / type* (scan many units in a row, then press **Done**),
 - next to *Text* steps (e.g. scan the battery serial fitted inside a UPS).
 
-Point the camera at the barcode or QR code. It beeps and vibrates when it reads one. Use **💡 Light** in dark areas. If the phone uses the plain `http://` address, the live camera isn't allowed, so the button takes a photo instead and reads the code from it.
+Point the camera at the **QR code** (the 1D barcode on the label is ignored). It beeps and vibrates when it reads one. Use **💡 Light** in dark areas. If the phone uses the plain `http://` address, the live camera isn't allowed, so the button takes a photo instead and reads the code from it.
 
 ## Open it over the internet (Tailscale Funnel)
 Tailscale is installed on this laptop as **seakuda**. With the app running, it is reachable from anywhere at a fixed https link: `https://seakuda.<your-tailnet>.ts.net` (run `tailscale funnel status` to see it).

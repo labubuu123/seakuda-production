@@ -522,7 +522,7 @@ function photoScan(onCode) {
     try {
       const t = await decodeBlob(f);
       if (t) { beep(); onCode(t); }
-      else toast('No barcode / QR found. Hold the phone closer, keep it steady, and use good light.', 'err');
+      else toast('No QR code found. Hold the phone closer, keep it steady, and use good light.', 'err');
     } catch (e) { toast(e.message, 'err'); }
   };
   inp.click();
@@ -534,7 +534,7 @@ function stopCamera() {
   const w = $('#camWrap'); if (w) w.remove();
 }
 // continuous = keep the camera open and report every new code (used to register many units in a row)
-async function cameraScan({ title = 'Scan barcode / QR code', continuous = false, onCode }) {
+async function cameraScan({ title = 'Scan QR code', continuous = false, onCode }) {
   if (!liveCamOK()) {
     if (!S.camTipShown) { S.camTipShown = true; toast('Live camera needs the https:// address. Taking a photo instead.', 'info'); }
     return photoScan(onCode);
@@ -565,8 +565,12 @@ async function cameraScan({ title = 'Scan barcode / QR code', continuous = false
   }
   if (!document.body.contains(w)) { CAM.stream.getTracks().forEach(t => t.stop()); return; }
   vid.srcObject = CAM.stream; CAM.on = true;
-  msg.textContent = 'Point the camera at the barcode or QR code';
+  msg.textContent = 'Point the camera at the QR code';
   const track = CAM.stream.getVideoTracks()[0];
+  try { // keep refocusing so small labels close to the lens stay sharp
+    const cp = track.getCapabilities ? track.getCapabilities() : {};
+    if ((cp.focusMode || []).includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+  } catch (e) { }
   if (track.getCapabilities && track.getCapabilities().torch) {
     let lit = false; const tb = $('#camTorch', w); tb.hidden = false;
     tb.onclick = () => { lit = !lit; track.applyConstraints({ advanced: [{ torch: lit }] }).catch(() => { }); tb.classList.toggle('pri', lit); };
@@ -574,8 +578,9 @@ async function cameraScan({ title = 'Scan barcode / QR code', continuous = false
   let detector = null;
   try {
     if ('BarcodeDetector' in window) {
+      // QR codes only: the labels also have a shorter 1D barcode that must be ignored
       const fm = await BarcodeDetector.getSupportedFormats();
-      if (fm.length) detector = new BarcodeDetector({ formats: fm });
+      if (fm.includes('qr_code')) detector = new BarcodeDetector({ formats: ['qr_code'] });
     }
   } catch (e) { detector = null; }
   const canvas = document.createElement('canvas');

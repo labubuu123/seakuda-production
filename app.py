@@ -839,9 +839,14 @@ def decode_image():
                 tries.append(t)
         w, h = img.size  # centre crop at full detail (where people aim)
         tries.append(img.crop((w // 6, h // 6, w - w // 6, h - h // 6)))
+    # Labels carry a QR code (full serial) and a shorter 1D barcode: read the QR code only.
+    QR = zxingcpp.BarcodeFormat.QRCode | zxingcpp.BarcodeFormat.MicroQRCode
+    w, h = img.size
+    if max(img.size) <= 1280:  # live camera frame: also try the middle, where people aim
+        tries.append(img.crop((w // 5, h // 5, w - w // 5, h - h // 5)))
     codes = []
     for t in tries:
-        codes = [r for r in zxingcpp.read_barcodes(t) if r.text.strip()]
+        codes = [r for r in zxingcpp.read_barcodes(t, formats=QR) if r.text.strip()]
         if codes:
             break
     if not codes:

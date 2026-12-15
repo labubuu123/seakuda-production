@@ -206,6 +206,14 @@ def init_db():
     migrate_batches(c)
     if "parallel" not in [r[1] for r in c.execute("PRAGMA table_info(steps)")]:  # step runs at the same time as the one above
         c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    if not get_setting(c, "ups_cycle_parallel"):  # once: UPS Burn In and Cycle Test are done together (asked 2026-12-15)
+        ups = c.execute("SELECT id, name FROM steps WHERE product='UPS' AND active=1 ORDER BY sort, id").fetchall()
+        for a, b in zip(ups, ups[1:]):
+            if a["name"].strip().lower() == "burn in" and b["name"].strip().lower() == "cycle test":
+                c.execute("UPDATE steps SET parallel=1 WHERE id=?", (b["id"],))
+                log(c, "System", "Sequence: step edited", "Cycle Test runs at the same time as Burn In", "UPS")
+                refresh_product(c, "UPS")
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('ups_cycle_parallel', ?)", (now(),))
     if "next_steps" not in [r[1] for r in c.execute("PRAGMA table_info(units)")]:  # every step a unit is now at: ",13,16,"
         c.execute("ALTER TABLE units ADD COLUMN next_steps TEXT DEFAULT ''")
         for r in c.execute("SELECT id FROM units").fetchall():

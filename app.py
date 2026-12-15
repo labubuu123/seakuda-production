@@ -904,6 +904,8 @@ def list_units():
         where.append("(serial LIKE ? OR remark LIKE ?)"); args += [q] * 2
     if request.args.get("step"):
         where.append("next_steps LIKE ?"); args.append(f"%,{request.args['step']},%")
+        if not request.args.get("status"):  # failed units wait for a retest, not at this step (same as the Summary count)
+            where.append("status!='Failed'")
     if request.args.get("failed_at"):  # units with a FAIL result on this step
         where.append("id IN (SELECT unit_id FROM records WHERE step_id=? AND result='FAIL')"); args.append(request.args["failed_at"])
     bid = None if request.args.get("q") else view_batch_id(c)  # a search looks in every batch

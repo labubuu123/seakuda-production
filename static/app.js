@@ -341,7 +341,6 @@ async function showProduct(code) {
   S.lastProduct = code;
   S.summary = await api('/api/summary?' + bq()); // always fresh, so the status counts match the list
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
-  const stepName = S.list.step ? (ps.steps.find(s => String(s.id) === String(S.list.step)) || {}).name : '';
   view().innerHTML = `${batchBar()}
     ${prodSwitch(code)}
     <div class="page-h"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
@@ -354,14 +353,17 @@ async function showProduct(code) {
       <div class="toolbar">
         <div class="chips">${['', ...STATUSES].map(s => `<button class="chip ${S.list.status === s ? 'on' : ''}" data-act="filterStatus" data-s="${s}">${s || 'All'} <span class="c">${s ? (ps.counts[s] || 0) : ps.total}</span></button>`).join('')}</div>
         <span class="grow"></span>
-        ${stepName ? `<button class="chip on" data-act="clearStep">In progress at: ${esc(stepName)} ✕</button>` : ''}
         <div class="search">${IC.search}<input class="inp" id="listQ" placeholder="Search serial or remark…" value="${esc(S.list.q)}"></div>
+        <select class="inp ${S.list.step ? 'on' : ''}" id="listStep" title="Show only units at this process step">
+          <option value="">All processes</option>${(nos => ps.steps.map((st, i) => `<option value="${st.id}">At ${nos[i]}. ${esc(st.name)}</option>`).join(''))(stepNos(ps.steps))}</select>
         <select class="inp" id="listSort">
           <option value="updated">Recently updated</option><option value="created">Newest first</option><option value="serial">Serial A–Z</option></select>
       </div>
       <div class="tbl-wrap" id="unitTable"><div class="empty">Loading…</div></div>
     </div>`;
   $('#listSort').value = S.list.sort;
+  $('#listStep').value = S.list.step || '';
+  $('#listStep').onchange = e => { S.list.step = e.target.value; e.target.classList.toggle('on', !!S.list.step); loadUnits(code); };
   $('#listSort').onchange = e => { S.list.sort = e.target.value; loadUnits(code); };
   let tm; $('#listQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { S.list.q = e.target.value; loadUnits(code); }, 250); };
   loadUnits(code);

@@ -240,10 +240,8 @@ async function showDashboard() {
     <div class="kpis">
       ${kpi('Total units', sum(p => p.total), 'All products in ' + esc(viewBatch().name || 'this batch'), IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
-      ${kpi('Completed today', sum(p => p.completed_today), `${sum(p => p.created_today)} new units started today`, IC.check, '#059669', '#e3f6ee')}
       ${kpi(sum(p => c(p, 'On Hold')) ? 'Failed / on hold' : 'Failed', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
       ${kpi('Ready', sum(p => p.in_set ? c(p, 'Completed') : 0), 'All steps completed', IC.trend, '#0d9488', '#dcf3f1')}
-      ${(st => kpi('Sets finished', st.finished, `${st.created} created · ${st.packing} still packing`, IC.ship, '#ea580c', '#fff1e6', `data-act="goSets" title="Open the Sets page"`))(S.summary.sets || { created: 0, finished: 0, packing: 0 })}
     </div>
     <div class="dash-cols">
       <div class="prod-grid">${P.map(prodCard).join('')}</div>
@@ -262,11 +260,6 @@ function prodCard(p) {
     <div class="bar" style="margin-top:14px;height:10px">${segs || ''}</div>
     <div class="legend">${STATUSES.filter(s => p.counts[s]).map(s => `<span data-act="${s === 'Failed' || s === 'On Hold' ? 'queueFailed' : 'goStatus'}" data-p="${p.code}" data-s="${s}"><i style="background:${ST_COLOR[s]}"></i>${s} <b>${p.counts[s]}</b></span>`).join('') || '<span class="faint">No units yet</span>'}</div>
     ${targetBox(p)}
-    <div class="mini-stats">
-      <div><b>${p.created_today}</b><span>Started today</span></div>
-      <div><b>${p.completed_today}</b><span>Completed today</span></div>
-      <div><b>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</b><span>First-pass yield</span></div>
-    </div>
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>at this step</span></div>
     <div class="pipe">${(nos => p.steps.map((s, i) => ({ ...s, stage: nos[i] })))(stepNos(p.steps)).map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="done" title="Click to see which units did this step">
         <span class="n ${/[A-Z]/.test(s.stage) ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? (s.only_ids ? `<span class="wip" data-act="queueIds" data-ids="${s.only_ids.join(',')}" data-title="${esc(p.name)} · only ${esc(s.name)} left" title="Units with only this step left - click to see them">${s.waiting} in progress</span>` : `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>`) : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
@@ -913,7 +906,9 @@ $('#scanInput').addEventListener('keydown', e => { if (e.key === 'Enter') scan(e
 const PERIODS = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['', 'All time']];
 async function showAnalysis() {
   const days = S.anDays ?? '';
-  const d = await api('/api/analysis?days=' + days + '&' + bq());
+  const [d, sm] = await Promise.all([api('/api/analysis?days=' + days + '&' + bq()), api('/api/summary?' + bq())]);
+  const fpy = Object.fromEntries(sm.products.map(p => [p.code, p]));
+  d.products.forEach(p => { const x = fpy[p.code] || {}; p.fpy = x.first_pass_yield ?? null; p.done_today = x.completed_today || 0; p.new_today = x.created_today || 0; });
   const period = PERIODS.find(p => p[0] === days)[1].toLowerCase();
   view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Failure analysis</h1><p>How many times each process step has failed${days ? ' · ' + (days === '1' ? 'today' : 'last ' + period) : ''}. Click a bar to see the serial numbers.</p></div>
@@ -925,7 +920,9 @@ function anCard(p, days) {
   const top = p.fails ? p.steps.reduce((a, s) => s.fails > a.fails ? s : a) : null;
   return `<div class="card an-card"><div class="card-b">
     <div class="row an-h"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><div class="grow"><b>${esc(p.name)}</b>
-      <div class="small muted">${p.fails ? `<b style="color:var(--ink)">${p.fails}</b> failure${p.fails > 1 ? 's' : ''} · most at <b style="color:var(--ink)">${esc(top.name)}</b>` : 'No failures'}</div></div></div>
+      <div class="small muted">${p.fails ? `<b style="color:var(--ink)">${p.fails}</b> failure${p.fails > 1 ? 's' : ''} · most at <b style="color:var(--ink)">${esc(top.name)}</b>` : 'No failures'}</div></div>
+      <div class="an-fpy" title="Completed units in this batch that passed every step on the first try"><b>${p.fpy === null ? '–' : p.fpy + '%'}</b><span>First-pass yield</span></div></div>
+    <div class="an-today small muted">Today: ${p.new_today} started · ${p.done_today} completed</div>
     ${p.steps.length ? `<div class="an-bars">${p.steps.map(s => `
       <button class="an-row ${s.fails ? '' : 'zero'}" ${s.fails ? `data-act="anStep" data-id="${s.id}"` : 'disabled'} title="${esc(s.name)}: ${s.fails} failure${s.fails === 1 ? '' : 's'} on ${s.units} unit${s.units === 1 ? '' : 's'}${s.still_failed ? ' · ' + s.still_failed + ' still failed now' : ''}">
         <span class="an-name">${esc(s.name)}</span>

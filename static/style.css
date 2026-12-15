@@ -1186,3 +1186,12 @@ tr[data-act="goHref"]{cursor:pointer}
 @media (max-width:700px){#listStep{max-width:none}}
 .card.dc{margin-bottom:14px}
 .card.dc+.slot-grid,.banner+.slot-grid{margin-top:14px}
+/* Summary: four number tiles */
+.kpis{grid-template-columns:repeat(4,1fr)}
+@media (max-width:1250px){.kpis{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:700px){.kpis{grid-template-columns:1fr 1fr}}
+/* Failure analysis: first-pass yield and today's numbers per product */
+.an-fpy{display:flex;flex-direction:column;align-items:flex-end;line-height:1.1;flex:none}
+.an-fpy b{font-size:18px}
+.an-fpy span{font-size:11px;color:var(--ink3)}
+.an-today{margin:2px 0 8px}

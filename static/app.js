@@ -254,7 +254,7 @@ async function showDashboard() {
 function prodCard(p) {
   const pc = prod(p.code);
   const segs = STATUSES.filter(s => p.counts[s]).map(s => `<i style="width:${100 * p.counts[s] / p.total}%;background:${ST_COLOR[s]}" title="${s}: ${p.counts[s]}"></i>`).join('');
-  const maxW = Math.max(1, ...p.steps.map(s => s.waiting));
+  const maxW = Math.max(1, ...p.steps.map(s => Math.max(s.waiting, s.none_done ? s.none_done.ids.length : 0)));
   return `<div class="card prod">
     <div class="prod-top"><div class="prod-ic" style="background:${pc.color}">${pc.icon}</div>
       <div><h3>${esc(p.name)}</h3><div class="small muted">${p.steps.length} process steps</div></div>
@@ -272,8 +272,9 @@ function prodCard(p) {
         <span class="n ${/[A-Z]/.test(s.stage) ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? (s.only_ids ? `<span class="wip" data-act="queueIds" data-ids="${s.only_ids.join(',')}" data-title="${esc(p.name)} · only ${esc(s.name)} left" title="Units with only this step left - click to see them">${s.waiting} only this left</span>` : `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>`) : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>${s.none_done ? `
-      <div class="pipe-note ${s.none_done.ids.length ? '' : 'zero'}" ${s.none_done.ids.length ? `data-act="queueIds" data-ids="${s.none_done.ids.join(',')}" data-title="${esc(p.name)} · ${esc(s.none_done.names)} both not done"` : ''} title="Units that have done neither of these steps yet (not a separate step)">
-        <span class="n"></span><span class="nm">${esc(s.none_done.names)}: <b>${s.none_done.both ? 'both not done' : '2 or more not done'}</b></span><span></span>
+      <div class="pipe-row pipe-both ${s.none_done.ids.length ? 'here' : ''}" ${s.none_done.ids.length ? `data-act="queueIds" data-ids="${s.none_done.ids.join(',')}" data-title="${esc(p.name)} · ${esc(s.none_done.names)} both not done"` : ''} title="Units that have done neither of these steps yet (not a separate process step)">
+        <span class="n"></span><span class="nm"><span class="t">${esc(s.none_done.names)}: ${s.none_done.both ? 'both not done' : '2 or more not done'}</span></span>
+        <div class="bar"><i style="width:${100 * s.none_done.ids.length / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.none_done.ids.length ? '' : 'zero'}">${s.none_done.ids.length}</span></div>` : ''}`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
   </div>`;

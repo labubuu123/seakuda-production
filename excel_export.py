@@ -124,10 +124,12 @@ def build(conn, path, ts):
     for ss in sets:
         ser = {r["product"]: r["serial"] for r in conn.execute("SELECT product, serial FROM units WHERE set_id=?", (ss["id"],))}
         data.append((ss["set_no"], ss["serial"] if "serial" in ss.keys() else "", ss["status"], ss["ship_ref"]) + tuple(ser.get(p["code"], "") for p in set_products)
+                    + ((f"{ss['dis_soc']}%" if ss["dis_soc"] else "") if "dis_soc" in ss.keys() else "",
+                       ss["dis_by"] if "dis_by" in ss.keys() else "", ss["dis_at"] if "dis_at" in ss.keys() else "")
                     + (ss["created_by"], ss["created_at"], ss["shipped_by"], ss["shipped_at"], ss["remark"]))
     _table(sh, ["Set Name", "Set Serial No.", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
-           + ["Created By", "Created At", "Shipped By", "Shipped At", "Remark"], data,
-           [18, 22, 10, 16] + [22] * len(set_products) + [13, 19, 13, 19, 24])
+           + ["Discharged To", "Discharged By", "Discharged At", "Created By", "Created At", "Shipped By", "Shipped At", "Remark"], data,
+           [18, 22, 10, 16] + [22] * len(set_products) + [13, 13, 19, 13, 19, 13, 19, 24])
 
     # ---- Test details (long format: one row per recorded step - best for pivot tables)
     data = conn.execute(

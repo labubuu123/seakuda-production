@@ -876,7 +876,7 @@ async function showShipping() {
       const hay = [set.set_no, set.serial || '', ...set.units.map(u => u.serial)].join(' ').toLowerCase();
       return `<a class="card ss-card ${done ? 'done' : ''}" href="#/shipping/${set.id}" data-s="${esc(hay)}">
         <div class="ss-head"><div class="grow"><b class="ss-name">${esc(set.set_no)}</b>${set.serial ? `<div class="ss-sub">Serial ${serTail(set.serial)}</div>` : ''}</div>
-          ${(set.serial_check || {}).mismatch && !set.serial_check.acked ? `<span class="ss-state bad" title="A cycle test file tested a different serial number">${IC.alert}Serial mismatch</span>` : `<span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span>`}</div>
+          ${(set.serial_check || {}).mismatch && !set.serial_check.acked ? `<span class="ss-state bad" title="A cycle test file tested a different serial number">${IC.alert}Serial mismatch</span>` : (done && !set.dis_at ? `<span class="ss-state warn" title="Discharge the battery before shipping">${IC.alert}Discharge to ${set.ship_soc_max ?? 30}%</span>` : `<span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span>`)}</div>
         <div class="ss-prog">${setProducts().map(p => `<i class="${set.units.some(u => u.product === p.code) ? 'on' : ''}"></i>`).join('')}</div>
         <div class="ss-slots">${setSlots(set)}</div>
         <div class="ss-foot">${fmtT(set.created_at)} · ${esc(set.created_by)}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
@@ -902,6 +902,7 @@ async function showSet(id) {
       ${set.serial ? `<b class="ser ss-val">${esc(set.serial)}</b>` : '<span class="muted ss-val">Not added yet</span>'}
       <div class="ss-btns"><button class="btn sm ${set.serial ? '' : 'pri'}" data-act="setSerialCam">${IC.cam}Scan QR</button><button class="btn sm" data-act="setSerialType">${IC.edit}${set.serial ? 'Change' : 'Type'}</button></div></div></div>
     ${setFilesCard(set)}
+    ${dischargeCard(set)}
     ${open ? '' : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
@@ -911,6 +912,27 @@ async function showSet(id) {
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;
+}
+// Before shipping: the battery must be discharged to 30% (ticked, optionally confirmed by scanning the battery QR)
+function dischargeCard(set) {
+  const max = set.ship_soc_max ?? 30, bat = set.units.find(u => u.product === 'BATTERY');
+  const hint = set.last_soc ? `<div class="dc-hint">${IC.trend}Last reading in the test file: <b>${esc(String(set.last_soc.soc))}%</b> <span class="muted">(${esc(set.last_soc.file)}, ${esc(fmtT(set.last_soc.at))})</span></div>` : '';
+  if (set.dis_at) return `<div class="card dc done"><div class="card-b"><div class="dc-h">${IC.check}<div class="grow"><b>Battery discharged to ${esc(set.dis_soc)}%</b>
+      <div class="small muted">${esc(set.dis_by)} · ${esc(fmtT(set.dis_at))}${set.dis_scanned ? ' · battery QR scanned' : ''}</div></div>
+      <button class="btn sm ghost" data-act="dischargeUndo">Un-tick</button></div></div></div>`;
+  return `<div class="card dc"><div class="card-b"><div class="dc-h">${IC.alert}<div class="grow"><b>Before shipping: discharge the battery to ${max}%</b>
+      <div class="small">Measure the battery %, then scan the battery's QR code to confirm (or confirm without scanning).</div></div></div>
+    ${hint}
+    ${bat ? `<div class="dc-row"><label class="dc-in"><span>Battery %</span><input class="inp" id="dcSoc" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="e.g. ${max}"></label>
+      <button class="btn pri" data-act="dischargeScan">${IC.cam}Scan battery QR &amp; confirm</button>
+      <button class="btn" data-act="dischargeTick">${IC.check}Confirm without scanning</button></div>`
+      : '<div class="small muted" style="margin-top:8px">Pack the battery into this set first.</div>'}
+  </div></div>`;
+}
+function dischargeSoc() {
+  const v = ($('#dcSoc') || {}).value?.trim();
+  if (!v) { toast('Enter the battery % you measured first', 'err'); $('#dcSoc')?.focus(); return null; }
+  return v;
 }
 // Files attached to a set (cycle test results, usually CSV) + SOC chart
 const isCsv = f => /\.csv$/i.test(f.name);
@@ -1247,6 +1269,28 @@ const ACT = {
     el.disabled = true; el.textContent = 'Backing up…';
     try { const st = await api('/api/backup', { method: 'POST', body: { worker: S.worker || '' } }); toast(st.message || 'Backed up', 'ok'); }
     finally { showSettings(); }
+  },
+  dischargeTick: async () => {
+    if (!requireWorker()) return;
+    const soc = dischargeSoc(); if (soc === null) return;
+    await api(`/api/sets/${S.set.id}/discharge`, { method: 'POST', body: { soc } });
+    toast('Discharge check ticked', 'ok'); showSet(S.set.id);
+  },
+  dischargeScan: () => {
+    if (!requireWorker()) return;
+    const soc = dischargeSoc(); if (soc === null) return;
+    const sid = S.set.id;
+    cameraScan({ title: 'Scan the battery\'s QR code', onCode: async t => {
+      try { await api(`/api/sets/${sid}/discharge`, { method: 'POST', body: { soc, serial: t } }); toast('Battery confirmed · discharge check ticked', 'ok'); } catch (e) { }
+      if (S.set && S.set.id === sid) showSet(sid);
+    } });
+  },
+  dischargeUndo: async () => {
+    if (!requireWorker()) return;
+    const r = await ask({ title: 'Un-tick the discharge check?', input: { label: 'Reason (optional)', placeholder: 'e.g. wrong %' }, okText: 'Un-tick', danger: true });
+    if (r === null) return;
+    await api(`/api/sets/${S.set.id}/discharge`, { method: 'DELETE', body: { reason: r } });
+    showSet(S.set.id);
   },
   serialChecked: async () => {
     if (!requireWorker()) return;

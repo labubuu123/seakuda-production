@@ -65,6 +65,9 @@ Every process step has **Attach file**. Any file type is allowed: photos, PDF, E
 ## Cycle test results and SOC chart
 On a set's page, **Attach file** stores files for the whole set (normally the cycle test CSV). **SOC chart** draws the MB_SOC (%) of each attached CSV as its own line (up to 8 at once); switch between *Time from start* (lines on top of each other, to compare runs) and *Clock time*. Rows where no battery was read (empty MB_SN) are left out. Files are kept in `data/attachments/set-<id>/`.
 
+## Before shipping: battery discharge
+Each set page has a *Before shipping* box: measure the battery %, then **Scan battery QR & confirm** (the QR must be the battery packed in that set) or **Confirm without scanning**. Above 30% is refused (change with `ship_soc_max` in config.json). The last SOC in the set's cycle test file is shown as a hint. A set counts as finished only when all products are packed and this is ticked. The Excel *Sets* sheet has Discharged To / By / At columns.
+
 ## Backup
 Once a day the app saves the records (database + Excel file) as a zip in `OneDrive\Seakuda Backup\daily` (the last 30 days are kept) and copies every attached file to `OneDrive\Seakuda Backup\attachments`. Without OneDrive it uses `Documents\Seakuda Backup`; set `backup_dir` in config.json to choose another folder. Status and a **Back up now** button are on the *Workers & Excel* page. To restore: close the app, copy `seakuda.db` from a zip into `data\`, copy the `attachments` folder into `data\`, start the app.
 

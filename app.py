@@ -193,7 +193,8 @@ def init_db():
         c.execute("ALTER TABLE ship_sets ADD COLUMN serial TEXT DEFAULT ''")
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_set_serial ON ship_sets(serial) WHERE serial <> ''")
     set_cols = {r[1] for r in c.execute("PRAGMA table_info(ship_sets)")}
-    for col in ("serial_ack", "serial_ack_by", "serial_ack_at"):  # serial mismatch marked as checked
+    for col in ("serial_ack", "serial_ack_by", "serial_ack_at",  # serial mismatch marked as checked
+                "dis_soc", "dis_by", "dis_at", "dis_scanned"):  # battery discharged before shipping
         if col not in set_cols:
             c.execute(f"ALTER TABLE ship_sets ADD COLUMN {col} TEXT DEFAULT ''")
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
@@ -708,12 +709,13 @@ def summary():
             "steps": steps,
         })
     recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
-    # sets: finished = one of every set product packed (or shipped earlier)
+    # sets: finished = one of every set product packed and the battery discharged for shipping (or shipped earlier)
     n_set_products = c.execute("SELECT COUNT(*) FROM products WHERE in_set=1").fetchone()[0]
     created = c.execute("SELECT COUNT(*) FROM ship_sets").fetchone()[0]
     finished = c.execute("""SELECT COUNT(*) FROM ship_sets ss WHERE ss.status='Shipped' OR
                             (SELECT COUNT(*) FROM units u JOIN products p ON p.code=u.product
-                             WHERE u.set_id=ss.id AND p.in_set=1) >= ?""", (n_set_products,)).fetchone()[0]
+                             WHERE u.set_id=ss.id AND p.in_set=1) >= ? AND COALESCE(ss.dis_at,'') <> ''""",
+                         (n_set_products,)).fetchone()[0]
     sets = {"created": created, "finished": finished, "packing": created - finished}
     return jsonify({"products": out, "recent": recent, "excel": excel.status, "sets": sets})
 
@@ -1352,7 +1354,70 @@ def set_detail(c, sid):
         raise ApiError("Set not found.", 404)
     units = rows(c.execute("SELECT id, product, serial, status, state FROM units WHERE set_id=? ORDER BY product", (sid,)))
     files = rows(c.execute("SELECT id, name, size, mime, uploaded_by, uploaded_at FROM set_files WHERE set_id=? ORDER BY id", (sid,)))
-    return {**dict(ss), "units": units, "files": files, "serial_check": set_serial_check(c, sid, units, files)}
+    return {**dict(ss), "units": units, "files": files, "serial_check": set_serial_check(c, sid, units, files),
+            "last_soc": last_test_soc(c, files), "ship_soc_max": SHIP_SOC_MAX}
+
+
+SHIP_SOC_MAX = float(CONFIG.get("ship_soc_max", 30))  # battery must be discharged to this % (or lower) before shipping
+
+
+def last_test_soc(c, files):
+    """The last battery SOC reading in the set's newest cycle test file (a hint for the discharge check)."""
+    best = None
+    for f in files:
+        if not is_csv_name(f["name"]):
+            continue
+        try:
+            d = cycle_data(c.execute("SELECT * FROM set_files WHERE id=?", (f["id"],)).fetchone())
+        except Exception:
+            continue
+        if d.get("points") and (best is None or d["end"] > best["at"]):
+            best = {"soc": d["points"][-1][1], "at": d["end"], "file": f["name"]}
+    return best
+
+
+@app.post("/api/sets/<int:sid>/discharge")
+def set_discharge(sid):
+    """Tick 'battery discharged to 30%' for a set: the measured SOC, optionally confirmed by scanning the battery QR."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = set_detail(c, sid)
+    bat = next((u for u in ss["units"] if u["product"] == "BATTERY"), None)
+    if not bat:
+        raise ApiError("Pack the battery into this set first.")
+    try:
+        soc = float(str(d.get("soc", "")).replace("%", "").strip())
+    except ValueError:
+        raise ApiError("Enter the battery % you measured (a number, for example 30).")
+    if not 0 <= soc <= 100:
+        raise ApiError("The battery % must be between 0 and 100.")
+    if soc > SHIP_SOC_MAX:
+        raise ApiError(f"{soc:g}% is too high: discharge the battery to {SHIP_SOC_MAX:g}% or lower before shipping.")
+    scanned = (d.get("serial") or "").strip()
+    if scanned and scanned.upper() != bat["serial"].upper():
+        raise ApiError(f"{scanned} is not the battery in this set. This set's battery is {bat['serial']}.")
+    c.execute("UPDATE ship_sets SET dis_soc=?, dis_by=?, dis_at=?, dis_scanned=? WHERE id=?",
+              (f"{soc:g}", w, now(), "1" if scanned else "", sid))
+    log(c, w, "Battery discharged for shipping",
+        f"{ss['set_no']} - battery at {soc:g}%" + (" (battery QR scanned)" if scanned else ""), "BATTERY", bat["serial"])
+    changed()
+    return jsonify(set_detail(c, sid))
+
+
+@app.delete("/api/sets/<int:sid>/discharge")
+def set_discharge_undo(sid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    ss = set_detail(c, sid)
+    if not ss.get("dis_at"):
+        raise ApiError("The discharge check is not ticked.")
+    c.execute("UPDATE ship_sets SET dis_soc='', dis_by='', dis_at='', dis_scanned='' WHERE id=?", (sid,))
+    reason = (d.get("reason") or "").strip()
+    log(c, w, "Discharge check un-ticked", ss["set_no"] + (f" - {reason}" if reason else ""))
+    changed()
+    return jsonify(set_detail(c, sid))
 
 
 def get_open_set(c, sid):

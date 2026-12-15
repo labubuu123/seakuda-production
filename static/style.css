@@ -921,3 +921,20 @@ body{line-height:1.5}
 .sc-warn.acked>.ic{color:var(--ink3);stroke:var(--ink3)}
 .sc-chip.acked{background:#f1f3f7;color:var(--ink3)}
 .feed-d{overflow-wrap:anywhere}
+
+/* before shipping: battery discharge check */
+.card.dc{border:1px solid #fed7aa;background:#fffbf5}
+.card.dc.done{border-color:#bbf7d0;background:#f3fdf6}
+.dc-h{display:flex;gap:10px;align-items:flex-start}
+.dc-h>.ic{width:20px;height:20px;flex:none;margin-top:1px;color:#ea580c;stroke:#ea580c}
+.card.dc.done .dc-h>.ic{color:#16a34a;stroke:#16a34a}
+.dc-h b{font-size:14.5px}
+.dc-h .small{color:#9a3412;margin-top:2px}
+.card.dc.done .dc-h .small{color:var(--ink3)}
+.dc-hint{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0 0 30px;font-size:12.5px;color:var(--ink2)}
+.dc-hint .ic{width:14px;height:14px}
+.dc-row{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin:12px 0 0 30px}
+.dc-in{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink3);font-weight:600}
+.dc-in .inp{width:110px}
+.ss-state.warn{color:#c2410c;background:#fff1e6}
+@media (max-width:700px){.dc-row,.dc-hint{margin-left:0}.dc-row .btn{flex:1 1 100%;justify-content:center}.dc-in,.dc-in .inp{width:100%}}

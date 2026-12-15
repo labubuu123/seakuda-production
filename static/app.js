@@ -373,8 +373,8 @@ async function loadBurnIn(code, st) {
   const units = await api('/api/burnin?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' }));
   const el = $('#biList'); if (!el) return;
   const typing = document.activeElement && document.activeElement.id === 'biScan';
-  el.innerHTML = `<div class="bi-h"><span class="bi-ic">🔥</span><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit when it goes into burn in'}</span></div></div>
-    ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" placeholder="Scan serial to start burn in" enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn pri" type="submit">Add</button></form>` : ''}
+  el.innerHTML = `<div class="bi-h"><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit below when it goes into burn in'}</span></div></div>
+    ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" placeholder="Scan serial no." enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn pri" type="submit">Add</button></form>` : ''}
     ${units.length ? `<div class="bi-list">${units.map(u => {
       const other = (u.next_step || '').split(' / ').filter(n => n.trim() && n.trim().toLowerCase() !== 'burn in');
       return `<div class="bi-row" data-act="openUnit" data-id="${u.id}"><span class="mono bi-sn">${serTail(u.serial)}</span>
@@ -610,8 +610,8 @@ function stepCard(s, i, u, locked) {
       <button class="btn sm ghost" data-act="undoStep" data-id="${s.step_id}" title="Un-tick this step">${IC.undo}</button>`}</div>`;
   } else if (!locked && s.applies) {
     if (!s.done && s.name.trim().toLowerCase() === 'burn in') out += S.unit.burnin
-      ? `<div class="bi-on">🔥 In burn in since <b>${esc(fmtT(S.unit.burnin.added_at))}</b> · ${esc(S.unit.burnin.added_by || '')}</div>`
-      : `<button class="btn bi-start" type="button" data-act="burnStart">🔥 Start burn in (add to Burn In list)</button>`;
+      ? `<div class="bi-on">In burn in since <b>${esc(fmtT(S.unit.burnin.added_at))}</b> · ${esc(S.unit.burnin.added_by || '')}</div>`
+      : `<button class="btn bi-start" type="button" data-act="burnStart">Start burn in (add to Burn In list)</button>`;
     if (editing && s.done) {
       const cur = s.result === 'N/A' || (s.kind === 'check' && s.result === 'FAIL') ? '' : s.kind === 'check' ? 'Done' : s.kind === 'passfail' ? '' : `${esc(s.value)}${s.unit ? ' ' + esc(s.unit) : ''}`;
       out += `<div class="prev"><span class="prev-h">Current record</span>${cur ? `<b>${cur}</b>` : ''}${s.result ? `<span class="res ${s.result === 'N/A' ? 'NA' : s.result}">${s.result}</span>` : ''}

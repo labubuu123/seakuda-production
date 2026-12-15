@@ -370,17 +370,31 @@ async function showProduct(code) {
 // Burn In list: units of this product now at the Burn In step; ticking Burn In takes them off the list
 const burnStep = ps => (ps.steps || []).find(s => s.name.trim().toLowerCase() === 'burn in');
 async function loadBurnIn(code, st) {
-  const units = (await api('/api/units?' + new URLSearchParams({ product: code, step: st.id, sort: 'serial', batch: viewBatchId() || '' })))
-    .filter(u => u.status !== 'Failed');
+  const units = await api('/api/burnin?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' }));
   const el = $('#biList'); if (!el) return;
-  S.biQueue = { title: `${prodName(code)} · Burn In list`, ids: units.map(u => u.id) };
-  el.innerHTML = `<div class="bi-h"><span class="bi-ic">🔥</span><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in now · tick Burn In when finished and it leaves the list` : 'No unit is in burn in now'}</span></div></div>
+  const typing = document.activeElement && document.activeElement.id === 'biScan';
+  el.innerHTML = `<div class="bi-h"><span class="bi-ic">🔥</span><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit when it goes into burn in'}</span></div></div>
+    ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" placeholder="Scan serial to start burn in" enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn pri" type="submit">Add</button></form>` : ''}
     ${units.length ? `<div class="bi-list">${units.map(u => {
-      const other = (u.next_step || '').split(' / ').filter(n => n.trim().toLowerCase() !== 'burn in');
+      const other = (u.next_step || '').split(' / ').filter(n => n.trim() && n.trim().toLowerCase() !== 'burn in');
       return `<div class="bi-row" data-act="openUnit" data-id="${u.id}"><span class="mono bi-sn">${serTail(u.serial)}</span>
-        <span class="bi-note small muted">${other.length ? esc(other.join(', ')) + ' also not done' : `${esc(u.done_count)}/${esc(u.total_count)} steps`}</span>
-        ${isCurView() ? `<button class="btn sm ok" data-act="burnDone" data-id="${u.id}" data-s="${st.id}">${IC.check}Burn In done</button>` : ''}</div>`;
+        <span class="bi-note small muted">Since ${esc(fmtT(u.added_at))} · ${esc(u.added_by || '')}${u.status === 'Failed' ? ' · <b style="color:var(--red)">Failed</b>' : other.length ? ' · ' + esc(other.join(', ')) + ' also not done' : ''}</span>
+        ${isCurView() ? `<button class="btn sm ok" data-act="burnDone" data-id="${u.id}" data-s="${st.id}">${IC.check}Burn In done</button><button class="btn sm ghost" data-act="burnOff" data-id="${u.id}" title="Take off the list (scanned by mistake)">${IC.x}</button>` : ''}</div>`;
     }).join('')}</div>` : ''}`;
+  const f = $('#biForm');
+  if (f) {
+    f.onsubmit = async e => {
+      e.preventDefault();
+      if (!requireWorker()) return;
+      const inp = $('#biScan'), serial = inp.value.trim(); if (!serial) return;
+      try {
+        const r = await api('/api/burnin', { method: 'POST', body: { serial, product: code } });
+        toast(`${r.serial} added to the Burn In list`, 'ok');
+      } catch (err) { inp.select(); return; }
+      await loadBurnIn(code, st); $('#biScan')?.focus();
+    };
+    if (typing) $('#biScan').focus();
+  }
 }
 async function loadUnits(code) {
   const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '', batch: viewBatchId() || '' });
@@ -595,6 +609,9 @@ function stepCard(s, i, u, locked) {
       ${locked ? '' : `<button class="btn sm ${s.result === 'FAIL' ? 'pri' : ''}" data-act="retest" data-id="${s.step_id}">${s.result === 'FAIL' ? 'Retest' : 'Redo'}</button>
       <button class="btn sm ghost" data-act="undoStep" data-id="${s.step_id}" title="Un-tick this step">${IC.undo}</button>`}</div>`;
   } else if (!locked && s.applies) {
+    if (!s.done && s.name.trim().toLowerCase() === 'burn in') out += S.unit.burnin
+      ? `<div class="bi-on">🔥 In burn in since <b>${esc(fmtT(S.unit.burnin.added_at))}</b> · ${esc(S.unit.burnin.added_by || '')}</div>`
+      : `<button class="btn bi-start" type="button" data-act="burnStart">🔥 Start burn in (add to Burn In list)</button>`;
     if (editing && s.done) {
       const cur = s.result === 'N/A' || (s.kind === 'check' && s.result === 'FAIL') ? '' : s.kind === 'check' ? 'Done' : s.kind === 'passfail' ? '' : `${esc(s.value)}${s.unit ? ' ' + esc(s.unit) : ''}`;
       out += `<div class="prev"><span class="prev-h">Current record</span>${cur ? `<b>${cur}</b>` : ''}${s.result ? `<span class="res ${s.result === 'N/A' ? 'NA' : s.result}">${s.result}</span>` : ''}
@@ -1741,6 +1758,19 @@ const ACT = {
   filterStatus: el => { S.list.status = el.dataset.s; route(); },
   drTab: el => { S.drawerTab = el.dataset.t; renderDrawer(); },
   setState: el => setState(el.dataset.state),
+  biCam: () => cameraScan({ onCode: t => { const i = $('#biScan'); if (i) { i.value = t; $('#biForm').requestSubmit(); } } }),
+  burnOff: async (el, e) => {
+    e && e.stopPropagation();
+    if (!requireWorker()) return;
+    if (!await ask({ title: 'Take off the Burn In list?', message: 'Burn In is not recorded. Use this if the unit was scanned by mistake.', okText: 'Take off' })) return;
+    await api('/api/burnin/' + el.dataset.id, { method: 'DELETE', body: {} });
+    toast('Taken off the Burn In list'); S.summary = null; route();
+  },
+  burnStart: async () => {
+    if (!requireWorker()) return;
+    await api('/api/burnin', { method: 'POST', body: { serial: S.unit.unit.serial } });
+    S.unit = await api('/api/units/' + S.unitId); renderDrawer(); toast('Added to the Burn In list', 'ok');
+  },
   burnDone: async (el, e) => {
     e && e.stopPropagation();
     if (!requireWorker()) return;

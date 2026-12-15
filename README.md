@@ -24,7 +24,7 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
 5. Units are shipped by packing them into a **set** (Sets page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
 
 ## Burn In list
-A product with a step called "Burn In" (e.g. UPS, Battery) shows a **Burn In list** at the top of its page: every unit that is at Burn In now (failed units are left out). Press **Burn In done** on a row (or tick Burn In on the unit) and the unit leaves the list. If another step runs at the same time (e.g. Cycle Test), the row says it is also not done.
+A product with a step called "Burn In" (e.g. UPS, Battery) has a **Burn In list** at the top of its page. It starts empty: a unit goes on the list only when a worker **scans it** into the list's scan box (or presses "Start burn in" on the unit page). Press **Burn In done** on a row (or tick Burn In on the unit) and the unit leaves the list. The ✕ takes a unit off without recording Burn In (scanned by mistake).
 
 ## Which units did a process step
 On the Summary page, tap any process step (or its "in progress" / "fail" label). A list opens with four tabs: **Done** (who did it and when, with the value), **In progress** (units at this step now), **Failed** and **Not yet**. Tap a unit to open it, or "Go through them" to step through the list.

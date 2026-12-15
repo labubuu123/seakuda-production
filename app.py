@@ -148,6 +148,8 @@ CREATE TABLE IF NOT EXISTS records(
   done INTEGER DEFAULT 1, value TEXT DEFAULT '', result TEXT, remark TEXT DEFAULT '',
   attempts INTEGER DEFAULT 1, done_by TEXT, done_at TEXT,
   PRIMARY KEY(unit_id, step_id));
+CREATE TABLE IF NOT EXISTS burnin(
+  unit_id INTEGER PRIMARY KEY REFERENCES units(id), added_by TEXT, added_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, ts TEXT, worker TEXT, product TEXT, serial TEXT, action TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
@@ -982,6 +984,7 @@ def unit_payload(c, u):
             "SELECT id, set_no, serial, status, dis_soc, dis_by, dis_at, dis_scanned FROM ship_sets WHERE id=?",
             (u["set_id"],)).fetchone()) else None,
         "batch": batch_brief(c, u["batch_id"]),
+        "burnin": dict(r) if (r := c.execute("SELECT added_by, added_at FROM burnin WHERE unit_id=?", (u["id"],)).fetchone()) else None,
         "steps": checklist(c, u),
         "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
     })
@@ -1080,10 +1083,83 @@ def record_step(uid, sid):
         shown = (f"{value} {s['unit'] or ''}".strip() if value else "done") + (f" -> {result}" if result else "")
         log(c, w, "Retest" if prev else "Step done", f"{s['name']}: {shown}" + (f" ({remark})" if remark else ""),
             u["product"], u["serial"])
+    if d.get("done", True) and is_burn_step(s):  # Burn In recorded (done, fail or N/A): off the Burn In list
+        c.execute("DELETE FROM burnin WHERE unit_id=?", (uid,))
     c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
     refresh_unit(c, uid)
     changed()
     return unit_detail(uid)
+
+
+# ---------------------------------------------------------------- routes: Burn In list
+# Units go on the list only when a worker scans them in; ticking Burn In takes them off.
+def prod_name(c, code):
+    r = c.execute("SELECT name FROM products WHERE code=?", (code,)).fetchone()
+    return r["name"] if r else code
+
+
+def is_burn_step(s):
+    return (s["name"] or "").strip().lower() == "burn in"
+
+
+def burn_step(c, product):
+    return next((s for s in c.execute("SELECT * FROM steps WHERE product=? AND active=1 ORDER BY sort, id", (product,))
+                 if is_burn_step(s)), None)
+
+
+@app.get("/api/burnin")
+def burnin_list():
+    c = db()
+    product = request.args.get("product") or ""
+    bid = view_batch_id(c)
+    q = f"""SELECT u.id, u.serial, u.status, u.next_step, u.done_count, u.total_count, b.added_by, b.added_at
+            FROM burnin b JOIN units u ON u.id=b.unit_id WHERE u.product=? AND u.state='active'
+            {"AND u.batch_id=?" if bid else ""} ORDER BY b.added_at, u.serial"""
+    return jsonify(rows(c.execute(q, (product, *((bid,) if bid else ())))))
+
+
+@app.post("/api/burnin")
+def burnin_add():
+    d = body()
+    w = need_worker(d)
+    c = db()
+    serial = (d.get("serial") or "").strip()
+    if not serial:
+        raise ApiError("Scan or type a serial number.")
+    u = c.execute("SELECT * FROM units WHERE serial=?", (serial,)).fetchone()
+    if not u:
+        raise ApiError(f"{serial} is not in the system.")
+    if d.get("product") and u["product"] != d["product"]:
+        raise ApiError(f"{serial} is a {prod_name(c, u['product'])}, not a {prod_name(c, d['product'])}.")
+    if u["state"] != "active":
+        raise ApiError(f"{serial} is {u['state']}.")
+    b = c.execute("SELECT status FROM batches WHERE id=?", (u["batch_id"],)).fetchone()
+    if b and b["status"] == "Closed":
+        raise ApiError(f"{serial} belongs to a closed batch.")
+    st = burn_step(c, u["product"])
+    if not st:
+        raise ApiError(f"{prod_name(c, u['product'])} has no Burn In step.")
+    if c.execute("SELECT 1 FROM records WHERE unit_id=? AND step_id=? AND done=1", (u["id"], st["id"])).fetchone():
+        raise ApiError(f"{serial}: Burn In is already recorded.")
+    if c.execute("SELECT 1 FROM burnin WHERE unit_id=?", (u["id"],)).fetchone():
+        raise ApiError(f"{serial} is already on the Burn In list.")
+    c.execute("INSERT INTO burnin(unit_id, added_by, added_at) VALUES(?,?,?)", (u["id"], w, now()))
+    log(c, w, "Burn In started", "Scanned into the Burn In list", u["product"], u["serial"])
+    changed()
+    return jsonify({"ok": True, "id": u["id"], "serial": u["serial"]})
+
+
+@app.delete("/api/burnin/<int:uid>")
+def burnin_remove(uid):
+    """Take a unit off the Burn In list without recording Burn In (scanned by mistake)."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    u = get_unit(c, uid)
+    if c.execute("DELETE FROM burnin WHERE unit_id=?", (uid,)).rowcount:
+        log(c, w, "Burn In list", "Taken off the list (not recorded)", u["product"], u["serial"])
+        changed()
+    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------- routes: process / test sequences

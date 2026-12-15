@@ -1277,9 +1277,7 @@ async function setPick(code) {
 // top of Summary / products / Sets / Failure analysis: which batch is shown (tap to see an older one)
 function batchBar() {
   const b = viewBatch(); if (!b.id) return '';
-  const st = b.sets || {};
-  const info = [b.target_sets ? `<b>${st.shipped || 0}</b> of ${b.target_sets} sets shipped` : `<b>${st.created || 0}</b> sets · ${st.shipped || 0} shipped`,
-    b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
+  const info = [b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
   const cur = isCurView();
   return `<div class="bt-bar ${cur ? '' : 'old'}"><button class="bt-pick" data-act="pickBatch" title="View another batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
     <span class="bt-info">${info}</span>${cur ? '' : `<button class="btn sm pri" data-act="viewBatch" data-id="">Back to current</button>`}</div>`;

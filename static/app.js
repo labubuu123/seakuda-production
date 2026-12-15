@@ -268,8 +268,8 @@ function prodCard(p) {
       <div><b>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</b><span>First-pass yield</span></div>
     </div>
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>at this step</span></div>
-    <div class="pipe">${(() => { let k = 0; return p.steps.map(s => ({ ...s, stage: s.parallel && k ? k : ++k })); })().map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="done" title="Click to see which units did this step">
-        <span class="n ${s.parallel && i ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>` : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
+    <div class="pipe">${(nos => p.steps.map((s, i) => ({ ...s, stage: nos[i] })))(stepNos(p.steps)).map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="done" title="Click to see which units did this step">
+        <span class="n ${/[A-Z]/.test(s.stage) ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>` : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>${s.none_done ? `
       <div class="pipe-note ${s.none_done.ids.length ? '' : 'zero'}" ${s.none_done.ids.length ? `data-act="queueIds" data-ids="${s.none_done.ids.join(',')}" data-title="${esc(p.name)} · ${esc(s.none_done.names)} both not done"` : ''} title="Units that have done neither of these steps yet (not a separate step)">
@@ -277,6 +277,14 @@ function prodCard(p) {
         <span class="w ${s.none_done.ids.length ? '' : 'zero'}">${s.none_done.ids.length}</span></div>` : ''}`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
   </div>`;
+}
+// step numbers: steps that run at the same time share a number with a letter (5A, 5B); others 1, 2, 3...
+function stepNos(steps) {
+  const groups = [];
+  steps.forEach(s => { if (s.parallel && groups.length) groups[groups.length - 1].push(s); else groups.push([s]); });
+  const out = [];
+  groups.forEach((g, gi) => g.forEach((s, j) => out.push(g.length > 1 ? `${gi + 1}${'ABCDEFGH'[j] || j + 1}` : String(gi + 1))));
+  return out;
 }
 // batch target for a product: how many units still need to be completed
 function targetBox(p) {
@@ -523,7 +531,7 @@ function renderDrawer() {
     <div class="dr-body">
       ${banner ? `<div class="banner ${banner[0]}">${banner[1]}<span>${banner[2]}</span></div>` : ''}
       ${S.drawerTab === 'steps'
-        ? `<div class="steps">${steps.map((s, i) => stepCard(s, i, u, locked)).join('')}</div>`
+        ? `<div class="steps">${(nos => steps.map((s, i) => stepCard(s, nos[i], u, locked)))(stepNos(steps)).join('')}</div>`
         : `<div class="card"><div class="card-b hist">${history.map(h => `<div class="hist-i"><div class="t">${esc(h.ts)}<br><b style="color:var(--ink)">${esc(h.worker)}</b></div><div><b>${esc(h.action)}</b><div class="muted">${esc(h.detail)}</div></div></div>`).join('') || '<div class="empty">No history</div>'}</div></div>`}
     </div>`;
   bindStepForms();
@@ -558,7 +566,7 @@ function stepCard(s, i, u, locked) {
   const isNext = (u.next_steps ? u.next_steps.includes(',' + s.step_id + ',') : u.next_step_id === s.step_id) && !locked && !u.fail_step;
   const cls = ['step', !s.applies ? 'na' : '', s.done && s.result === 'FAIL' ? 'fail' : s.done ? 'done' : '', isNext ? 'next' : ''].join(' ');
   const lim = limitText(s);
-  let out = `<div class="${cls}" data-step="${s.step_id}"><div class="num">${s.done ? (s.result === 'FAIL' ? '✕' : s.result === 'N/A' ? '–' : '✓') : i + 1}</div><div>
+  let out = `<div class="${cls}" data-step="${s.step_id}"><div class="num">${s.done ? (s.result === 'FAIL' ? '✕' : s.result === 'N/A' ? '–' : '✓') : i}</div><div>
     <div class="step-name">${esc(s.name)}<span class="kind">${KIND[s.kind].label}</span>${!s.applies ? '<span class="kind">not required</span>' : ''}${isNext ? '<span class="kind" style="color:var(--blue);border-color:#bcd0ff">next</span>' : ''}</div>
     ${s.instructions ? `<div class="step-ins">${esc(s.instructions)}</div>` : ''}${lim ? `<div class="step-lim">${lim}</div>` : ''}`;
   if (s.done && !editing) {
@@ -1358,8 +1366,8 @@ async function showSequences(code) {
       <div class="card-h" style="padding-bottom:14px;border-bottom:1px solid var(--line)"><div class="prod-ic" style="background:${pc.color};width:36px;height:36px;border-radius:10px">${pc.icon}</div>
         <h3>${esc(prodName(code))} sequence</h3><span class="muted small">${steps.filter(s => s.active).length} active steps</span><span class="grow"></span>
         <button class="btn pri" data-act="stepForm">${IC.plus}Add step / test</button></div>
-      <div class="seq-list">${steps.map((s, i) => `<div class="seq ${s.active ? '' : 'off'}">
-          <div class="num">${i + 1}</div>
+      <div class="seq-list">${(nos => steps.map((s, i) => `<div class="seq ${s.active ? '' : 'off'}">
+          <div class="num">${nos[i]}</div>
           <div><div class="nm">${esc(s.name)} <span class="kind">${KIND[s.kind].label}</span>${s.parallel && i ? ' <span class="kind par">⇉ same time as step above</span>' : ''}${s.active ? '' : ' <span class="kind">disabled</span>'}</div>
             <div class="meta">${limitText(s) ? `<span style="color:var(--violet);font-weight:600">${limitText(s)}</span>` : (s.kind === 'number' && s.unit ? `<span>Unit: ${esc(s.unit)}</span>` : '')}
               ${s.instructions ? `<span>${esc(s.instructions)}</span>` : ''}<span class="faint">added by ${esc(s.created_by)}</span></div></div>
@@ -1368,7 +1376,7 @@ async function showSequences(code) {
             <button class="btn sm icon ghost" data-act="moveStep" data-id="${s.id}" data-d="1" ${i === steps.length - 1 ? 'disabled' : ''} title="Move down">${IC.down}</button>
             <button class="btn sm" data-act="stepForm" data-id="${s.id}">${IC.edit}Edit</button>
             <button class="btn sm ghost" data-act="toggleStep" data-id="${s.id}" data-on="${s.active ? 0 : 1}">${s.active ? 'Disable' : 'Enable'}</button>
-          </div></div>`).join('') || '<div class="empty">No steps yet - add the first one.</div>'}</div>
+          </div></div>`).join(''))(stepNos(steps)) || '<div class="empty">No steps yet - add the first one.</div>'}</div>
     </div>`;
   S.seqSteps = steps;
 }

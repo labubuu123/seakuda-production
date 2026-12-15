@@ -394,7 +394,8 @@ function newUnits(code, presetSerial) {
 }
 
 // ------------------------------------------------------------------ unit drawer
-async function openUnit(id, keepQueue = false) {
+async function openUnit(id, keepQueue = false, scanned = false) {
+  S.scannedId = scanned ? id : null; // opened by scanning its QR (counts as "battery QR scanned" for the discharge check)
   showUnit(await api('/api/units/' + id), keepQueue);
 }
 // Slide the unit page in at once after a scan; it fills in when the details arrive
@@ -459,6 +460,7 @@ function renderDrawer() {
         ${u.remark ? `<span>Remark <b>${esc(u.remark)}</b></span>` : ''}</div>
       ${uset ? `<div class="dr-set on">${IC.ship}<span class="grow">${uset.status === 'Shipped' ? 'Shipped in set' : 'In set'} <b>${esc(uset.set_no)}</b>${uset.serial ? ` <span class="ser small">· ${esc(uset.serial)}</span>` : ''}</span><button class="btn sm pri" data-act="openSet" data-id="${uset.id}">Open set</button></div>`
         : (S.meta?.products.find(p => p.code === u.product) || {}).in_set ? `<div class="dr-set">${IC.ship}<span class="grow">Not in a set yet</span></div>` : ''}
+      ${drDischarge(u, uset)}
       <div class="dr-actions">
         <button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
         ${u.state !== 'active' ? `<button class="btn sm" data-act="setState" data-state="active">${u.state === 'hold' ? 'Resume' : 'Reactivate'}</button>` : ''}
@@ -798,7 +800,7 @@ async function scan(serial) {
     location.hash = '#/shipping/' + d.set_id; toast('Set ' + d.set_no); return;
   }
   if (d) {
-    if (d.unit) showUnit(d); else await openUnit(d.id); // (older server without detail)
+    if (d.unit) { S.scannedId = d.unit.id; showUnit(d); } else await openUnit(d.id, false, true); // (older server without detail)
     const total = Math.round(performance.now() - t0);
     if (isTouch()) setTimeout(() => scanReport('open', `lookup ${ms} ms, total ${total} ms`), 3000); // open the unit first (one request), then load the product list behind it
     const pc = (d.unit || d).product;
@@ -928,6 +930,17 @@ function dischargeCard(set) {
       <button class="btn" data-act="dischargeTick">${IC.check}Confirm without scanning</button></div>`
       : '<div class="small muted" style="margin-top:8px">Pack the battery into this set first.</div>'}
   </div></div>`;
+}
+// the same discharge check inside a battery's page: no second scan needed when the battery was just scanned
+function drDischarge(u, uset) {
+  if (u.product !== 'BATTERY' || !uset || uset.status !== 'Packing') return '';
+  const max = uset.ship_soc_max ?? 30;
+  if (uset.dis_at) return `<div class="dr-dis done">${IC.check}<span class="grow">Discharged to <b>${esc(uset.dis_soc)}%</b> for shipping · ${esc(uset.dis_by)}, ${esc(fmtT(uset.dis_at))}</span></div>`;
+  const scanned = S.scannedId === u.id;
+  return `<div class="dr-dis">${IC.alert}<div class="grow"><b>Before shipping: discharge to ${max}%</b>
+      <div class="small">${scanned ? 'Battery QR scanned ✓ - enter the % and confirm.' : 'Enter the battery % and confirm.'}</div>
+      <div class="dr-dis-row"><input class="inp" id="drSoc" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Battery % (e.g. ${max})">
+      <button class="btn pri sm" data-act="dischargeUnit">${IC.check}Confirm</button></div></div></div>`;
 }
 function dischargeSoc() {
   const v = ($('#dcSoc') || {}).value?.trim();
@@ -1284,6 +1297,15 @@ const ACT = {
       try { await api(`/api/sets/${sid}/discharge`, { method: 'POST', body: { soc, serial: t } }); toast('Battery confirmed · discharge check ticked', 'ok'); } catch (e) { }
       if (S.set && S.set.id === sid) showSet(sid);
     } });
+  },
+  dischargeUnit: async () => {
+    if (!requireWorker()) return;
+    const u = S.unit.unit || S.unit, uset = (S.unit.set || u.set);
+    const v = $('#drSoc')?.value.trim();
+    if (!v) { toast('Enter the battery % you measured first', 'err'); $('#drSoc')?.focus(); return; }
+    await api(`/api/sets/${uset.id}/discharge`, { method: 'POST', body: { soc: v, serial: S.scannedId === u.id ? u.serial : '' } });
+    toast('Discharge check ticked', 'ok');
+    showUnit(await api('/api/units/' + u.id), true);
   },
   dischargeUndo: async () => {
     if (!requireWorker()) return;

@@ -812,7 +812,9 @@ def unit_detail(uid):
 def unit_payload(c, u):
     return ({
         "unit": dict(u),
-        "set": dict(ss) if (ss := c.execute("SELECT id, set_no, serial, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()) else None,
+        "set": dict(ss, ship_soc_max=SHIP_SOC_MAX) if (ss := c.execute(
+            "SELECT id, set_no, serial, status, dis_soc, dis_by, dis_at, dis_scanned FROM ship_sets WHERE id=?",
+            (u["set_id"],)).fetchone()) else None,
         "steps": checklist(c, u),
         "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
     })
@@ -1037,6 +1039,7 @@ def upload_set_files(sid):
                      VALUES (?,?,?,?,?,?,?)""", (sid, name, stored, size, f.mimetype or "", w, now()))
         names.append(name)
     log(c, w, "Set file attached", f"{ss['set_no']}: " + ", ".join(names))
+    auto_tick_cycle_test(c, sid, w)
     changed()
     return jsonify(set_detail(c, sid))
 
@@ -1148,6 +1151,61 @@ def warm_cycle_cache():
                     cycle_data(f)
                 except Exception:
                     pass
+    finally:
+        conn.close()
+
+
+def set_test_report(c, sid):
+    """The set's cycle test report: the first attached CSV that reads as a cycle test file, or None."""
+    for f in c.execute("SELECT * FROM set_files WHERE set_id=? ORDER BY id", (sid,)).fetchall():
+        if is_csv_name(f["name"]):
+            try:
+                cycle_data(f)
+                return f
+            except Exception:
+                continue
+    return None
+
+
+def auto_tick_cycle_test(c, sid, worker="", unit_ids=None):
+    """A set with a cycle test report means every product in it went through the cycle test:
+    tick each unit's 'cycle test' step (any step whose name contains 'cycle test') that is not recorded yet.
+    Steps already done, failed or un-ticked-and-redone by a worker are left alone. Returns how many were ticked."""
+    rep = set_test_report(c, sid)
+    if not rep:
+        return 0
+    ss = c.execute("SELECT set_no FROM ship_sets WHERE id=?", (sid,)).fetchone()
+    who = worker or rep["uploaded_by"] or "auto"
+    remark = f"Auto-ticked: cycle test report {rep['name']} in set {ss['set_no']}"
+    n = 0
+    units = c.execute("SELECT * FROM units WHERE set_id=? AND state='active'", (sid,)).fetchall()
+    for u in units:
+        if unit_ids is not None and u["id"] not in unit_ids:
+            continue
+        for st in c.execute("""SELECT * FROM steps WHERE product=? AND active=1 AND kind='check'
+                               AND LOWER(name) LIKE '%cycle test%'""", (u["product"],)).fetchall():
+            if c.execute("SELECT 1 FROM records WHERE unit_id=? AND step_id=?", (u["id"], st["id"])).fetchone():
+                continue
+            c.execute("""INSERT INTO records(unit_id, step_id, done, value, result, remark, attempts, done_by, done_at)
+                         VALUES (?,?,1,'',NULL,?,1,?,?)""", (u["id"], st["id"], remark, who, now()))
+            log(c, who, "Step done (auto)", f"{st['name']}: cycle test report in {ss['set_no']}", u["product"], u["serial"])
+            c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), who, u["id"]))
+            refresh_unit(c, u["id"])
+            n += 1
+    return n
+
+
+def auto_tick_existing_sets():
+    """Once: apply the cycle-test auto-tick to sets that already had a report before this feature."""
+    conn = connect()
+    try:
+        if get_setting(conn, "cycle_autotick_backfilled"):
+            return
+        n = sum(auto_tick_cycle_test(conn, r["id"]) for r in conn.execute("SELECT id FROM ship_sets").fetchall())
+        conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('cycle_autotick_backfilled', ?)", (now(),))
+        conn.commit()
+        if n:
+            print(f"  Cycle test : {n} step(s) ticked from existing set test reports")
     finally:
         conn.close()
 
@@ -1573,6 +1631,7 @@ def set_add_unit(sid):
         raise ApiError(f"This set already has a {pname} ({have['serial']}). Remove it first to change it.")
     c.execute("UPDATE units SET set_id=?, updated_at=?, updated_by=? WHERE id=?", (sid, now(), w, u["id"]))
     log(c, w, "Packed into set", ss["set_no"], u["product"], u["serial"])
+    auto_tick_cycle_test(c, sid, w, unit_ids={u["id"]})
     changed()
     return jsonify({**set_detail(c, sid), "added": {"product": u["product"], "serial": u["serial"], "name": pname}})
 
@@ -1854,6 +1913,7 @@ def start_https(host, port):
 if __name__ == "__main__":
     init_db()
     ensure_password(force="--reset-password" in os.sys.argv)
+    auto_tick_existing_sets()
     excel.start()
     offsite.start()
     threading.Thread(target=warm_cycle_cache, daemon=True).start()

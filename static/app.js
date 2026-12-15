@@ -261,7 +261,7 @@ function prodCard(p) {
       <div class="tot"><b>${p.total}</b><span class="small muted">units</span></div></div>
     <div class="bar" style="margin-top:14px;height:10px">${segs || ''}</div>
     <div class="legend">${STATUSES.filter(s => p.counts[s]).map(s => `<span data-act="${s === 'Failed' || s === 'On Hold' ? 'queueFailed' : 'goStatus'}" data-p="${p.code}" data-s="${s}"><i style="background:${ST_COLOR[s]}"></i>${s} <b>${p.counts[s]}</b></span>`).join('') || '<span class="faint">No units yet</span>'}</div>
-    ${p.target ? targetBox(p) : ''}
+    ${targetBox(p)}
     <div class="mini-stats">
       <div><b>${p.created_today}</b><span>Started today</span></div>
       <div><b>${p.completed_today}</b><span>Completed today</span></div>
@@ -277,6 +277,7 @@ function prodCard(p) {
 }
 // batch target for a product: how many units still need to be completed
 function targetBox(p) {
+  if (!p.target) return viewBatch().status === 'Closed' ? '' : `<div class="tgt none"><span>No target set for ${esc(viewBatch().name || 'this batch')}</span><button class="btn sm" data-act="setTarget">${IC.edit}Set target</button></div>`;
   const done = (p.counts.Completed || 0) + (p.counts.Shipped || 0), need = Math.max(0, p.target - done);
   return `<div class="tgt ${need ? '' : 'ok'}"><div class="tgt-top">
       <span class="tgt-need">${need ? `<b>${need}</b> more needed` : `${IC.check}<b>Target reached</b>`}</span>
@@ -1658,6 +1659,7 @@ const ACT = {
   goSets: () => { location.hash = '#/shipping'; },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },
   pickBatch,
+  setTarget: async (el, e) => { e && e.stopPropagation(); if (!requireWorker()) return; S.meta.batches = await api('/api/batches'); const b = S.meta.batches.find(x => x.id === viewBatchId()); if (b) batchForm(b); },
   stepUnits: (el, e) => { e && e.stopPropagation(); stepUnits(+el.dataset.id, el.dataset.t || 'done'); },
   viewBatch: el => {
     S.batch = +el.dataset.id || null; S.summary = null; closeModal();

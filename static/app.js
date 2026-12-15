@@ -31,6 +31,14 @@ const PROD = {
 };
 const prod = code => PROD[code] || { color: '#64748b', icon: PROD.UPS.icon };
 const prodName = code => (S.meta?.products.find(p => p.code === code) || {}).name || code;
+// production batches: lists show one batch at a time (the current one unless another is picked)
+const curBatchId = () => S.meta?.current_batch;
+const viewBatchId = () => S.batch || curBatchId();
+const viewBatch = () => (S.meta?.batches || []).find(b => b.id === viewBatchId()) || {};
+const bq = () => 'batch=' + (viewBatchId() || '');
+const isCurView = () => !S.batch || S.batch === curBatchId();
+const fmtD = d => d ? new Date(d + 'T00:00').toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const batchPill = b => b.current ? '<span class="pill bt-cur">Current</span>' : b.status === 'Closed' ? '<span class="pill bt-closed">Closed</span>' : '<span class="pill bt-open">Open</span>';
 const KIND = {
   check: { label: 'Checkbox', desc: 'Tick when done' },
   number: { label: 'Measurement', desc: 'Number with limits' },
@@ -38,6 +46,7 @@ const KIND = {
   text: { label: 'Text', desc: 'e.g. S/N, version' },
 };
 const IC = {
+  layers: '<svg class="ic" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
   dash: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   seq: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
   log: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg>',
@@ -122,12 +131,12 @@ function ask({ title, message = '', input = null, okText = 'Confirm', cancelText
 function renderNav() {
   const r = location.hash.slice(2) || 'dashboard';
   const cnt = c => { const p = S.summary?.products.find(x => x.code === c); return p ? p.total : ''; };
-  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && href === 'shipping' ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
+  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches') ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
   $('#nav').innerHTML =
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
-    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('analysis', IC.chart, 'Failure analysis') +
+    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
@@ -142,7 +151,7 @@ function renderTabbar(page) {
     t(page === 'product', prodHref, IC.box, 'Products') +
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     t(page === 'shipping', '#/shipping', IC.ship, 'Sets') +
-    `<button class="tb ${['sequences', 'settings', 'log', 'analysis'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'batches'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -153,6 +162,7 @@ function moreMenu() {
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
+      ${row('', IC.layers, 'Batches', 'Production runs: start, close, old batches', '#/batches')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
@@ -198,7 +208,7 @@ async function loadMeta() {
 // ------------------------------------------------------------------ router
 async function route() {
   const [page, arg] = (location.hash.slice(2) || 'dashboard').split('/');
-  if (!S.summary && page !== 'dashboard') S.summary = await api('/api/summary');
+  if (!S.summary && page !== 'dashboard') S.summary = await api('/api/summary?' + bq());
   renderNav();
   if (page === 'product') return showProduct(arg);
   if (page === 'sequences') return showSequences(arg);
@@ -206,6 +216,7 @@ async function route() {
   if (page === 'shipping') return arg ? showSet(+arg) : showShipping();
   if (page === 'settings') return showSettings();
   if (page === 'analysis') return showAnalysis();
+  if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
   return showDashboard();
 }
 window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWrap').classList.remove('open'); S.unitId = null; } S.keepDrawer = false; S.list = { status: '', q: '', sort: 'updated', ...(S.pendingList || {}) }; S.pendingList = null; route(); });
@@ -216,18 +227,18 @@ function goList(code, extra) {
 
 // ------------------------------------------------------------------ dashboard
 async function showDashboard() {
-  S.summary = await api('/api/summary');
+  S.summary = await api('/api/summary?' + bq());
   renderNav(); renderExcel(S.summary.excel);
   const P = S.summary.products;
   const sum = f => P.reduce((a, p) => a + f(p), 0);
   const c = (p, s) => p.counts[s] || 0;
   const wip = sum(p => c(p, 'New') + c(p, 'In Progress'));
   const kpi = (lab, n, sub, icon, col, bg, act = '') => `<div class="card kpi ${act ? 'click' : ''}" ${act}><div class="kic" style="background:${bg};color:${col}">${icon}</div><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
-  view().innerHTML = `
+  view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a><button class="btn pri" data-act="newUnits">${IC.plus}New units</button></div>
+      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
     <div class="kpis">
-      ${kpi('Total units', sum(p => p.total), 'All products, all time', IC.box, '#2563eb', '#e8efff')}
+      ${kpi('Total units', sum(p => p.total), 'All products in ' + esc(viewBatch().name || 'this batch'), IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
       ${kpi('Completed today', sum(p => p.completed_today), `${sum(p => p.created_today)} new units started today`, IC.check, '#059669', '#e3f6ee')}
       ${kpi(sum(p => c(p, 'On Hold')) ? 'Failed / on hold' : 'Failed', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
@@ -255,9 +266,9 @@ function prodCard(p) {
       <div><b>${p.completed_today}</b><span>Completed today</span></div>
       <div><b>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</b><span>First-pass yield</span></div>
     </div>
-    <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>waiting</span></div>
+    <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>at this step</span></div>
     <div class="pipe">${p.steps.map((s, i) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''}" ${s.fails ? `data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Click to see the units that failed here"` : `data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Click to see units waiting here"`}>
-        <span class="n">${i + 1}</span><span class="nm"><span class="t">${esc(s.name)}</span>${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span>
+        <span class="n">${i + 1}</span><span class="nm"><span class="t">${esc(s.name)}</span>${s.waiting ? `<span class="wip" data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Units now at this step (it is their next step) - click to see them">${s.waiting} in progress</span>` : ''}${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
@@ -282,21 +293,21 @@ function prodSwitch(code) {
 async function showProduct(code) {
   const pc = prod(code);
   S.lastProduct = code;
-  S.summary = await api('/api/summary'); // always fresh, so the status counts match the list
+  S.summary = await api('/api/summary?' + bq()); // always fresh, so the status counts match the list
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
   const stepName = S.list.step ? (ps.steps.find(s => String(s.id) === String(S.list.step)) || {}).name : '';
-  view().innerHTML = `
+  view().innerHTML = `${batchBar()}
     ${prodSwitch(code)}
     <div class="page-h"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
       <div><h1>${esc(prodName(code))}</h1><p>${ps.total} units · ${ps.steps.length} process steps · click a unit to update its progress</p></div>
       <div class="sp"></div>
       <a class="btn" href="#/sequences/${code}">${IC.seq}Edit process</a>
-      <button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button></div>
+      ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}</div>
     <div class="card">
       <div class="toolbar">
         <div class="chips">${['', ...STATUSES].map(s => `<button class="chip ${S.list.status === s ? 'on' : ''}" data-act="filterStatus" data-s="${s}">${s || 'All'} <span class="c">${s ? (ps.counts[s] || 0) : ps.total}</span></button>`).join('')}</div>
         <span class="grow"></span>
-        ${stepName ? `<button class="chip on" data-act="clearStep">Waiting at: ${esc(stepName)} ✕</button>` : ''}
+        ${stepName ? `<button class="chip on" data-act="clearStep">In progress at: ${esc(stepName)} ✕</button>` : ''}
         <div class="search">${IC.search}<input class="inp" id="listQ" placeholder="Search serial or remark…" value="${esc(S.list.q)}"></div>
         <select class="inp" id="listSort">
           <option value="updated">Recently updated</option><option value="created">Newest first</option><option value="serial">Serial A–Z</option></select>
@@ -309,18 +320,19 @@ async function showProduct(code) {
   loadUnits(code);
 }
 async function loadUnits(code) {
-  const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '' });
+  const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '', batch: viewBatchId() || '' });
   const units = await api('/api/units?' + qs);
   const el = $('#unitTable'); if (!el) return;
   if (!units.length) {
-    el.innerHTML = `<div class="empty"><div class="big">📦</div><b>No units here yet</b><p>Scan a serial number or press “New ${esc(prodName(code))}” to start.</p></div>`;
+    el.innerHTML = S.list.q ? `<div class="empty"><b>No unit matches “${esc(S.list.q)}”</b><p>The search looks in every batch.</p></div>`
+      : `<div class="empty"><div class="big">📦</div><b>No units here yet</b><p>${isCurView() ? `Scan a serial number or press “New ${esc(prodName(code))}” to start.` : `${esc(viewBatch().name || 'This batch')} has no ${esc(prodName(code))} units in this view.`}</p></div>`;
     return;
   }
   el.innerHTML = `<table class="t"><thead><tr><th>Serial No.</th><th>Status</th><th>Progress</th><th>Next step / Failed at</th><th>Last update</th></tr></thead><tbody>
     ${units.map(u => {
       const pct = u.total_count ? 100 * u.done_count / u.total_count : 0;
       const col = u.status === 'Failed' ? 'var(--red)' : u.status === 'Completed' || u.status === 'Shipped' ? 'var(--green)' : prod(code).color;
-      return `<tr data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}</td>
+      return `<tr data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}${u.batch_id !== viewBatchId() ? ` <span class="pill bt-tag" title="This unit is in another batch">${esc(u.batch_name || '')}</span>` : ''}</td>
         <td class="c-st">${pill(u.status)}</td><td class="c-prog"><div class="prog"><div class="bar"><i style="width:${pct}%;background:${col}"></i></div><span>${u.done_count}/${u.total_count}</span></div></td>
         <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>${u.fail_remark || u.fail_value ? `<div class="fail-rmk">${u.fail_value ? `<b>${esc(u.fail_value)}</b>${u.fail_remark ? ' · ' : ''}` : ''}${u.fail_remark ? '“' + esc(u.fail_remark) + '”' : ''}</div>` : ''}` : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
         <td class="small c-upd"><div>${esc(u.updated_by || u.created_by)}</div><div class="faint">${fmtT(u.updated_at || u.created_at)}</div></td></tr>`;
@@ -432,12 +444,12 @@ function closeDrawer() {
   if (!isTouch()) setTimeout(() => $('#scanInput').focus(), 50);
 }
 function renderDrawer() {
-  const { unit: u, steps, history, set: uset } = S.unit;
+  const { unit: u, steps, history, set: uset, batch: ub } = S.unit;
   const pc = prod(u.product);
   const pct = u.total_count ? u.done_count / u.total_count : 0;
   const col = u.status === 'Failed' ? '#dc2626' : pct === 1 ? '#059669' : pc.color;
   const C = 2 * Math.PI * 24;
-  const locked = u.state === 'scrapped' || u.state === 'shipped';
+  const locked = u.state === 'scrapped' || u.state === 'shipped' || (ub && ub.status === 'Closed');
   const banner = {
     'Failed': ['red', IC.alert, `FAILED at: <b>${esc(u.fail_step || '')}</b>. Fix the problem and press “Retest” on that step.`],
     'On Hold': ['amber', IC.alert, 'This unit is ON HOLD. Press “Resume” to continue work.'],
@@ -460,6 +472,8 @@ function renderDrawer() {
         ${u.remark ? `<span>Remark <b>${esc(u.remark)}</b></span>` : ''}</div>
       ${uset ? `<div class="dr-set on">${IC.ship}<span class="grow">${uset.status === 'Shipped' ? 'Shipped in set' : 'In set'} <b>${esc(uset.set_no)}</b>${uset.serial ? ` <span class="ser small">· ${esc(uset.serial)}</span>` : ''}</span><button class="btn sm pri" data-act="openSet" data-id="${uset.id}">Open set</button></div>`
         : (S.meta?.products.find(p => p.code === u.product) || {}).in_set ? `<div class="dr-set">${IC.ship}<span class="grow">Not in a set yet</span></div>` : ''}
+      ${ub && !ub.current ? `<div class="dr-set dr-bt">${IC.layers}<span class="grow">${ub.status === 'Closed' ? 'In closed batch' : 'In batch'} <b>${esc(ub.name)}</b>${ub.status === 'Closed' ? ' · read-only' : ''}</span>
+        ${u.state !== 'shipped' && u.state !== 'scrapped' && !u.set_id ? `<button class="btn sm" data-act="moveUnitBatch">Move to current batch</button>` : ''}</div>` : ''}
       ${drDischarge(u, uset)}
       <div class="dr-actions">
         <button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
@@ -817,9 +831,9 @@ $('#scanInput').addEventListener('keydown', e => { if (e.key === 'Enter') scan(e
 const PERIODS = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['', 'All time']];
 async function showAnalysis() {
   const days = S.anDays ?? '';
-  const d = await api('/api/analysis?days=' + days);
+  const d = await api('/api/analysis?days=' + days + '&' + bq());
   const period = PERIODS.find(p => p[0] === days)[1].toLowerCase();
-  view().innerHTML = `
+  view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Failure analysis</h1><p>How many times each process step has failed${days ? ' · ' + (days === '1' ? 'today' : 'last ' + period) : ''}. Click a bar to see the serial numbers.</p></div>
       <div class="sp"></div><div class="seg">${PERIODS.map(([v, l]) => `<button class="${v === days ? 'on' : ''}" data-act="anDays" data-d="${v}">${l}</button>`).join('')}</div></div>
     <div class="an-grid">${d.products.map(p => anCard(p, days)).join('')}</div>`;
@@ -840,7 +854,7 @@ function anCard(p, days) {
 }
 async function anStep(id) {
   const days = S.anDays ?? '';
-  const d = await api(`/api/analysis/step/${id}?days=${days}`);
+  const d = await api(`/api/analysis/step/${id}?days=${days}&${bq()}`);
   const ids = [...new Set(d.events.map(e => e.unit_id))];
   S.anQueue = { title: `${prodName(d.step.product)} · failed at ${d.step.name}`, ids };
   modal({
@@ -857,43 +871,64 @@ async function anStep(id) {
 const setProducts = () => (S.meta?.products || []).filter(p => p.in_set);
 // a long serial: the common start is faded, the last 6 digits (what people compare) stand out
 const serTail = sn => sn.length > 8 ? `<span class="sn"><span class="sn-h">${esc(sn.slice(0, -6))}</span><b>${esc(sn.slice(-6))}</b></span>` : `<span class="sn"><b>${esc(sn)}</b></span>`;
-function setSlots(set) { // one line per product: icon + serial (or Missing)
+// how far a packed unit is through its own process steps
+const unitDone = u => u.status === 'Completed' || u.status === 'Shipped';
+function unitTag(u) {
+  if (unitDone(u)) return `<span class="us us-done" title="All process steps done">${IC.check}Done</span>`;
+  if (u.status === 'Failed') return `<span class="us us-fail" title="Failed at ${esc(u.fail_step || '')}">${IC.x}Failed</span>`;
+  return `<span class="us us-wip" title="${u.next_step ? 'Next step: ' + esc(u.next_step) : ''}">${u.done_count}/${u.total_count} steps</span>`;
+}
+function setSlots(set) { // one line per product: icon + serial + how far that unit is (or Not packed)
   return setProducts().map(p => {
     const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
     return `<div class="ss-line ${u ? 'on' : 'off'}"><span class="ss-ic" style="${u ? `background:${pc.color}` : ''}" title="${esc(p.name)}">${pc.icon}</span><span class="pn">${esc(p.name)}</span>
-      ${u ? serTail(u.serial) + (u.status === 'Failed' ? '<span class="pill st-Failed">Failed</span>' : '') : '<span class="miss">Not packed</span>'}</div>`;
+      ${u ? serTail(u.serial) + unitTag(u) : '<span class="miss">Not packed</span>'}</div>`;
   }).join('');
 }
+// a set's state, most urgent first
+function setStateOf(set, nP) {
+  const n = set.units.length, failed = set.units.filter(u => u.status === 'Failed').length, wip = set.units.filter(u => !unitDone(u) && u.status !== 'Failed').length;
+  if (set.status === 'Shipped') return ['ok', IC.ship + 'Shipped', ''];
+  if ((set.serial_check || {}).mismatch && !set.serial_check.acked) return ['bad', IC.alert + 'Serial mismatch', 'A cycle test file tested a different serial number'];
+  if (failed) return ['bad', IC.alert + `${failed} failed`, 'A packed unit failed a test'];
+  if (n < nP) return ['', `${nP - n} not packed`, ''];
+  if (wip) return ['wip', `${wip} still in progress`, 'All products are packed, but some have process steps left'];
+  if (!set.dis_at) return ['warn', IC.alert + `Discharge to ${set.ship_soc_max ?? 30}%`, 'Discharge the battery before shipping'];
+  return ['ok', IC.check + 'Ready to ship', 'All products packed, all steps done, battery discharged'];
+}
+function ssCard(set, nP) {
+  const n = set.units.length, done = n >= nP, shipped = set.status === 'Shipped', [stc, stl, stt] = setStateOf(set, nP);
+  const hay = [set.set_no, set.serial || '', set.ship_ref || '', ...set.units.map(u => u.serial)].join(' ').toLowerCase();
+  const state = `<span class="ss-state ${stc}" title="${stt}">${stl}</span>`;
+  return `<a class="card ss-card ${stc === 'ok' ? 'done' : ''} ${shipped ? 'shipped' : ''}" href="#/shipping/${set.id}" data-s="${esc(hay)}">
+    <div class="ss-head"><div class="grow"><b class="ss-name">${esc(set.set_no)}</b>${set.serial ? `<div class="ss-sub">Serial ${serTail(set.serial)}</div>` : ''}</div>${state}</div>
+    <div class="ss-prog">${setProducts().map(p => { const u = set.units.find(x => x.product === p.code); return `<i class="${!u ? '' : unitDone(u) ? 'on' : u.status === 'Failed' ? 'fail' : 'wip'}"></i>`; }).join('')}</div>
+    <div class="ss-slots">${setSlots(set)}</div>
+    <div class="ss-foot">${shipped ? `Shipped ${fmtT(set.shipped_at)} · ${esc(set.ship_ref || '')}` : `${fmtT(set.created_at)} · ${esc(set.created_by)}`}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
+}
 async function showShipping() {
-  const packing = await api('/api/sets?status=Packing');
-  const nP = setProducts().length;
-  view().innerHTML = `
+  const sets = await api('/api/sets?' + bq());
+  const packing = sets.filter(x => x.status === 'Packing'), shipped = sets.filter(x => x.status === 'Shipped');
+  const nP = setProducts().length, vb = viewBatch(), canAdd = isCurView() && vb.status !== 'Closed';
+  const ssv = S.ssView || 'cards';
+  view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
-      <div class="sp"></div><button class="btn pri lg" data-act="newSet">${IC.plus}New set</button></div>
-    <div class="ss-tabs">${[['cards', 'Sets', packing.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length]].map(([v, l, n]) => `<button class="${(S.ssView || 'cards') === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}<span class="c">${n}</span></button>`).join('')}</div>
-    ${(S.ssView || 'cards') === 'dis' ? dischargeList(packing) : `<div class="ss-top"><h3 class="sec-h">Sets <span class="c">${packing.length}</span>
-        <span class="ss-sum"><b>${packing.filter(x => x.units.length >= nP).length}</b> complete · <b>${packing.filter(x => x.units.length < nP).length}</b> still packing</span></h3>
-      ${packing.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
-    <div class="ss-grid">${packing.map(set => {
-      const n = set.units.length, done = n >= nP;
-      const hay = [set.set_no, set.serial || '', ...set.units.map(u => u.serial)].join(' ').toLowerCase();
-      return `<a class="card ss-card ${done ? 'done' : ''}" href="#/shipping/${set.id}" data-s="${esc(hay)}">
-        <div class="ss-head"><div class="grow"><b class="ss-name">${esc(set.set_no)}</b>${set.serial ? `<div class="ss-sub">Serial ${serTail(set.serial)}</div>` : ''}</div>
-          ${(set.serial_check || {}).mismatch && !set.serial_check.acked ? `<span class="ss-state bad" title="A cycle test file tested a different serial number">${IC.alert}Serial mismatch</span>` : (done && !set.dis_at ? `<span class="ss-state warn" title="Discharge the battery before shipping">${IC.alert}Discharge to ${set.ship_soc_max ?? 30}%</span>` : `<span class="ss-state ${done ? 'ok' : ''}">${done ? IC.check + 'Complete' : `${nP - n} missing`}</span>`)}</div>
-        <div class="ss-prog">${setProducts().map(p => `<i class="${set.units.some(u => u.product === p.code) ? 'on' : ''}"></i>`).join('')}</div>
-        <div class="ss-slots">${setSlots(set)}</div>
-        <div class="ss-foot">${fmtT(set.created_at)} · ${esc(set.created_by)}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
-    }).join('')
-      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>
+      <div class="sp"></div>${canAdd ? `<button class="btn pri lg" data-act="newSet">${IC.plus}New set</button>` : ''}</div>
+    <div class="ss-tabs">${[['cards', 'Sets', sets.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length]].map(([v, l, n]) => `<button class="${ssv === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}<span class="c">${n}</span></button>`).join('')}</div>
+    ${ssv === 'dis' ? dischargeList(sets) : `<div class="ss-top"><h3 class="sec-h">Packing <span class="c">${packing.length}</span>
+        <span class="ss-sum"><b>${packing.filter(x => setStateOf(x, nP)[0] === 'ok').length}</b> ready to ship · <b>${packing.filter(x => setStateOf(x, nP)[0] !== 'ok').length}</b> not ready yet</span></h3>
+      ${sets.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
+    <div class="ss-grid">${packing.map(x => ssCard(x, nP)).join('')
+      || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>${canAdd ? 'Press “New set”, then scan or choose one serial number of each product.' : `Nothing is still packing in ${esc(vb.name || 'this batch')}.`}</p></div>`}</div>
+    ${shipped.length ? `<h3 class="sec-h ss-shipped-h">Shipped <span class="c">${shipped.length}</span></h3><div class="ss-grid">${shipped.map(x => ssCard(x, nP)).join('')}</div>` : ''}
     <div class="empty small" id="ssNone" hidden>No set has that serial number or name.</div>`}`;
-  if ((S.ssView || 'cards') === 'dis') return bindDischargeList();
+  if (ssv === 'dis') return bindDischargeList();
   const q = $('#ssQ');
   if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); let k = 0; document.querySelectorAll('.ss-card').forEach(c => { c.hidden = !!v && !c.dataset.s.includes(v); k += !c.hidden; }); $('#ssNone').hidden = k > 0; };
-
 }
 // every packed battery: discharged to 30% for shipping or not yet
 function dischargeList(sets) {
-  const all = sets.map(set => ({ set, bat: set.units.find(u => u.product === 'BATTERY') })).filter(r => r.bat);
+  const all = sets.map(set => ({ set, bat: set.units.find(u => u.product === 'BATTERY') })).filter(r => r.bat && (r.set.status === 'Packing' || r.set.dis_at));
   const nDone = all.filter(r => r.set.dis_at).length, nTodo = all.length - nDone, f = S.disF || 'done';
   const max = (sets[0] || {}).ship_soc_max ?? 30, pct = all.length ? Math.round(100 * nDone / all.length) : 0;
   const shown = all.filter(r => f === 'all' || (f === 'done') === !!r.set.dis_at)
@@ -919,10 +954,11 @@ function bindDischargeList() {
 async function showSet(id) {
   const set = S.set = await api('/api/sets/' + id);
   const P = setProducts();
-  const open = set.status === 'Packing', full = set.units.length === P.length;
+  const closedB = set.batch && set.batch.status === 'Closed';
+  const open = set.status === 'Packing' && !closedB, full = set.units.length === P.length;
   view().innerHTML = `
-    <div class="page-h"><div><a class="small" href="#/shipping">← All sets</a><h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
-      <p>${open ? (full ? `<b style="color:var(--green)">Complete</b> · all ${P.length} products packed` : `${set.units.length} of ${P.length} products packed`) : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
+    <div class="page-h"><div><a class="small" href="#/shipping" ${set.batch && set.batch.id !== viewBatchId() ? `data-act="viewBatchSets" data-id="${set.batch.id}"` : ''}>← All sets</a>${set.batch ? ` <span class="small muted">· ${esc(set.batch.name)}</span>` : ''}<h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
+      <p>${open ? (full ? `All ${P.length} products packed · ${(w => w ? `<b style="color:var(--blue)">${w} still in progress</b>` : '<b style="color:var(--green)">all steps done</b>')(set.units.filter(u => !unitDone(u)).length)}` : `${set.units.length} of ${P.length} products packed`) : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
       <div class="sp"></div>
       ${open ? `<button class="btn ghost" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
       <button class="btn" data-act="setRemark">${IC.edit}Remark</button>
@@ -932,12 +968,13 @@ async function showSet(id) {
       <div class="ss-btns"><button class="btn sm ${set.serial ? '' : 'pri'}" data-act="setSerialCam">${IC.cam}Scan QR</button><button class="btn sm" data-act="setSerialType">${IC.edit}${set.serial ? 'Change' : 'Type'}</button></div></div></div>
     ${setFilesCard(set)}
     ${dischargeCard(set)}
-    ${open ? '' : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
+    ${closedB ? `<div class="banner gray">${IC.layers}<span>This set belongs to <b>${esc(set.batch.name)}</b>, which is closed. It can be viewed but not changed.</span></div>`
+      : open ? '' : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
       return `<div class="card slot ${u ? 'filled' : ''}">
         <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${u ? '<span class="pill st-Completed">Packed</span>' : '<span class="pill st-New">Missing</span>'}</div>
-        ${u ? `<div class="slot-st"><span class="muted small">Unit status</span>${pill(u.status)}</div><div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>`
+        ${u ? `<div class="slot-st"><span class="muted small">Process steps</span>${unitTag(u)}${pill(u.status)}</div><div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>`
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;
@@ -1150,11 +1187,118 @@ async function setPick(code) {
     title: `Choose ${esc(prodName(code))}`, sub: `${free} not in any set yet (Completed first). Units already in another set are marked in orange. Failed units are not listed.`,
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
       <div class="pick-list">${list.map(u => `<button class="pick-i ${u.in_set_id ? 'taken' : ''}" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b>
-        <span class="row" style="gap:6px">${u.in_set_id ? `<span class="pill in-set">In ${esc(u.in_set_no)}</span>` : ''}<span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></span></button>`).join('')}</div>`
+        <span class="row" style="gap:6px">${u.batch_id !== (S.set.batch || {}).id ? `<span class="pill bt-tag" title="Left over from another batch">${esc(u.batch_name || '')}${u.batch_status === 'Closed' ? ' (closed)' : ''}</span>` : ''}${u.in_set_id ? `<span class="pill in-set">In ${esc(u.in_set_no)}</span>` : ''}<span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></span></button>`).join('')}</div>`
       : `<div class="empty" style="padding:20px">No ${esc(prodName(code))} units are available.</div>`,
     foot: `<button class="btn" onclick="closeModal()">Close</button>`,
     onOpen: m => { const q = $('#pkQ', m); if (q) { if (!isTouch()) q.focus(); q.oninput = () => m.querySelectorAll('.pick-i').forEach(b => b.hidden = !b.dataset.s.includes(q.value.trim().toLowerCase())); } },
   });
+}
+
+// ------------------------------------------------------------------ production batches
+// top of Summary / products / Sets / Failure analysis: which batch is shown (tap to see an older one)
+function batchBar() {
+  const b = viewBatch(); if (!b.id) return '';
+  const st = b.sets || {};
+  const info = [b.target_sets ? `<b>${st.shipped || 0}</b> of ${b.target_sets} sets shipped` : `<b>${st.created || 0}</b> sets · ${st.shipped || 0} shipped`,
+    b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
+  const cur = isCurView();
+  return `<div class="bt-bar ${cur ? '' : 'old'}"><button class="bt-pick" data-act="pickBatch" title="View another batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
+    <span class="bt-info">${info}</span>${cur ? '' : `<button class="btn sm pri" data-act="viewBatch" data-id="">Back to current</button>`}</div>`;
+}
+function pickBatch() {
+  const bs = S.meta?.batches || [];
+  modal({
+    title: 'Which batch do you want to see?', sub: 'New units and sets always go into the current batch. Searching a serial number looks in every batch.',
+    body: `<div class="bt-list">${bs.map(b => `<button class="bt-row ${b.id === viewBatchId() ? 'on' : ''}" data-act="viewBatch" data-id="${b.current ? '' : b.id}">
+        <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.shipped} shipped · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small></span>${batchPill(b)}</button>`).join('')}</div>`,
+    foot: `<a class="btn" href="#/batches" onclick="closeModal()">${IC.layers}Manage batches</a><button class="btn" onclick="closeModal()">Close</button>`,
+  });
+}
+async function showBatches() {
+  const bs = await api('/api/batches');
+  S.meta.batches = bs; S.meta.current_batch = (bs.find(b => b.current) || {}).id;
+  view().innerHTML = `
+    <div class="page-h"><div><h1>Batches</h1><p>Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.</p></div>
+      <div class="sp"></div><button class="btn pri lg" data-act="newBatch">${IC.plus}Start new batch</button></div>
+    <div class="bt-grid">${bs.map(batchCard).join('')}</div>`;
+}
+function batchCard(b) {
+  const st = b.sets, tgt = b.target_sets, left = b.leftovers || {};
+  const pct = tgt ? Math.min(100, Math.round(100 * st.shipped / tgt)) : 0;
+  return `<div class="card bt-card ${b.current ? 'cur' : ''} ${b.status === 'Closed' ? 'closed' : ''}"><div class="card-b">
+    <div class="bt-h"><div class="grow"><b class="bt-name">${esc(b.name)}</b><div class="small muted">${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due)].filter(Boolean).join(' · ') || 'No customer or delivery date'}</div></div>${batchPill(b)}</div>
+    <div class="bt-stats"><div><b>${st.created}${tgt ? `<small> / ${tgt}</small>` : ''}</b><span>Sets</span></div><div><b>${st.shipped}</b><span>Shipped</span></div><div><b>${b.units}</b><span>Units</span></div></div>
+    ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.shipped} of ${tgt} planned sets shipped</div>` : ''}
+    <div class="small muted bt-dates">Started ${fmtT(b.created_at)}${b.closed_at ? ` · closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}` : ''}</div>
+    ${b.status === 'Open' && (left.sets || left.units) ? `<div class="small bt-left">${left.sets} set${left.sets === 1 ? '' : 's'} still packing · ${left.units} unit${left.units === 1 ? '' : 's'} not shipped yet</div>` : ''}
+    ${b.remark ? `<div class="small bt-rmk">${esc(b.remark)}</div>` : ''}
+    <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a>
+      <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit name, customer, date">${IC.edit}</button>
+      ${b.status === 'Closed' ? `<button class="btn sm ghost" data-act="reopenBatch" data-id="${b.id}">Reopen</button>` : b.current ? '' : `<button class="btn sm ghost" data-act="currentBatch" data-id="${b.id}">Make current</button><button class="btn sm ghost" data-act="closeBatch" data-id="${b.id}">Close</button>`}</div>
+  </div></div>`;
+}
+function batchForm(b) { // b = null: start a new batch
+  const bs = S.meta.batches || [], cur = bs.find(x => x.current), left = (cur && cur.leftovers) || {};
+  let k = bs.length + 1; while (bs.some(x => x.name.toLowerCase() === `batch ${k}`)) k++;
+  const v = b || { name: `Batch ${k}` };
+  const askClose = !b && cur && cur.status === 'Open';
+  const m = modal({
+    title: b ? `Edit ${esc(b.name)}` : 'Start new batch', sub: b ? '' : 'From now on, new units and new sets go into this batch.',
+    body: `<div class="fgrid">
+      <div class="full"><label class="f">Batch name</label><input class="inp" id="btName" value="${esc(v.name)}" maxlength="60"></div>
+      <div><label class="f">Planned sets <span class="faint">(optional)</span></label><input class="inp" id="btTgt" type="number" inputmode="numeric" min="0" step="1" value="${v.target_sets ?? ''}" placeholder="e.g. 8"></div>
+      <div><label class="f">Delivery date <span class="faint">(optional)</span></label><input class="inp" id="btDue" type="date" value="${esc(v.due || '')}"></div>
+      <div class="full"><label class="f">Customer <span class="faint">(optional)</span></label><input class="inp" id="btCus" value="${esc(v.customer || '')}" maxlength="80"></div>
+      <div class="full"><label class="f">Remark <span class="faint">(optional)</span></label><input class="inp" id="btRmk" value="${esc(v.remark || '')}" maxlength="300"></div></div>
+      ${askClose ? `<div class="bt-close">
+        <label class="chk"><input type="checkbox" id="btClose" checked><span>Close <b>${esc(cur.name)}</b> now. It becomes read-only, but everything in it can still be viewed.</span></label>
+        ${left.sets || left.units ? `<label class="chk" id="btMoveL"><input type="checkbox" id="btMove" checked><span>Move what is unfinished in ${esc(cur.name)} into the new batch: <b>${left.sets}</b> set${left.sets === 1 ? '' : 's'} still packing and <b>${left.units}</b> unit${left.units === 1 ? '' : 's'} not shipped.</span></label>` : ''}</div>` : ''}`,
+    foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="btSave">${b ? 'Save' : 'Start batch'}</button>`,
+  });
+  const c = $('#btClose', m), ml = $('#btMoveL', m);
+  if (c && ml) c.onchange = () => { ml.hidden = !c.checked; };
+  $('#btSave', m).onclick = async () => {
+    const d = { name: $('#btName', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value };
+    if (!d.name.trim()) return $('#btName', m).focus();
+    if (!requireWorker()) return;
+    if (b) { await api('/api/batches/' + b.id, { method: 'PATCH', body: d }); toast('Batch saved'); }
+    else {
+      await api('/api/batches', { method: 'POST', body: { ...d, close_current: !!(c && c.checked), move_leftovers: !!($('#btMove', m) || {}).checked } });
+      toast(`${d.name.trim()} started. New units and sets go into it.`); S.batch = null;
+    }
+    closeModal(); S.summary = null; await loadMeta(); route();
+  };
+  setTimeout(() => $('#btName', m).focus(), 50);
+}
+async function showBatchReport(id) {
+  const r = await api(`/api/batches/${id}/report`), b = r.batch, sc = r.set_counts;
+  const P = r.products.filter(p => p.total);
+  const fails = r.products.reduce((a, p) => a + p.fails, 0), maxF = Math.max(1, ...r.top_fails.map(f => f.n));
+  const c = (p, k) => p.counts[k] || 0;
+  const kpi = (lab, n, sub) => `<div class="card kpi"><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
+  view().innerHTML = `
+    <div class="page-h"><div><a class="small" href="#/batches">← All batches</a><h1 class="bt-title">${esc(b.name)} ${batchPill(b)}</h1>
+      <p>${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due), 'Started ' + fmtT(b.created_at), b.closed_at && 'Closed ' + fmtT(b.closed_at) + ' by ' + esc(b.closed_by)].filter(Boolean).join(' · ')}</p></div>
+      <div class="sp"></div><button class="btn" data-act="viewBatch" data-id="${b.current ? '' : b.id}">${IC.layers}View this batch</button><a class="btn" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a><button class="btn hide-m" onclick="print()">Print</button></div>
+    <div class="kpis bt-kpis">
+      ${kpi('Sets shipped', sc.shipped + (b.target_sets ? `<small> / ${b.target_sets}</small>` : ''), b.target_sets ? 'of the planned sets' : `${sc.created} sets made`)}
+      ${kpi('Sets made', sc.created, `${sc.finished} finished · ${sc.packing} still packing`)}
+      ${kpi('Units', P.reduce((a, p) => a + p.total, 0), P.map(p => `${p.total} ${esc(p.name)}`).join(' · ') || 'none')}
+      ${kpi('Failures', fails, fails ? 'test results that failed (incl. retested)' : 'no test failed')}
+    </div>
+    <div class="card"><div class="card-h"><h3>Products</h3></div><div class="tbl-wrap"><table class="t bt-tbl"><thead><tr><th>Product</th><th>Units</th><th>Completed</th><th>Shipped</th><th>In progress</th><th>Failed now</th><th>Scrapped</th><th>First-pass yield</th><th>Failures</th></tr></thead><tbody>
+      ${P.map(p => `<tr><td><span class="row"><i class="dot" style="background:${prod(p.code).color}"></i><b>${esc(p.name)}</b></span></td><td>${p.total}</td><td>${c(p, 'Completed')}</td><td>${c(p, 'Shipped')}</td><td>${c(p, 'New') + c(p, 'In Progress') + c(p, 'On Hold')}</td>
+        <td>${c(p, 'Failed') ? `<b style="color:var(--red)">${c(p, 'Failed')}</b>` : 0}</td><td>${c(p, 'Scrapped')}</td><td>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</td><td>${p.fails}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No units in this batch</td></tr>'}</tbody></table></div></div>
+    <div class="dash-cols bt-cols">
+      <div class="card"><div class="card-h"><h3>Where units failed most</h3></div><div class="card-b">
+        ${r.top_fails.length ? `<div class="an-bars">${r.top_fails.map(f => `<div class="an-row"><span class="an-name">${esc(f.step)} <span class="faint">· ${esc(prodName(f.product))}</span></span>
+          <span class="an-track"><i style="width:${Math.max(2, 100 * f.n / maxF)}%;background:${prod(f.product).color}"></i></span><span class="an-n">${f.n}</span></div>`).join('')}</div>
+          <div class="small muted" style="margin-top:8px">Number of failed test results per process step.</div>` : '<div class="empty small">No failures in this batch 🎉</div>'}</div></div>
+      <div class="card"><div class="card-h"><h3>Sets</h3></div><div class="tbl-wrap"><table class="t"><thead><tr><th>Set</th><th>Status</th><th>DO / invoice</th><th>Battery</th><th>Test file</th></tr></thead><tbody>
+        ${r.sets.map(x => `<tr data-go="#/shipping/${x.id}" data-act="goHref"><td><b>${esc(x.set_no)}</b></td><td>${pill(x.status === 'Shipped' ? 'Shipped' : 'In Progress').replace('In Progress', 'Packing')}</td><td>${esc(x.ship_ref || '')}${x.shipped_at ? `<div class="faint small">${fmtT(x.shipped_at)}</div>` : ''}</td>
+          <td>${x.dis_at ? `${esc(x.dis_soc)}%` : '<span class="faint">not discharged</span>'}</td><td>${x.csv ? IC.check : '<span class="faint">none</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sets</td></tr>'}</tbody></table></div></div>
+    </div>
+    ${b.status === 'Open' && (r.leftovers.sets || r.leftovers.units) ? `<div class="banner amber">${IC.alert}<span>Not finished yet: ${r.leftovers.sets} set(s) still packing, ${r.leftovers.units} unit(s) not shipped.</span></div>` : ''}`;
 }
 
 // ------------------------------------------------------------------ sequences
@@ -1383,7 +1527,7 @@ const ACT = {
   queueFailed: async (el, e) => {
     e && e.stopPropagation();
     if (el.dataset.stepid) { // the red "N fail" tag on a process step: units with a FAIL result on that step
-      const units = await api('/api/units?' + new URLSearchParams({ product: el.dataset.p, failed_at: el.dataset.stepid, sort: 'updated' }));
+      const units = await api('/api/units?' + new URLSearchParams({ product: el.dataset.p, failed_at: el.dataset.stepid, sort: 'updated', batch: viewBatchId() || '' }));
       if (!units.length) return toast(`No unit has a fail at “${el.dataset.step}” now.`);
       return openQueue(`${prodName(el.dataset.p)} · Failed at ${el.dataset.step}`, units);
     }
@@ -1391,7 +1535,7 @@ const ACT = {
     const states = el.dataset.s ? [el.dataset.s] : ['Failed', 'On Hold'];
     let units = [];
     for (const st of states) for (const code of codes)
-      units = units.concat(await api('/api/units?' + new URLSearchParams({ product: code, status: st, sort: 'updated' })));
+      units = units.concat(await api('/api/units?' + new URLSearchParams({ product: code, status: st, sort: 'updated', batch: viewBatchId() || '' })));
     if (el.dataset.step) units = units.filter(u => u.fail_step === el.dataset.step);
     const what = el.dataset.step ? `Failed at ${el.dataset.step}` : states.length > 1 ? 'Failed / on hold' : states[0];
     if (!units.length) return toast(el.dataset.step ? `No unit is failed at “${el.dataset.step}” now (the fails were retested).` : `No ${what.toLowerCase()} units now`);
@@ -1471,6 +1615,43 @@ const ACT = {
   },
   goSets: () => { location.hash = '#/shipping'; },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },
+  pickBatch,
+  viewBatch: el => {
+    S.batch = +el.dataset.id || null; S.summary = null; closeModal();
+    const pg = (location.hash.slice(2) || 'dashboard').split('/')[0];
+    if (['dashboard', 'product', 'shipping', 'analysis'].includes(pg) && !location.hash.match(/^#\/shipping\/\d/)) route(); else location.hash = '#/dashboard';
+    if (S.batch) toast(`Showing ${(viewBatch().name || 'batch')}. New work still goes into the current batch.`);
+  },
+  viewBatchSets: (el, e) => { e && e.preventDefault(); S.batch = +el.dataset.id === curBatchId() ? null : +el.dataset.id; S.summary = null; location.hash = '#/shipping'; },
+  goHref: el => { location.hash = el.dataset.go; },
+  newBatch: async () => { if (!requireWorker()) return; S.meta.batches = await api('/api/batches'); batchForm(null); },
+  editBatch: el => batchForm((S.meta.batches || []).find(b => b.id === +el.dataset.id)),
+  closeBatch: async el => {
+    const b = S.meta.batches.find(x => x.id === +el.dataset.id), cur = S.meta.batches.find(x => x.current), left = b.leftovers || {};
+    if (!requireWorker()) return;
+    const n = (left.sets || 0) + (left.units || 0);
+    if (!await ask({ title: `Close ${esc(b.name)}?`, message: `It becomes read-only, but everything in it can still be viewed.${n ? ` Its unfinished work (${left.sets} set(s) still packing, ${left.units} unit(s) not shipped) will be moved into ${esc(cur.name)}.` : ''}`, okText: 'Close batch' })) return;
+    await api(`/api/batches/${b.id}/close`, { method: 'POST', body: { move_leftovers: true } }); toast(`${b.name} closed`); await loadMeta(); showBatches();
+  },
+  reopenBatch: async el => {
+    const b = S.meta.batches.find(x => x.id === +el.dataset.id);
+    if (!requireWorker()) return;
+    const r = await ask({ title: `Reopen ${esc(b.name)}?`, message: 'Its records can then be changed again. Close it again when you are done.', input: { label: 'Reason (optional)', placeholder: 'e.g. fix a typing mistake' }, okText: 'Reopen' });
+    if (r === null) return;
+    await api(`/api/batches/${b.id}/reopen`, { method: 'POST', body: { reason: r } }); toast(`${b.name} reopened`); await loadMeta(); showBatches();
+  },
+  currentBatch: async el => {
+    const b = S.meta.batches.find(x => x.id === +el.dataset.id);
+    if (!requireWorker()) return;
+    if (!await ask({ title: `Make ${esc(b.name)} the current batch?`, message: 'New units and new sets will go into it.', okText: 'Make current' })) return;
+    await api(`/api/batches/${b.id}/current`, { method: 'POST', body: {} }); S.batch = null; S.summary = null; toast(`${b.name} is now the current batch`); await loadMeta(); showBatches();
+  },
+  moveUnitBatch: async () => {
+    const u = S.unit.unit, cur = (S.meta.batches || []).find(b => b.current) || {};
+    if (!requireWorker()) return;
+    if (!await ask({ title: `Move ${esc(u.serial)} to ${esc(cur.name || 'the current batch')}?`, message: `It was left over in ${esc(S.unit.batch.name)}. Its records and history stay with it.`, okText: 'Move' })) return;
+    S.unit = await api(`/api/units/${u.id}/batch`, { method: 'POST', body: {} }); renderDrawer(); toast(`Moved to ${cur.name || 'the current batch'}`); S.summary = null;
+  },
   disF: el => { S.disF = el.dataset.v; showShipping(); },
   anDays: el => { S.anDays = el.dataset.d; showAnalysis(); },
   anStep: el => anStep(+el.dataset.id),
@@ -1544,7 +1725,7 @@ document.addEventListener('keydown', e => {
   // keep summary & Excel status fresh
   setInterval(async () => {
     try {
-      const m = await api('/api/meta'); renderExcel(m.excel); S.meta.workers = m.workers;
+      const m = await api('/api/meta'); renderExcel(m.excel); S.meta.workers = m.workers; S.meta.batches = m.batches; S.meta.current_batch = m.current_batch;
       if ((location.hash || '#/dashboard').startsWith('#/dashboard') && !S.unitId && !$('#modalWrap').classList.contains('open')) showDashboard();
     } catch (e) { /* toast already shown */ }
   }, 20000);

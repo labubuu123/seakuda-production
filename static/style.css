@@ -880,7 +880,6 @@ body{line-height:1.5}
 .ss-prog{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 .ss-prog i{height:4px;border-radius:2px;background:#e8ecf2}
 .ss-prog i.on{background:#10b981}
-.ss-card:not(.done) .ss-prog i.on{background:#3b82f6}
 .ss-card .ss-slots{gap:7px}
 .ss-line{gap:10px;font-size:13px}
 .ss-ic{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;background:#e8ecf2;flex:none}
@@ -988,3 +987,87 @@ body{line-height:1.5}
   .dl-row{padding:12px 14px;gap:11px}
   .dl-main .sn{font-size:12.5px}
 }
+
+/* ---------- production batches */
+.bt-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:-6px 0 18px;padding:8px 10px 8px 8px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.bt-bar.old{background:#fff8eb;border-color:#f6d49a}
+.bt-pick{display:flex;align-items:center;gap:10px;border:0;background:var(--blue-s);color:var(--blue);padding:6px 12px 6px 10px;border-radius:9px;cursor:pointer;text-align:left}
+.bt-bar.old .bt-pick{background:#fdecc8;color:#92400e}
+.bt-pick span{display:flex;flex-direction:column;line-height:1.2}
+.bt-pick small{font-size:11px;font-weight:600;opacity:.8}
+.bt-pick b{font-size:14.5px;color:var(--ink)}
+.bt-pick .ic:last-child{width:15px;height:15px;opacity:.7}
+.bt-info{flex:1;font-size:13px;color:var(--ink2);min-width:0}
+.bt-info b{color:var(--ink)}
+.pill.bt-cur{background:var(--blue-s);color:var(--blue)}
+.pill.bt-open{background:#e7f6ec;color:#047857}
+.pill.bt-closed{background:#eceff3;color:#475569}
+.pill.bt-tag{background:#fdecc8;color:#92400e;height:20px;font-size:11px;padding:0 8px;vertical-align:middle}
+.bt-list{display:flex;flex-direction:column;gap:8px}
+.bt-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid var(--line);border-radius:11px;background:#fff;cursor:pointer;text-align:left}
+.bt-row:hover{border-color:#b9c8e6}
+.bt-row.on{border-color:var(--blue);background:var(--blue-s)}
+.bt-row span.grow{display:flex;flex-direction:column}
+.bt-row small{color:var(--ink3);font-size:12px}
+.bt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+.bt-card.cur{border-color:#9db5e6;box-shadow:0 0 0 3px var(--blue-s),var(--shadow)}
+.bt-card.closed{background:#fbfcfd}
+.bt-card .card-b{display:flex;flex-direction:column;gap:10px}
+.bt-h{display:flex;gap:10px;align-items:flex-start}
+.bt-name{font-size:17px}
+.bt-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:var(--bg);border-radius:10px;padding:10px 12px}
+.bt-stats div{display:flex;flex-direction:column}
+.bt-stats b{font-size:20px}.bt-stats b small{font-size:13px;color:var(--ink3);font-weight:600}
+.bt-stats span{font-size:12px;color:var(--ink3)}
+.bt-card .dl-bar{margin:0}
+.bt-pct{margin-top:-6px}
+.bt-left{color:#b45309;font-weight:600}
+.bt-rmk{color:var(--ink2);background:var(--bg);padding:7px 10px;border-radius:8px}
+.bt-btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.bt-close{margin-top:16px;display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:var(--bg);border-radius:11px}
+.chk{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;cursor:pointer}
+.chk input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--blue)}
+.chk[hidden]{display:none}
+.dr-set.dr-bt{background:#fff8eb;color:#92400e}
+.ss-card.shipped{opacity:.85}
+.ss-shipped-h{margin-top:28px}
+.bt-title{display:flex;align-items:center;gap:10px}
+.bt-kpis{grid-template-columns:repeat(4,1fr)}
+.bt-kpis .num small{font-size:16px;color:var(--ink3)}
+.bt-tbl td,.bt-tbl th{white-space:nowrap}
+.bt-tbl .dot{width:9px;height:9px;border-radius:3px;display:inline-block}
+.bt-cols{grid-template-columns:1fr 1fr;margin-top:18px;margin-bottom:18px}
+.bt-cols .an-row{cursor:default}
+tr[data-act="goHref"]{cursor:pointer}
+@media (max-width:1100px){.bt-cols{grid-template-columns:1fr}}
+@media (max-width:700px){
+  .bt-bar{margin:-2px 0 14px;gap:8px}
+  .bt-pick{flex:1}
+  .bt-info{flex-basis:100%;order:3;padding:0 4px}
+  .bt-bar.old .btn{flex:0 0 auto}
+  .bt-grid{grid-template-columns:1fr}
+  .bt-kpis{grid-template-columns:1fr 1fr}
+  .bt-btns .btn{flex:1 1 auto}
+  .bt-btns .grow{display:none}
+}
+@media print{.sidebar,.topbar,.tabbar,.page-h .btn{display:none!important}.view{overflow:visible}}
+
+/* ---------- set cards: each packed unit shows how far its process steps are */
+.ss-state.wip{color:#1d4ed8;background:#e8efff}
+.ss-prog i.wip{background:#93b4f5}
+.ss-prog i.fail{background:#ef4444}
+.ss-line .sn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.us{margin-left:auto;flex:none;display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:600;border-radius:99px;padding:1px 8px;white-space:nowrap}
+.us .ic{width:11px;height:11px;stroke-width:2.6}
+.us-done{color:#047857;background:var(--green-s)}
+.us-wip{color:#1d4ed8;background:#e8efff}
+.us-fail{color:#b91c1c;background:#fee2e2}
+.slot-st .us{margin-left:0}
+.ss-line .sn{display:flex;min-width:0}
+.ss-line .sn .sn-h{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ss-line .sn b{flex:none}
+/* pipeline: units now at a step, next to the fail count */
+.pipe-row .wip{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:99px;background:#e8efff;color:#1d4ed8;font-size:11.5px;font-weight:700;vertical-align:1px;cursor:pointer;white-space:nowrap}
+.pipe-row .wip:hover{text-decoration:underline}
+.pipe-row .wip+.f{margin-left:4px}
+.bt-cols td b{white-space:nowrap}

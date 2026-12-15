@@ -62,21 +62,27 @@ def _val(step, rec):
     return rec["value"]
 
 
-def build(conn, path, ts):
+def build(conn, path, ts, batch_id=None):
+    """The whole record, or (batch_id) only the units, sets and activity of one production batch."""
     wb = Workbook()
     products = conn.execute("SELECT * FROM products ORDER BY sort").fetchall()
+    has_batches = "batch_id" in [r[1] for r in conn.execute("PRAGMA table_info(units)")]
+    bnames = {r[0]: r[1] for r in conn.execute("SELECT id, name FROM batches")} if has_batches else {}
+    ub = " AND u.batch_id=?" if batch_id else ""  # filter on units (alias u)
+    ba = (batch_id,) if batch_id else ()
+    title = f" - {bnames.get(batch_id, '')}" if batch_id else ""
 
     # ---- Summary
     ws = wb.active
     ws.title = "Summary"
-    ws["A1"] = "SEAKUDA PRODUCTION - RECORD SUMMARY"
+    ws["A1"] = "SEAKUDA PRODUCTION - RECORD SUMMARY" + title.upper()
     ws["A1"].font = Font(bold=True, size=16, color=NAVY)
     ws["A2"] = f"Generated automatically: {ts}   (do not edit - this file is rewritten by the app)"
     ws["A2"].font = Font(italic=True, color="777777")
     _header(ws, 4, ["Product", "Total"] + STATUSES)
     for i, p in enumerate(products, 5):
         counts = {r[0]: r[1] for r in conn.execute(
-            "SELECT status, COUNT(*) FROM units WHERE product=? GROUP BY status", (p["code"],))}
+            f"SELECT status, COUNT(*) FROM units u WHERE product=?{ub} GROUP BY status", (p["code"], *ba))}
         ws.cell(row=i, column=1, value=p["name"]).font = Font(bold=True)
         ws.cell(row=i, column=2, value=sum(counts.values()))
         for j, s in enumerate(STATUSES, 3):
@@ -89,29 +95,29 @@ def build(conn, path, ts):
         steps = conn.execute(
             """SELECT * FROM steps WHERE product=? AND (active=1 OR id IN (SELECT step_id FROM records))
                ORDER BY sort, id""", (p["code"],)).fetchall()
-        base = ["Serial No.", "Status", "Progress", "Next Step / Failed At", "Created By", "Created At",
+        base = ["Serial No.", "Batch", "Status", "Progress", "Next Step / Failed At", "Created By", "Created At",
                 "Completed At", "Ship Ref", "Shipped At", "Remark"]
         heads = base + [f"{n}. {s['name']}" + (f" ({s['unit']})" if s["unit"] else "")
                         + ("" if s["active"] else " [disabled]") for n, s in enumerate(steps, 1)]
         _header(sh, 1, heads, height=60)
-        units = conn.execute("SELECT * FROM units WHERE product=? ORDER BY created_at, serial", (p["code"],)).fetchall()
+        units = conn.execute(f"SELECT * FROM units u WHERE product=?{ub} ORDER BY created_at, serial", (p["code"], *ba)).fetchall()
         for r, u in enumerate(units, 2):
             recs = {x["step_id"]: x for x in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
-            vals = [u["serial"], u["status"], f"{u['done_count']}/{u['total_count']}",
+            vals = [u["serial"], bnames.get(u["batch_id"], "") if has_batches else "", u["status"], f"{u['done_count']}/{u['total_count']}",
                     ("FAILED at: " + u["fail_step"]) if u["fail_step"] else u["next_step"], u["created_by"], u["created_at"], u["completed_at"], u["ship_ref"],
                     u["shipped_at"], u["remark"]]
             for c, v in enumerate(vals, 1):
                 sh.cell(row=r, column=c, value=v)
-            sh.cell(row=r, column=2).fill = STATUS_FILL.get(u["status"], PatternFill())
+            sh.cell(row=r, column=3).fill = STATUS_FILL.get(u["status"], PatternFill())
             if u["fail_step"]:
-                sh.cell(row=r, column=4).fill = FAIL
+                sh.cell(row=r, column=5).fill = FAIL
             for k, s in enumerate(steps):
                 rec = recs.get(s["id"])
                 cell = sh.cell(row=r, column=len(base) + 1 + k, value=_val(s, rec))
                 cell.alignment = Alignment(horizontal="center")
                 if rec:
                     cell.fill = FAIL if rec["result"] == "FAIL" else PASS if rec["result"] == "PASS" else NA if rec["result"] == "N/A" else DONE
-        _widths(sh, [18, 13, 9, 24, 13, 19, 19, 14, 19, 24] + [14] * len(steps))
+        _widths(sh, [18, 12, 13, 9, 24, 13, 19, 19, 14, 19, 24] + [14] * len(steps))
         sh.freeze_panes = "B2"
         if units:
             sh.auto_filter.ref = f"A1:{get_column_letter(len(heads))}{len(units) + 1}"
@@ -119,24 +125,24 @@ def build(conn, path, ts):
     # ---- Shipping sets (one row per set, one column per product's serial number)
     sh = wb.create_sheet("Sets")
     set_products = [p for p in products if p["in_set"]]
-    sets = conn.execute("SELECT * FROM ship_sets ORDER BY id DESC").fetchall()
+    sets = conn.execute("SELECT * FROM ship_sets" + (" WHERE batch_id=?" if batch_id else "") + " ORDER BY id DESC", ba).fetchall()
     data = []
     for ss in sets:
         ser = {r["product"]: r["serial"] for r in conn.execute("SELECT product, serial FROM units WHERE set_id=?", (ss["id"],))}
-        data.append((ss["set_no"], ss["serial"] if "serial" in ss.keys() else "", ss["status"], ss["ship_ref"]) + tuple(ser.get(p["code"], "") for p in set_products)
+        data.append((ss["set_no"], bnames.get(ss["batch_id"], "") if has_batches else "", ss["serial"] if "serial" in ss.keys() else "", ss["status"], ss["ship_ref"]) + tuple(ser.get(p["code"], "") for p in set_products)
                     + ((f"{ss['dis_soc']}%" if ss["dis_soc"] else "") if "dis_soc" in ss.keys() else "",
                        ss["dis_by"] if "dis_by" in ss.keys() else "", ss["dis_at"] if "dis_at" in ss.keys() else "")
                     + (ss["created_by"], ss["created_at"], ss["shipped_by"], ss["shipped_at"], ss["remark"]))
-    _table(sh, ["Set Name", "Set Serial No.", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
+    _table(sh, ["Set Name", "Batch", "Set Serial No.", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
            + ["Discharged To", "Discharged By", "Discharged At", "Created By", "Created At", "Shipped By", "Shipped At", "Remark"], data,
-           [18, 22, 10, 16] + [22] * len(set_products) + [13, 13, 19, 13, 19, 13, 19, 24])
+           [18, 12, 22, 10, 16] + [22] * len(set_products) + [13, 13, 19, 13, 19, 13, 19, 24])
 
     # ---- Test details (long format: one row per recorded step - best for pivot tables)
     data = conn.execute(
         """SELECT p.name, u.serial, s.sort, s.name, s.kind, r.value, s.unit, s.min, s.max,
                   r.result, r.attempts, r.remark, r.done_by, r.done_at
            FROM records r JOIN units u ON u.id=r.unit_id JOIN steps s ON s.id=r.step_id
-           JOIN products p ON p.code=u.product ORDER BY r.done_at""").fetchall()
+           JOIN products p ON p.code=u.product WHERE 1=1{ub} ORDER BY r.done_at""".format(ub=ub), ba).fetchall()
     sh = wb.create_sheet("Test Details")
     _table(sh, ["Product", "Serial No.", "Seq", "Process / Test", "Type", "Value", "Unit",
                 "Min", "Max", "Result", "Attempts", "Remark", "Done By", "Done At"],
@@ -149,10 +155,26 @@ def build(conn, path, ts):
     data = conn.execute(
         """SELECT p.name, u.serial, s.name, a.name, ROUND(a.size / 1024.0, 1), a.uploaded_by, a.uploaded_at
            FROM attachments a JOIN units u ON u.id=a.unit_id JOIN steps s ON s.id=a.step_id
-           JOIN products p ON p.code=u.product ORDER BY a.id DESC""").fetchall()
+           JOIN products p ON p.code=u.product WHERE 1=1{ub} ORDER BY a.id DESC""".format(ub=ub), ba).fetchall()
     sh = wb.create_sheet("Attachments")
     _table(sh, ["Product", "Serial No.", "Process / Test", "File", "Size (KB)", "Attached By", "Attached At"],
            [tuple(x) for x in data], [10, 22, 30, 40, 10, 14, 19])
+
+    # ---- Batches (production runs)
+    if has_batches:
+        sh = wb.create_sheet("Batches", 1)
+        data = []
+        for b in conn.execute("SELECT * FROM batches" + (" WHERE id=?" if batch_id else "") + " ORDER BY id", ba):
+            n = lambda q: conn.execute(q, (b["id"],)).fetchone()[0]
+            data.append((b["name"], b["status"], b["customer"], b["due"], b["target_sets"],
+                         n("SELECT COUNT(*) FROM ship_sets WHERE batch_id=?"),
+                         n("SELECT COUNT(*) FROM ship_sets WHERE batch_id=? AND status='Shipped'"),
+                         n("SELECT COUNT(*) FROM units WHERE batch_id=?"),
+                         n("SELECT COUNT(*) FROM units WHERE batch_id=? AND status='Failed'"),
+                         b["created_by"], b["created_at"], b["closed_by"], b["closed_at"], b["remark"]))
+        _table(sh, ["Batch", "Status", "Customer", "Delivery Date", "Planned Sets", "Sets", "Sets Shipped", "Units",
+                    "Units Failed Now", "Started By", "Started At", "Closed By", "Closed At", "Remark"], data,
+               [16, 9, 18, 13, 12, 8, 12, 8, 14, 13, 19, 13, 19, 30])
 
     # ---- Sequences
     sh = wb.create_sheet("Process Sequences")
@@ -166,6 +188,11 @@ def build(conn, path, ts):
     # ---- Activity log
     sh = wb.create_sheet("Activity Log")
     data = conn.execute("SELECT ts, worker, product, serial, action, detail FROM log ORDER BY id DESC").fetchall()
+    if batch_id:  # only what happened to this batch's units and sets (and the batch itself)
+        sers = {r[0].lower() for r in conn.execute("SELECT serial FROM units WHERE batch_id=?", ba)}
+        names = [r[0] for r in conn.execute("SELECT set_no FROM ship_sets WHERE batch_id=?", ba)] + [bnames.get(batch_id, "\0")]
+        data = [x for x in data if (x[3] or "").lower() in sers
+                or (not x[3] and any(n and n in (x[5] or "") for n in names))]
     _table(sh, ["Time", "Worker", "Product", "Serial No.", "Action", "Detail"], [tuple(x) for x in data],
            [19, 14, 10, 18, 22, 70])
 

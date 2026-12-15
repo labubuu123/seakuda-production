@@ -169,6 +169,10 @@ CREATE TABLE IF NOT EXISTS attachments(
 CREATE INDEX IF NOT EXISTS ix_att_unit ON attachments(unit_id, step_id);
 CREATE INDEX IF NOT EXISTS ix_units_product ON units(product, status);
 CREATE INDEX IF NOT EXISTS ix_log_ts ON log(ts);
+CREATE TABLE IF NOT EXISTS batches(
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE, target_sets INTEGER,
+  customer TEXT DEFAULT '', due TEXT DEFAULT '', remark TEXT DEFAULT '', status TEXT DEFAULT 'Open',
+  created_by TEXT, created_at TEXT NOT NULL, closed_by TEXT, closed_at TEXT);
 """
 
 
@@ -199,8 +203,52 @@ def init_db():
             c.execute(f"ALTER TABLE ship_sets ADD COLUMN {col} TEXT DEFAULT ''")
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
         backfill_fail_events(c)
+    migrate_batches(c)
     c.commit()
     c.close()
+
+
+def migrate_batches(c):
+    """Production batches: every unit and set belongs to one batch. The first time, everything that
+    already exists becomes Batch 1."""
+    for table in ("units", "ship_sets"):
+        if "batch_id" not in [r[1] for r in c.execute(f"PRAGMA table_info({table})")]:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN batch_id INTEGER")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_units_batch ON units(batch_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_sets_batch ON ship_sets(batch_id)")
+    if not c.execute("SELECT 1 FROM batches").fetchone():
+        first = c.execute("SELECT MIN(t) FROM (SELECT MIN(created_at) t FROM units UNION ALL "
+                          "SELECT MIN(created_at) FROM ship_sets)").fetchone()[0]
+        c.execute("INSERT INTO batches(name, created_by, created_at) VALUES('Batch 1', 'System', ?)", (first or now(),))
+    cur = current_batch(c)
+    c.execute("UPDATE units SET batch_id=? WHERE batch_id IS NULL", (cur["id"],))
+    c.execute("UPDATE ship_sets SET batch_id=? WHERE batch_id IS NULL", (cur["id"],))
+
+
+def current_batch(c):
+    """The batch new units and sets go into (Settings key current_batch; falls back to the newest open batch)."""
+    r = c.execute("SELECT value FROM settings WHERE key='current_batch'").fetchone()
+    b = c.execute("SELECT * FROM batches WHERE id=?", (int(r[0]),)).fetchone() if r and str(r[0]).isdigit() else None
+    if not b:
+        b = (c.execute("SELECT * FROM batches WHERE status='Open' ORDER BY id DESC").fetchone()
+             or c.execute("SELECT * FROM batches ORDER BY id DESC").fetchone())
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(b["id"]),))
+    return b
+
+
+def view_batch_id(c):
+    """The batch a list is filtered to: ?batch=<id>, or the current batch. ?batch=all = no filter."""
+    v = request.args.get("batch", "")
+    if v == "all":
+        return None
+    return int(v) if v.isdigit() else current_batch(c)["id"]
+
+
+def get_batch(c, bid):
+    b = c.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone()
+    if not b:
+        raise ApiError("Batch not found.", 404)
+    return b
 
 
 # ---------------------------------------------------------------- unit status engine
@@ -527,6 +575,32 @@ def require_login():
     return redirect("/login")
 
 
+# a closed batch is read-only: any change to its units, sets or their files is refused
+LOCK_PATHS = [  # (path pattern, SQL that finds the batch of the thing being changed)
+    (re.compile(r"^/api/units/(\d+)(/|$)"), "SELECT batch_id FROM units WHERE id=?"),
+    (re.compile(r"^/api/files/(\d+)$"), "SELECT u.batch_id FROM attachments a JOIN units u ON u.id=a.unit_id WHERE a.id=?"),
+    (re.compile(r"^/api/sets/(\d+)(/|$)"), "SELECT batch_id FROM ship_sets WHERE id=?"),
+    (re.compile(r"^/api/setfiles/(\d+)$"), "SELECT ss.batch_id FROM set_files f JOIN ship_sets ss ON ss.id=f.set_id WHERE f.id=?"),
+]
+
+
+@app.before_request
+def closed_batch_lock():
+    if request.method in ("GET", "HEAD", "OPTIONS") or request.path.endswith("/batch"):  # moving a unit out is allowed
+        return None
+    for pat, sql in LOCK_PATHS:
+        m = pat.match(request.path)
+        if m:
+            c = db()
+            r = c.execute(sql, (int(m.group(1)),)).fetchone()
+            b = c.execute("SELECT name, status FROM batches WHERE id=?", (r[0],)).fetchone() if r and r[0] else None
+            if b and b["status"] == "Closed":
+                return jsonify({"error": f"This belongs to {b['name']}, which is closed. Closed batches are read-only - "
+                                         "reopen it on the Batches page if something must be changed."}), 400
+            return None
+    return None
+
+
 @app.get("/login")
 def login_page():
     return send_from_directory(app.static_folder, "login.html")
@@ -642,6 +716,8 @@ def meta():
         "excel": excel.status,
         "excel_path": EXCEL_PATH,
         "backup": offsite.status,
+        "batches": batch_list(c),
+        "current_batch": current_batch(c)["id"],
         "server_time": now(),
     })
 
@@ -676,48 +752,59 @@ def edit_worker(wid):
 def summary():
     c = db()
     t = today()
+    bid = view_batch_id(c)
+    ub, ua = ("AND batch_id=?", (bid,)) if bid else ("", ())  # units filter
+    rb = "AND unit_id IN (SELECT id FROM units WHERE batch_id=?)" if bid else ""  # records filter
     out = []
     for p in c.execute("SELECT * FROM products ORDER BY sort").fetchall():
         code = p["code"]
         counts = {r["status"]: r["n"] for r in
-                  c.execute("SELECT status, COUNT(*) n FROM units WHERE product=? GROUP BY status", (code,))}
+                  c.execute(f"SELECT status, COUNT(*) n FROM units WHERE product=? {ub} GROUP BY status", (code, *ua))}
         steps = []
         for s in c.execute("SELECT * FROM steps WHERE product=? AND active=1 ORDER BY sort, id", (code,)):
             waiting = c.execute(
-                "SELECT COUNT(*) FROM units WHERE next_step_id=? AND state='active' AND status!='Failed'",
-                (s["id"],)).fetchone()[0]
-            done_today = c.execute("SELECT COUNT(*) FROM records WHERE step_id=? AND done_at LIKE ?",
-                                   (s["id"], t + "%")).fetchone()[0]
-            fails = c.execute("SELECT COUNT(*) FROM records WHERE step_id=? AND result='FAIL'",
-                              (s["id"],)).fetchone()[0]
+                f"SELECT COUNT(*) FROM units WHERE next_step_id=? AND state='active' AND status!='Failed' {ub}",
+                (s["id"], *ua)).fetchone()[0]
+            done_today = c.execute(f"SELECT COUNT(*) FROM records WHERE step_id=? AND done_at LIKE ? {rb}",
+                                   (s["id"], t + "%", *ua)).fetchone()[0]
+            fails = c.execute(f"SELECT COUNT(*) FROM records WHERE step_id=? AND result='FAIL' {rb}",
+                              (s["id"], *ua)).fetchone()[0]
             steps.append({"id": s["id"], "name": s["name"], "waiting": waiting,
                           "done_today": done_today, "fails": fails})
         # first-pass yield: completed units whose every record needed only 1 attempt
-        fp = c.execute("""SELECT COUNT(*) FROM units u WHERE product=? AND completed_at IS NOT NULL
+        fp = c.execute(f"""SELECT COUNT(*) FROM units u WHERE product=? AND completed_at IS NOT NULL {ub}
                           AND NOT EXISTS (SELECT 1 FROM records r WHERE r.unit_id=u.id AND r.attempts>1)""",
-                       (code,)).fetchone()[0]
-        completed_ever = c.execute("SELECT COUNT(*) FROM units WHERE product=? AND completed_at IS NOT NULL",
-                                   (code,)).fetchone()[0]
+                       (code, *ua)).fetchone()[0]
+        completed_ever = c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND completed_at IS NOT NULL {ub}",
+                                   (code, *ua)).fetchone()[0]
         out.append({
             "code": code, "name": p["name"], "in_set": p["in_set"],
             "total": sum(counts.values()), "counts": counts,
-            "created_today": c.execute("SELECT COUNT(*) FROM units WHERE product=? AND created_at LIKE ?",
-                                       (code, t + "%")).fetchone()[0],
-            "completed_today": c.execute("SELECT COUNT(*) FROM units WHERE product=? AND completed_at LIKE ?",
-                                         (code, t + "%")).fetchone()[0],
+            "created_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND created_at LIKE ? {ub}",
+                                       (code, t + "%", *ua)).fetchone()[0],
+            "completed_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND completed_at LIKE ? {ub}",
+                                         (code, t + "%", *ua)).fetchone()[0],
             "first_pass_yield": round(100 * fp / completed_ever, 1) if completed_ever else None,
             "steps": steps,
         })
     recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
-    # sets: finished = one of every set product packed and the battery discharged for shipping (or shipped earlier)
+    sets = set_counts(c, bid)
+    return jsonify({"products": out, "recent": recent, "excel": excel.status, "sets": sets,
+                    "batch": batch_brief(c, bid) if bid else None})
+
+
+def set_counts(c, bid=None):
+    """Sets of a batch: created, finished (one of every set product packed, every unit's steps all done and
+    the battery discharged for shipping - or shipped), still packing, shipped."""
+    sb, sa = ("AND ss.batch_id=?", (bid,)) if bid else ("", ())
     n_set_products = c.execute("SELECT COUNT(*) FROM products WHERE in_set=1").fetchone()[0]
-    created = c.execute("SELECT COUNT(*) FROM ship_sets").fetchone()[0]
-    finished = c.execute("""SELECT COUNT(*) FROM ship_sets ss WHERE ss.status='Shipped' OR
-                            (SELECT COUNT(*) FROM units u JOIN products p ON p.code=u.product
-                             WHERE u.set_id=ss.id AND p.in_set=1) >= ? AND COALESCE(ss.dis_at,'') <> ''""",
-                         (n_set_products,)).fetchone()[0]
-    sets = {"created": created, "finished": finished, "packing": created - finished}
-    return jsonify({"products": out, "recent": recent, "excel": excel.status, "sets": sets})
+    created = c.execute(f"SELECT COUNT(*) FROM ship_sets ss WHERE 1=1 {sb}", sa).fetchone()[0]
+    finished = c.execute(f"""SELECT COUNT(*) FROM ship_sets ss WHERE (ss.status='Shipped' OR
+                            ((SELECT COUNT(*) FROM units u JOIN products p ON p.code=u.product
+                             WHERE u.set_id=ss.id AND p.in_set=1 AND u.status='Completed') >= ? AND COALESCE(ss.dis_at,'') <> '')) {sb}""",
+                         (n_set_products, *sa)).fetchone()[0]
+    shipped = c.execute(f"SELECT COUNT(*) FROM ship_sets ss WHERE ss.status='Shipped' {sb}", sa).fetchone()[0]
+    return {"created": created, "finished": finished, "packing": created - finished, "shipped": shipped}
 
 
 # ---------------------------------------------------------------- routes: units
@@ -739,6 +826,9 @@ def list_units():
         where.append("next_step_id=?"); args.append(request.args["step"])
     if request.args.get("failed_at"):  # units with a FAIL result on this step
         where.append("id IN (SELECT unit_id FROM records WHERE step_id=? AND result='FAIL')"); args.append(request.args["failed_at"])
+    bid = None if request.args.get("q") else view_batch_id(c)  # a search looks in every batch
+    if bid:
+        where.append("batch_id=?"); args.append(bid)
     order = UNIT_SORTS.get(request.args.get("sort"), UNIT_SORTS["updated"])
     limit = min(int(request.args.get("limit", 500)), 5000)
     # for failed units: the remark (and measured value) written when the step failed
@@ -746,6 +836,7 @@ def list_units():
                      AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_remark,
                     (SELECT r.value FROM records r JOIN steps s ON s.id=r.step_id WHERE r.unit_id=units.id
                      AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_value"""
+    fail_cols += ", (SELECT name FROM batches b WHERE b.id=units.batch_id) AS batch_name"
     sql = f"SELECT *{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
     return jsonify(rows(c.execute(sql, args)))
 
@@ -768,13 +859,13 @@ def create_units():
         seen.add(s.lower())
     if dupes:
         raise ApiError("Serial number already exists: " + ", ".join(dupes[:10]))
-    created = []
+    created, bid = [], current_batch(c)["id"]
     for s in serials:
         cur = c.execute(
-            """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by)
-               VALUES (?,?,?,?,?,?,?)""",
+            """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by, batch_id)
+               VALUES (?,?,?,?,?,?,?,?)""",
             (product, s, d.get("remark", "").strip(),
-             w, now(), now(), w))
+             w, now(), now(), w, bid))
         refresh_unit(c, cur.lastrowid)
         log(c, w, "Unit created", d.get("remark", "").strip(), product, s)
         created.append(cur.lastrowid)
@@ -815,6 +906,7 @@ def unit_payload(c, u):
         "set": dict(ss, ship_soc_max=SHIP_SOC_MAX) if (ss := c.execute(
             "SELECT id, set_no, serial, status, dis_soc, dis_by, dis_at, dis_scanned FROM ship_sets WHERE id=?",
             (u["set_id"],)).fetchone()) else None,
+        "batch": batch_brief(c, u["batch_id"]),
         "steps": checklist(c, u),
         "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
     })
@@ -1277,17 +1369,21 @@ def analysis():
     c = db()
     days = request.args.get("days", "")
     since = (dt.datetime.now() - dt.timedelta(days=int(days) - 1)).strftime("%Y-%m-%d") if days.isdigit() and int(days) > 0 else ""
+    bid = view_batch_id(c)
+    ba = (bid,) if bid else ()
+    fb = "AND unit_id IN (SELECT id FROM units WHERE batch_id=?)" if bid else ""
+    ub = "AND u.batch_id=?" if bid else ""
     out = []
     for p in c.execute("SELECT code, name FROM products ORDER BY sort").fetchall():
         steps = []
         for s in c.execute("SELECT id, name, active FROM steps WHERE product=? ORDER BY sort, id", (p["code"],)):
-            f = c.execute("""SELECT COUNT(*) n, COUNT(DISTINCT unit_id) u FROM fail_events WHERE step_id=? AND at >= ?""",
-                          (s["id"], since)).fetchone()
-            still = c.execute("SELECT COUNT(*) FROM records r JOIN units u ON u.id=r.unit_id "
-                              "WHERE r.step_id=? AND r.result='FAIL' AND u.state='active'", (s["id"],)).fetchone()[0]
+            f = c.execute(f"""SELECT COUNT(*) n, COUNT(DISTINCT unit_id) u FROM fail_events WHERE step_id=? AND at >= ? {fb}""",
+                          (s["id"], since, *ba)).fetchone()
+            still = c.execute(f"SELECT COUNT(*) FROM records r JOIN units u ON u.id=r.unit_id "
+                              f"WHERE r.step_id=? AND r.result='FAIL' AND u.state='active' {ub}", (s["id"], *ba)).fetchone()[0]
             if s["active"] or f["n"]:
                 steps.append({"id": s["id"], "name": s["name"], "fails": f["n"], "units": f["u"], "still_failed": still})
-        tested = c.execute("SELECT COUNT(*) FROM units WHERE product=? AND created_at >= ?", (p["code"], since)).fetchone()[0]
+        tested = c.execute(f"SELECT COUNT(*) FROM units u WHERE product=? AND created_at >= ? {ub}", (p["code"], since, *ba)).fetchone()[0]
         out.append({"code": p["code"], "name": p["name"], "units": tested, "steps": steps,
                     "fails": sum(s["fails"] for s in steps)})
     return jsonify({"since": since, "products": out})
@@ -1302,11 +1398,13 @@ def analysis_step(sid):
     s = c.execute("SELECT id, name, product FROM steps WHERE id=?", (sid,)).fetchone()
     if not s:
         raise ApiError("Step not found.", 404)
-    ev = rows(c.execute("""SELECT f.id, f.unit_id, u.serial, u.status, f.value, f.remark, f.worker, f.at,
+    bid = view_batch_id(c)
+    ev = rows(c.execute(f"""SELECT f.id, f.unit_id, u.serial, u.status, f.value, f.remark, f.worker, f.at,
                                   (r.result = 'FAIL') AS still_failed
                            FROM fail_events f JOIN units u ON u.id=f.unit_id
                            LEFT JOIN records r ON r.unit_id=f.unit_id AND r.step_id=f.step_id
-                           WHERE f.step_id=? AND f.at >= ? ORDER BY f.at DESC""", (sid, since)))
+                           WHERE f.step_id=? AND f.at >= ? {"AND u.batch_id=?" if bid else ""} ORDER BY f.at DESC""",
+                        (sid, since, *((bid,) if bid else ()))))
     return jsonify({"step": dict(s), "events": ev})
 
 
@@ -1410,10 +1508,11 @@ def set_detail(c, sid):
     ss = c.execute("SELECT * FROM ship_sets WHERE id=?", (sid,)).fetchone()
     if not ss:
         raise ApiError("Set not found.", 404)
-    units = rows(c.execute("SELECT id, product, serial, status, state FROM units WHERE set_id=? ORDER BY product", (sid,)))
+    units = rows(c.execute("""SELECT id, product, serial, status, state, done_count, total_count, next_step, fail_step
+                              FROM units WHERE set_id=? ORDER BY product""", (sid,)))
     files = rows(c.execute("SELECT id, name, size, mime, uploaded_by, uploaded_at FROM set_files WHERE set_id=? ORDER BY id", (sid,)))
     return {**dict(ss), "units": units, "files": files, "serial_check": set_serial_check(c, sid, units, files),
-            "last_soc": last_test_soc(c, files), "ship_soc_max": SHIP_SOC_MAX}
+            "last_soc": last_test_soc(c, files), "ship_soc_max": SHIP_SOC_MAX, "batch": batch_brief(c, ss["batch_id"])}
 
 
 SHIP_SOC_MAX = float(CONFIG.get("ship_soc_max", 30))  # battery must be discharged to this % (or lower) before shipping
@@ -1488,9 +1587,14 @@ def get_open_set(c, sid):
 @app.get("/api/sets")
 def list_sets():
     c = db()
-    st = request.args.get("status", "")
-    q = "SELECT id FROM ship_sets" + (" WHERE status=?" if st else "") + " ORDER BY id DESC LIMIT 500"
-    return jsonify([set_detail(c, r["id"]) for r in c.execute(q, (st,) if st else ())])
+    where, args = ["1=1"], []
+    if request.args.get("status"):
+        where.append("status=?"); args.append(request.args["status"])
+    bid = view_batch_id(c)
+    if bid:
+        where.append("batch_id=?"); args.append(bid)
+    q = f"SELECT id FROM ship_sets WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT 500"
+    return jsonify([set_detail(c, r["id"]) for r in c.execute(q, args).fetchall()])
 
 
 def clean_set_name(c, name, sid=None):
@@ -1526,8 +1630,9 @@ def create_set():
     while c.execute("SELECT 1 FROM ship_sets WHERE set_no=?", (f"{prefix}{n:02d}",)).fetchone():
         n += 1
     set_no = clean_set_name(c, d.get("name")) or f"{prefix}{n:02d}"
-    cur = c.execute("INSERT INTO ship_sets(set_no, serial, remark, created_by, created_at) VALUES(?,?,?,?,?)",
-                    (set_no, clean_set_serial(c, d.get("serial")), (d.get("remark") or "").strip(), w, now()))
+    cur = c.execute("INSERT INTO ship_sets(set_no, serial, remark, created_by, created_at, batch_id) VALUES(?,?,?,?,?,?)",
+                    (set_no, clean_set_serial(c, d.get("serial")), (d.get("remark") or "").strip(), w, now(),
+                     current_batch(c)["id"]))
     log(c, w, "Set created", set_no)
     changed()
     return jsonify(set_detail(c, cur.lastrowid))
@@ -1589,10 +1694,10 @@ def set_available():
     c = db()
     return jsonify(rows(c.execute(
         """SELECT u.id, u.product, u.serial, u.status, u.completed_at, u.updated_at,
-                  ss.id AS in_set_id, ss.set_no AS in_set_no
-           FROM units u LEFT JOIN ship_sets ss ON ss.id = u.set_id
+                  ss.id AS in_set_id, ss.set_no AS in_set_no, b.name AS batch_name, b.status AS batch_status, u.batch_id
+           FROM units u LEFT JOIN ship_sets ss ON ss.id = u.set_id LEFT JOIN batches b ON b.id = u.batch_id
            WHERE u.product=? AND u.state='active' AND u.status!='Failed'
-           ORDER BY u.set_id IS NOT NULL, u.status='Completed' DESC, COALESCE(u.completed_at, u.updated_at) DESC, u.serial
+           ORDER BY u.set_id IS NOT NULL, b.status='Closed', u.status='Completed' DESC, COALESCE(u.completed_at, u.updated_at) DESC, u.serial
            LIMIT 800""", (request.args.get("product", ""),))))
 
 
@@ -1629,6 +1734,14 @@ def set_add_unit(sid):
     have = c.execute("SELECT serial FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
     if have:
         raise ApiError(f"This set already has a {pname} ({have['serial']}). Remove it first to change it.")
+    if u["batch_id"] != ss["batch_id"]:  # a unit left over from another batch
+        ub = c.execute("SELECT name, status FROM batches WHERE id=?", (u["batch_id"],)).fetchone()
+        if ub and ub["status"] == "Closed":
+            raise ApiError(f"{pname} {u['serial']} belongs to {ub['name']}, which is closed. Open the unit and press "
+                           "'Move to current batch' first.")
+        c.execute("UPDATE units SET batch_id=? WHERE id=?", (ss["batch_id"], u["id"]))
+        log(c, w, "Moved to batch", f"{ub['name'] if ub else '?'} → {ss['batch']['name']} (packed into {ss['set_no']})",
+            u["product"], u["serial"])
     c.execute("UPDATE units SET set_id=?, updated_at=?, updated_by=? WHERE id=?", (sid, now(), w, u["id"]))
     log(c, w, "Packed into set", ss["set_no"], u["product"], u["serial"])
     auto_tick_cycle_test(c, sid, w, unit_ids={u["id"]})
@@ -1678,6 +1791,220 @@ def ship_set(sid):
     log(c, w, "Set shipped", f"{ss['set_no']}, ref {ref}")
     changed()
     return jsonify(set_detail(c, sid))
+
+
+# ---------------------------------------------------------------- production batches
+# Production is not continuous: each run (e.g. 8 sets for one delivery) is a batch. New units and sets go into
+# the current batch. A closed batch is kept forever and can be viewed, but is read-only.
+def batch_brief(c, bid):
+    b = c.execute("SELECT id, name, status FROM batches WHERE id=?", (bid,)).fetchone() if bid else None
+    return dict(b, current=b["id"] == current_batch(c)["id"]) if b else None
+
+
+def batch_list(c):
+    cur = current_batch(c)["id"]
+    out = []
+    for b in c.execute("SELECT * FROM batches ORDER BY id DESC").fetchall():
+        n = c.execute("SELECT COUNT(*) FROM units WHERE batch_id=?", (b["id"],)).fetchone()[0]
+        out.append({**dict(b), "current": b["id"] == cur, "units": n, "sets": set_counts(c, b["id"])})
+    return out
+
+
+def batch_leftovers(c, bid):
+    """What is not finished in a batch: sets still packing, and units not shipped or scrapped
+    (loose, or inside one of those sets)."""
+    sets = [r[0] for r in c.execute("SELECT id FROM ship_sets WHERE batch_id=? AND status='Packing'", (bid,))]
+    units = [r[0] for r in c.execute(
+        """SELECT id FROM units WHERE batch_id=? AND state IN ('active', 'hold')
+           AND (set_id IS NULL OR set_id IN (SELECT id FROM ship_sets WHERE status='Packing'))""", (bid,))]
+    return {"sets": sets, "units": units}
+
+
+def clean_batch(c, d, bid=None):
+    name = " ".join((d.get("name") or "").split())[:60]
+    if not name:
+        raise ApiError("Please enter a name for the batch.")
+    if c.execute("SELECT 1 FROM batches WHERE name=? COLLATE NOCASE AND id IS NOT ?", (name, bid)).fetchone():
+        raise ApiError(f"There is already a batch named '{name}'.")
+    t = str(d.get("target_sets") or "").strip()
+    if t and (not t.isdigit() or int(t) > 100000):
+        raise ApiError("Number of sets must be a whole number.")
+    due = (d.get("due") or "").strip()[:10]
+    if due and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+        raise ApiError("Delivery date must look like 2027-01-31.")
+    return {"name": name, "target_sets": int(t) if t else None, "customer": (d.get("customer") or "").strip()[:80],
+            "due": due, "remark": (d.get("remark") or "").strip()[:300]}
+
+
+def close_batch(c, b, w, move_to=None):
+    left = batch_leftovers(c, b["id"])
+    moved = ""
+    if move_to and (left["sets"] or left["units"]):
+        to = get_batch(c, move_to)
+        for sid in left["sets"]:
+            c.execute("UPDATE ship_sets SET batch_id=? WHERE id=?", (to["id"], sid))
+        for uid in left["units"]:
+            c.execute("UPDATE units SET batch_id=? WHERE id=?", (to["id"], uid))
+        moved = f"; moved {len(left['units'])} unfinished unit(s) and {len(left['sets'])} set(s) to {to['name']}"
+    c.execute("UPDATE batches SET status='Closed', closed_by=?, closed_at=? WHERE id=?", (w, now(), b["id"]))
+    log(c, w, "Batch closed", b["name"] + moved)
+
+
+@app.get("/api/batches")
+def list_batches():
+    c = db()
+    return jsonify([{**b, "leftovers": {k: len(v) for k, v in batch_leftovers(c, b["id"]).items()}} for b in batch_list(c)])
+
+
+@app.post("/api/batches")
+def create_batch():
+    """Start a new batch: it becomes the current one. Optionally close the old current batch, moving what
+    is unfinished in it into the new batch."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    f = clean_batch(c, d)
+    old = current_batch(c)
+    cur = c.execute("""INSERT INTO batches(name, target_sets, customer, due, remark, created_by, created_at)
+                       VALUES(?,?,?,?,?,?,?)""", (*f.values(), w, now()))
+    bid = cur.lastrowid
+    c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(bid),))
+    log(c, w, "Batch started", f["name"] + (f" - {f['target_sets']} sets" if f["target_sets"] else "")
+        + (f" for {f['customer']}" if f["customer"] else "") + (f", due {f['due']}" if f["due"] else ""))
+    if d.get("close_current") and old["status"] == "Open":
+        close_batch(c, old, w, bid if d.get("move_leftovers", True) else None)
+    changed()
+    return jsonify({"ok": True, "id": bid})
+
+
+@app.patch("/api/batches/<int:bid>")
+def edit_batch(bid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    b = get_batch(c, bid)
+    f = clean_batch(c, {**dict(b), **d}, bid)
+    c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=? WHERE id=?", (*f.values(), bid))
+    log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else ""))
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/batches/<int:bid>/close")
+def close_batch_route(bid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    b = get_batch(c, bid)
+    if b["status"] == "Closed":
+        raise ApiError(f"{b['name']} is already closed.")
+    cur = current_batch(c)
+    if cur["id"] == bid:
+        raise ApiError(f"{b['name']} is the current batch. Start the next batch first (it can close this one for you).")
+    close_batch(c, b, w, cur["id"] if d.get("move_leftovers") else None)
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/batches/<int:bid>/reopen")
+def reopen_batch(bid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    b = get_batch(c, bid)
+    if b["status"] != "Closed":
+        raise ApiError(f"{b['name']} is not closed.")
+    c.execute("UPDATE batches SET status='Open', closed_by=NULL, closed_at=NULL WHERE id=?", (bid,))
+    log(c, w, "Batch reopened", b["name"] + (f" ({d['reason']})" if d.get("reason") else ""))
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/batches/<int:bid>/current")
+def make_current_batch(bid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    b = get_batch(c, bid)
+    if b["status"] == "Closed":
+        raise ApiError(f"{b['name']} is closed. Reopen it first.")
+    c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(bid),))
+    log(c, w, "Current batch changed", b["name"])
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/batches/<int:bid>/report")
+def batch_report(bid):
+    """Everything about one batch on one page: sets, units, first-pass yield and where units failed."""
+    c = db()
+    b = get_batch(c, bid)
+    prods = []
+    for p in c.execute("SELECT code, name, in_set FROM products ORDER BY sort").fetchall():
+        st = {r["status"]: r["n"] for r in c.execute(
+            "SELECT status, COUNT(*) n FROM units WHERE product=? AND batch_id=? GROUP BY status", (p["code"], bid))}
+        done = c.execute("SELECT COUNT(*) FROM units WHERE product=? AND batch_id=? AND completed_at IS NOT NULL",
+                         (p["code"], bid)).fetchone()[0]
+        fp = c.execute("""SELECT COUNT(*) FROM units u WHERE product=? AND batch_id=? AND completed_at IS NOT NULL
+                          AND NOT EXISTS (SELECT 1 FROM records r WHERE r.unit_id=u.id AND r.attempts>1)""",
+                       (p["code"], bid)).fetchone()[0]
+        fails = c.execute("""SELECT COUNT(*) FROM fail_events f JOIN units u ON u.id=f.unit_id
+                             WHERE u.product=? AND u.batch_id=?""", (p["code"], bid)).fetchone()[0]
+        prods.append({"code": p["code"], "name": p["name"], "total": sum(st.values()), "counts": st, "fails": fails,
+                      "first_pass_yield": round(100 * fp / done, 1) if done else None})
+    top = rows(c.execute("""SELECT s.id, s.name step, s.product, COUNT(*) n, COUNT(DISTINCT f.unit_id) units
+                            FROM fail_events f JOIN units u ON u.id=f.unit_id JOIN steps s ON s.id=f.step_id
+                            WHERE u.batch_id=? GROUP BY s.id ORDER BY n DESC, s.name LIMIT 6""", (bid,)))
+    sets = rows(c.execute("""SELECT ss.id, ss.set_no, ss.serial, ss.status, ss.ship_ref, ss.shipped_at, ss.dis_soc, ss.dis_at,
+                               (SELECT COUNT(*) FROM set_files f WHERE f.set_id=ss.id AND LOWER(f.name) LIKE '%.csv') AS csv
+                             FROM ship_sets ss WHERE ss.batch_id=? ORDER BY ss.set_no""", (bid,)))
+    span = c.execute("SELECT MIN(created_at), MAX(completed_at) FROM units WHERE batch_id=?", (bid,)).fetchone()
+    last_ship = c.execute("SELECT MAX(shipped_at) FROM ship_sets WHERE batch_id=?", (bid,)).fetchone()[0]
+    return jsonify({"batch": {**dict(b), "current": b["id"] == current_batch(c)["id"]}, "products": prods,
+                    "top_fails": top, "sets": sets, "set_counts": set_counts(c, bid),
+                    "first_unit": span[0], "last_completed": span[1], "last_shipped": last_ship,
+                    "leftovers": {k: len(v) for k, v in batch_leftovers(c, bid).items()}})
+
+
+@app.post("/api/units/<int:uid>/batch")
+def move_unit_batch(uid):
+    """A unit left in an older batch (e.g. not used when that batch closed) is moved into the current batch."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    u = get_unit(c, uid)
+    to = current_batch(c)
+    if u["batch_id"] == to["id"]:
+        raise ApiError(f"{u['serial']} is already in {to['name']}.")
+    if u["state"] in ("shipped", "scrapped"):
+        raise ApiError(f"{u['serial']} is {u['state']} and stays in its batch.")
+    if u["set_id"]:
+        raise ApiError(f"{u['serial']} is packed in a set. Move or unpack the set instead.")
+    old = c.execute("SELECT name FROM batches WHERE id=?", (u["batch_id"],)).fetchone()
+    c.execute("UPDATE units SET batch_id=?, updated_at=?, updated_by=? WHERE id=?", (to["id"], now(), w, uid))
+    log(c, w, "Moved to batch", f"{old['name'] if old else '?'} → {to['name']}", u["product"], u["serial"])
+    changed()
+    return unit_detail(uid)
+
+
+@app.get("/download/excel/batch/<int:bid>")
+def download_batch_excel(bid):
+    c = db()
+    b = get_batch(c, bid)
+    import tempfile
+    path = os.path.join(tempfile.gettempdir(), f"seakuda_batch_{bid}_{os.urandom(4).hex()}.xlsx")
+    conn = connect()
+    try:
+        excel_export.build(conn, path, now(), batch_id=bid)
+    finally:
+        conn.close()
+    with open(path, "rb") as fh:
+        data = fh.read()
+    os.remove(path)
+    import io
+    safe = re.sub(r"[^\w\- ]+", "", b["name"]).strip().replace(" ", "_") or f"Batch_{bid}"
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=f"Seakuda_{safe}_{today()}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 # ---------------------------------------------------------------- routes: log / excel

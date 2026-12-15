@@ -65,6 +65,17 @@ Every process step has **Attach file**. Any file type is allowed: photos, PDF, E
 ## Cycle test results and SOC chart
 On a set's page, **Attach file** stores files for the whole set (normally the cycle test CSV). **SOC chart** draws the MB_SOC (%) of each attached CSV as its own line (up to 8 at once); switch between *Time from start* (lines on top of each other, to compare runs) and *Clock time*. Rows where no battery was read (empty MB_SN) are left out. Files are kept in `data/attachments/set-<id>/`.
 
+## Batches (production runs)
+Each production run is a **batch** (e.g. "Batch 2 – 8 sets for ACME, delivery 31 Jan"). New units and new sets always go into the **current batch**; workers never choose. Summary, product lists, Sets and Failure analysis show one batch at a time - tap the batch name at the top to look at an older one. Searching a serial number looks in every batch.
+
+- **Start new batch** (Batches page): name, planned sets, customer, delivery date. It can close the old batch at the same time and move what is unfinished (sets still packing, units not shipped) into the new batch.
+- A **closed** batch is read-only but everything stays viewable. **Reopen** it if something must be corrected.
+- Each batch has a **Report** (sets shipped, units, first-pass yield, where units failed) and its own **Excel** download. The main Excel file has a Batch column and a Batches sheet.
+- A unit left over in a closed batch: open it and press **Move to current batch**.
+- Tip: press **Ship** on finished sets (with the DO number) before closing a batch, otherwise they count as unfinished.
+
+On the Sets page each packed product shows how far its own process steps are (Done / 5/8 steps / Failed). A set shows **Ready to ship** only when every product is packed, every step is done and the battery is discharged.
+
 ## Before shipping: battery discharge
 Each set page has a *Before shipping* box: measure the battery %, then **Scan battery QR & confirm** (the QR must be the battery packed in that set) or **Confirm without scanning**. Above 30% is refused (change with `ship_soc_max` in config.json). The last SOC in the set's cycle test file is shown as a hint. A set counts as finished only when all products are packed and this is ticked. The Excel *Sets* sheet has Discharged To / By / At columns. Scanning a packed battery on the main page shows the same check on the battery's page, already counted as scanned: enter the % and confirm.
 

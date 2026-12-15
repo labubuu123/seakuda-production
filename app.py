@@ -828,6 +828,9 @@ def summary():
         out.append({
             "code": code, "name": p["name"], "in_set": p["in_set"],
             "total": sum(counts.values()), "counts": counts, "target": targets.get(code),
+            "burnin": c.execute(f"""SELECT COUNT(*) FROM burnin b JOIN units ON units.id=b.unit_id
+                                    WHERE product=? AND state='active' {ub}""", (code, *ua)).fetchone()[0]
+                      if burn_step(c, code) else None,
             "created_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND created_at LIKE ? {ub}",
                                        (code, t + "%", *ua)).fetchone()[0],
             "completed_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND completed_at LIKE ? {ub}",

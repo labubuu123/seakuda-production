@@ -1177,3 +1177,7 @@ tr[data-act="goHref"]{cursor:pointer}
   .bi-row .btn.ok{grid-area:ok;height:40px;padding:0 12px}
   .bi-row .btn.ghost{grid-area:x;height:40px;width:36px;padding:0;justify-content:center}
 }
+.btn.bi-btn{border-color:#fbd38d;color:#b45309;background:#fffaf2}
+.btn.bi-btn b{background:#f59e0b;color:#fff;border-radius:999px;padding:0 7px;margin-left:6px;font-size:11.5px;line-height:18px}
+.btn.bi-btn:hover{background:#fff1dc}
+.bi-card.flash{box-shadow:0 0 0 4px rgba(245,158,11,.35);transition:box-shadow .3s}

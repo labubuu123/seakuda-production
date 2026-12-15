@@ -276,7 +276,7 @@ function prodCard(p) {
         <span class="n"></span><span class="nm"><span class="t">${esc(s.none_done.names)}: ${s.none_done.both ? 'both not done' : '2 or more not done'}</span></span>
         <div class="bar"><i style="width:${100 * s.none_done.ids.length / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.none_done.ids.length ? '' : 'zero'}">${s.none_done.ids.length}</span></div>` : ''}`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
-    <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
+    <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a>${p.burnin != null ? `<button class="btn sm bi-btn" data-act="goBurnIn" data-p="${p.code}">Burn In list <b>${p.burnin}</b></button>` : ''}<button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
   </div>`;
 }
 // step numbers: steps that run at the same time share a number with a letter (5A, 5B); others 1, 2, 3...
@@ -1759,6 +1759,14 @@ const ACT = {
   drTab: el => { S.drawerTab = el.dataset.t; renderDrawer(); },
   setState: el => setState(el.dataset.state),
   biCam: () => cameraScan({ onCode: t => { const i = $('#biScan'); if (i) { i.value = t; $('#biForm').requestSubmit(); } } }),
+  goBurnIn: async el => {
+    location.hash = '#/product/' + el.dataset.p;
+    for (let i = 0; i < 30; i++) {  // wait for the product page, then bring the Burn In list into view
+      await new Promise(r => setTimeout(r, 100));
+      const c = $('#biList');
+      if (c && c.children.length) { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1200); break; }
+    }
+  },
   burnOff: async (el, e) => {
     e && e.stopPropagation();
     if (!requireWorker()) return;

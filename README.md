@@ -23,6 +23,9 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
 4. **Failed?** The unit turns red. Fix the problem and press **Retest**. The attempt count is kept, and first-pass yield is calculated from it.
 5. Units are shipped by packing them into a **set** (Sets page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
 
+## Burn In list
+A product with a step called "Burn In" (e.g. UPS, Battery) shows a **Burn In list** at the top of its page: every unit that is at Burn In now (failed units are left out). Press **Burn In done** on a row (or tick Burn In on the unit) and the unit leaves the list. If another step runs at the same time (e.g. Cycle Test), the row says it is also not done.
+
 ## Which units did a process step
 On the Summary page, tap any process step (or its "in progress" / "fail" label). A list opens with four tabs: **Done** (who did it and when, with the value), **In progress** (units at this step now), **Failed** and **Not yet**. Tap a unit to open it, or "Go through them" to step through the list.
 

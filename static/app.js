@@ -349,6 +349,7 @@ async function showProduct(code) {
       <div class="sp"></div>
       <a class="btn" href="#/sequences/${code}">${IC.seq}Edit process</a>
       ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}</div>
+    ${burnStep(ps) ? '<div class="card bi-card" id="biList"></div>' : ''}
     <div class="card">
       <div class="toolbar">
         <div class="chips">${['', ...STATUSES].map(s => `<button class="chip ${S.list.status === s ? 'on' : ''}" data-act="filterStatus" data-s="${s}">${s || 'All'} <span class="c">${s ? (ps.counts[s] || 0) : ps.total}</span></button>`).join('')}</div>
@@ -364,6 +365,22 @@ async function showProduct(code) {
   $('#listSort').onchange = e => { S.list.sort = e.target.value; loadUnits(code); };
   let tm; $('#listQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { S.list.q = e.target.value; loadUnits(code); }, 250); };
   loadUnits(code);
+  if (burnStep(ps)) loadBurnIn(code, burnStep(ps));
+}
+// Burn In list: units of this product now at the Burn In step; ticking Burn In takes them off the list
+const burnStep = ps => (ps.steps || []).find(s => s.name.trim().toLowerCase() === 'burn in');
+async function loadBurnIn(code, st) {
+  const units = (await api('/api/units?' + new URLSearchParams({ product: code, step: st.id, sort: 'serial', batch: viewBatchId() || '' })))
+    .filter(u => u.status !== 'Failed');
+  const el = $('#biList'); if (!el) return;
+  S.biQueue = { title: `${prodName(code)} · Burn In list`, ids: units.map(u => u.id) };
+  el.innerHTML = `<div class="bi-h"><span class="bi-ic">🔥</span><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in now · tick Burn In when finished and it leaves the list` : 'No unit is in burn in now'}</span></div></div>
+    ${units.length ? `<div class="bi-list">${units.map(u => {
+      const other = (u.next_step || '').split(' / ').filter(n => n.trim().toLowerCase() !== 'burn in');
+      return `<div class="bi-row" data-act="openUnit" data-id="${u.id}"><span class="mono bi-sn">${serTail(u.serial)}</span>
+        <span class="bi-note small muted">${other.length ? esc(other.join(', ')) + ' also not done' : `${esc(u.done_count)}/${esc(u.total_count)} steps`}</span>
+        ${isCurView() ? `<button class="btn sm ok" data-act="burnDone" data-id="${u.id}" data-s="${st.id}">${IC.check}Burn In done</button>` : ''}</div>`;
+    }).join('')}</div>` : ''}`;
 }
 async function loadUnits(code) {
   const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '', batch: viewBatchId() || '' });
@@ -1724,6 +1741,18 @@ const ACT = {
   filterStatus: el => { S.list.status = el.dataset.s; route(); },
   drTab: el => { S.drawerTab = el.dataset.t; renderDrawer(); },
   setState: el => setState(el.dataset.state),
+  burnDone: async (el, e) => {
+    e && e.stopPropagation();
+    if (!requireWorker()) return;
+    const step = S.summary?.products.flatMap(p => p.steps).find(s => s.id === +el.dataset.s);
+    const meta = await api('/api/steps?product=' + encodeURIComponent(S.lastProduct));
+    const st = meta.find(x => x.id === +el.dataset.s);
+    if (st && st.kind !== 'check') { openUnit(+el.dataset.id); return; }  // needs a value or PASS/FAIL: record it on the unit page
+    el.disabled = true;
+    const d = await api(`/api/units/${el.dataset.id}/steps/${el.dataset.s}`, { method: 'POST', body: { done: true, value: '', remark: '' } });
+    toast(`${d.unit.serial} · ${step ? step.name : 'Burn In'} done`, 'ok');
+    S.summary = null; route();
+  },
   failStep: async el => {
     if (!requireWorker()) return;
     const s = S.unit.steps.find(x => x.step_id === +el.dataset.id);

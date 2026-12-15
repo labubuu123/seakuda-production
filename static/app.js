@@ -894,7 +894,7 @@ async function showShipping() {
 // every packed battery: discharged to 30% for shipping or not yet
 function dischargeList(sets) {
   const all = sets.map(set => ({ set, bat: set.units.find(u => u.product === 'BATTERY') })).filter(r => r.bat);
-  const nDone = all.filter(r => r.set.dis_at).length, nTodo = all.length - nDone, f = S.disF || 'todo';
+  const nDone = all.filter(r => r.set.dis_at).length, nTodo = all.length - nDone, f = S.disF || 'done';
   const max = (sets[0] || {}).ship_soc_max ?? 30, pct = all.length ? Math.round(100 * nDone / all.length) : 0;
   const shown = all.filter(r => f === 'all' || (f === 'done') === !!r.set.dis_at)
     .sort((a, b) => (!!a.set.dis_at - !!b.set.dis_at) || (b.set.dis_at || '').localeCompare(a.set.dis_at || '') || a.set.set_no.localeCompare(b.set.set_no));
@@ -906,7 +906,7 @@ function dischargeList(sets) {
   return `<div class="card dl-sum"><div class="card-b">
       <div class="dl-big"><b>${nDone}</b><span>of ${all.length} batteries discharged to ${max}%</span></div>
       <div class="dl-bar"><i style="width:${pct}%"></i></div>
-      <div class="dl-tools"><div class="seg">${[['todo', 'Not yet', nTodo], ['done', 'Discharged', nDone], ['all', 'All', all.length]].map(([v, l, n]) => `<button class="${f === v ? 'on' : ''}" data-act="disF" data-v="${v}">${l} <span class="muted">${n}</span></button>`).join('')}</div>
+      <div class="dl-tools"><div class="seg">${[['done', 'Discharged', nDone], ['todo', 'Not yet', nTodo], ['all', 'All', all.length]].map(([v, l, n]) => `<button class="${f === v ? 'on' : ''}" data-act="disF" data-v="${v}">${l} <span class="muted">${n}</span></button>`).join('')}</div>
         <div class="search dl-find">${IC.search}<input class="inp" id="dlQ" placeholder="Find battery or set…" autocomplete="off"></div></div>
     </div></div>
     ${shown.length ? `<div class="card dl-list">${shown.map(row).join('')}</div><div class="empty small" id="dlNone" hidden>No battery or set matches.</div>`

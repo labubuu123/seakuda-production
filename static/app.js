@@ -46,7 +46,6 @@ const KIND = {
   text: { label: 'Text', desc: 'e.g. S/N, version' },
 };
 const IC = {
-  timer: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>',
   layers: '<svg class="ic" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
   dash: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   seq: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
@@ -270,7 +269,7 @@ function prodCard(p) {
     </div>
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>at this step</span></div>
     <div class="pipe">${(nos => p.steps.map((s, i) => ({ ...s, stage: nos[i] })))(stepNos(p.steps)).map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="done" title="Click to see which units did this step">
-        <span class="n ${/[A-Z]/.test(s.stage) ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? (s.only_ids ? `<span class="wip" data-act="queueIds" data-ids="${s.only_ids.join(',')}" data-title="${esc(p.name)} · only ${esc(s.name)} left" title="Units with only this step left - click to see them">${s.waiting} in progress</span>` : `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>`) : ''}${s.running ? `<span class="rn ${s.time_up ? 'up' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="run" title="Units with ${esc(s.name)} started - click to see them">${s.running} running${s.time_up ? ` · ${s.time_up} time reached` : ''}</span>` : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
+        <span class="n ${/[A-Z]/.test(s.stage) ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? (s.only_ids ? `<span class="wip" data-act="queueIds" data-ids="${s.only_ids.join(',')}" data-title="${esc(p.name)} · only ${esc(s.name)} left" title="Units with only this step left - click to see them">${s.waiting} in progress</span>` : `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>`) : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>${s.none_done ? `
       <div class="pipe-row pipe-both ${s.none_done.ids.length ? 'here' : ''}" ${s.none_done.ids.length ? `data-act="queueIds" data-ids="${s.none_done.ids.join(',')}" data-title="${esc(p.name)} · ${esc(s.none_done.names)} both not done"` : ''} title="Units that have done neither of these steps yet (not a separate process step)">
@@ -298,39 +297,19 @@ function targetBox(p) {
     <div class="tgt-bar"><i style="width:${Math.min(100, 100 * done / p.target)}%"></i></div></div>`;
 }
 // tap a process step: which units did it (done), failed it, are at it now, or have not reached it yet
-// running steps (e.g. Burn In started): live timer. el.dataset.start = start time in ms, dur = planned minutes
-const durTxt = sec => { const m = Math.max(0, Math.floor(sec / 60)); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; };
-function runTxt(el, short) {
-  const sec = (Date.now() - +el.dataset.start) / 1000, dur = +el.dataset.dur * 60;
-  if (dur && sec >= dur) return short ? `${el.dataset.name || 'Running'} · time reached` : `Time reached (${durTxt(sec)} of ${durTxt(dur)}) - check and record the result`;
-  if (dur) return short ? `${el.dataset.name || 'Running'} running · ${durTxt(dur - sec)} left` : `Running ${durTxt(sec)} of ${durTxt(dur)} · ${durTxt(dur - sec)} left`;
-  return short ? `${el.dataset.name || ''} running · ${durTxt(sec)}`.trim() : `Running ${durTxt(sec)}`;
-}
-function runEl(run, name, short) {  // a live "running" label; ticks every 30 s
-  const start = Date.now() - run.elapsed * 1000, dur = run.duration_min || 0;
-  const up = dur && run.elapsed >= dur * 60;
-  return `<span class="run-t ${up ? 'up' : ''} ${short ? 'short' : ''}" data-start="${start}" data-dur="${dur}" data-name="${esc(name || '')}">${IC.timer}<span>${runTxt({ dataset: { start, dur, name: name || '' } }, short)}</span></span>`;
-}
-setInterval(() => document.querySelectorAll('.run-t').forEach(el => {
-  const sec = (Date.now() - +el.dataset.start) / 1000, dur = +el.dataset.dur * 60;
-  el.classList.toggle('up', !!dur && sec >= dur);
-  el.lastElementChild.textContent = runTxt(el, el.classList.contains('short'));
-}), 30000);
 const STEP_TABS = [['done', 'Done'], ['now', 'In progress'], ['fail', 'Failed'], ['todo', 'Not yet']];
 async function stepUnits(id, tab = 'done') {
   const d = await api(`/api/steps/${id}/units?${bq()}`);
-  const tabs = d.step.timed ? [STEP_TABS[0], ['run', 'Running'], ...STEP_TABS.slice(1)] : STEP_TABS;
   const draw = t => {
-    const list = d[t], title = `${prodName(d.step.product)} · ${d.step.name} · ${tabs.find(x => x[0] === t)[1]}`;
+    const list = d[t], title = `${prodName(d.step.product)} · ${d.step.name} · ${STEP_TABS.find(x => x[0] === t)[1]}`;
     S.anQueue = { title, ids: list.map(u => u.id) };
     const row = u => `<button class="an-ev su-row" data-act="anOpen" data-id="${u.id}">
-        <span class="su-ic ${t}">${t === 'done' ? (u.result === 'N/A' ? '–' : IC.check) : t === 'fail' ? IC.x : t === 'now' ? IC.seq : t === 'run' ? IC.timer : ''}</span>
+        <span class="su-ic ${t}">${t === 'done' ? (u.result === 'N/A' ? '–' : IC.check) : t === 'fail' ? IC.x : t === 'now' ? IC.seq : ''}</span>
         <span class="grow"><span class="sn">${serTail(u.serial)}</span><small>${t === 'done' || t === 'fail'
           ? `${esc(u.done_by || '')} · ${esc(fmtT(u.done_at))}${u.value ? ' · <b>' + esc(u.value) + '</b>' : ''}${u.result === 'N/A' ? ' · not needed' : ''}${u.remark ? ' · “' + esc(u.remark) + '”' : ''}${u.attempts > 1 ? ` · ${u.attempts} tries` : ''}`
-          : t === 'run' ? `${runEl(u.run, '', false)}<br>Started ${esc(fmtT(u.run.started_at))} by ${esc(u.run.started_by || '')}${u.run.place ? ' · <b>' + esc(u.run.place) + '</b>' : ''}`
-          : t === 'now' ? (u.run ? runEl(u.run, '', false) : 'At this step now - not started') : esc(u.status)}</small></span>${pill(u.status)}</button>`;
-    $('#suTabs').innerHTML = tabs.map(([k, l]) => `<button class="${k === t ? 'on' : ''} su-${k}" data-k="${k}">${l} <b>${d[k].length}</b></button>`).join('');
-    $('#suList').innerHTML = list.map(row).join('') || `<div class="empty small">${t === 'done' ? 'No unit has done this step yet' : t === 'now' ? 'No unit is at this step now' : t === 'fail' ? 'No unit failed this step' : t === 'run' ? 'Nothing is running now' : 'Every unit has reached this step'}</div>`;
+          : t === 'now' ? 'At this step now' : esc(u.status)}</small></span>${pill(u.status)}</button>`;
+    $('#suTabs').innerHTML = STEP_TABS.map(([k, l]) => `<button class="${k === t ? 'on' : ''} su-${k}" data-k="${k}">${l} <b>${d[k].length}</b></button>`).join('');
+    $('#suList').innerHTML = list.map(row).join('') || `<div class="empty small">${t === 'done' ? 'No unit has done this step yet' : t === 'now' ? 'No unit is at this step now' : t === 'fail' ? 'No unit failed this step' : 'Every unit has reached this step'}</div>`;
     $('#suGo').hidden = !list.length; $('#suGo').textContent = `Go through them (${list.length})`;
   };
   modal({
@@ -401,7 +380,7 @@ async function loadUnits(code) {
       const col = u.status === 'Failed' ? 'var(--red)' : u.status === 'Completed' || u.status === 'Shipped' ? 'var(--green)' : prod(code).color;
       return `<tr data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}${u.batch_id !== viewBatchId() ? ` <span class="pill bt-tag" title="This unit is in another batch">${esc(u.batch_name || '')}</span>` : ''}</td>
         <td class="c-st">${pill(u.status)}</td><td class="c-prog"><div class="prog"><div class="bar"><i style="width:${pct}%;background:${col}"></i></div><span>${u.done_count}/${u.total_count}</span></div></td>
-        <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>${u.fail_remark || u.fail_value ? `<div class="fail-rmk">${u.fail_value ? `<b>${esc(u.fail_value)}</b>${u.fail_remark ? ' · ' : ''}` : ''}${u.fail_remark ? '“' + esc(u.fail_remark) + '”' : ''}</div>` : ''}` : u.runs ? u.runs.map(r => runEl(r, r.step, true)).join('') + esc((u.next_step || '').split(' / ').filter(n => !u.runs.some(r => r.step === n)).join(' / ')) : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
+        <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>${u.fail_remark || u.fail_value ? `<div class="fail-rmk">${u.fail_value ? `<b>${esc(u.fail_value)}</b>${u.fail_remark ? ' · ' : ''}` : ''}${u.fail_remark ? '“' + esc(u.fail_remark) + '”' : ''}</div>` : ''}` : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
         <td class="small c-upd"><div>${esc(u.updated_by || u.created_by)}</div><div class="faint">${fmtT(u.updated_at || u.created_at)}</div></td></tr>`;
     }).join('')}</tbody></table>`;
 }
@@ -599,11 +578,6 @@ function stepCard(s, i, u, locked) {
       ${locked ? '' : `<button class="btn sm ${s.result === 'FAIL' ? 'pri' : ''}" data-act="retest" data-id="${s.step_id}">${s.result === 'FAIL' ? 'Retest' : 'Redo'}</button>
       <button class="btn sm ghost" data-act="undoStep" data-id="${s.step_id}" title="Un-tick this step">${IC.undo}</button>`}</div>`;
   } else if (!locked && s.applies) {
-    if (s.timed && !s.done) out += s.run
-      ? `<div class="run-box ${s.duration_min && s.run.elapsed >= s.duration_min * 60 ? 'up' : ''}">${runEl({ ...s.run, duration_min: s.duration_min }, '', false)}
-          <span class="by">Started ${fmtT(s.run.started_at)} by <b>${esc(s.run.started_by || '')}</b>${s.run.place ? ` · <b>${esc(s.run.place)}</b>` : ''}</span>
-          <button class="btn sm ghost" type="button" data-act="stopRun" data-id="${s.step_id}">Stop</button></div>`
-      : `<button class="btn run-start" type="button" data-act="startRun" data-id="${s.step_id}">${IC.timer}Start ${esc(s.name)}</button>`;
     if (editing && s.done) {
       const cur = s.result === 'N/A' || (s.kind === 'check' && s.result === 'FAIL') ? '' : s.kind === 'check' ? 'Done' : s.kind === 'passfail' ? '' : `${esc(s.value)}${s.unit ? ' ' + esc(s.unit) : ''}`;
       out += `<div class="prev"><span class="prev-h">Current record</span>${cur ? `<b>${cur}</b>` : ''}${s.result ? `<span class="res ${s.result === 'N/A' ? 'NA' : s.result}">${s.result}</span>` : ''}
@@ -1395,7 +1369,7 @@ async function showSequences(code) {
         <button class="btn pri" data-act="stepForm">${IC.plus}Add step / test</button></div>
       <div class="seq-list">${(nos => steps.map((s, i) => `<div class="seq ${s.active ? '' : 'off'}">
           <div class="num">${nos[i]}</div>
-          <div><div class="nm">${esc(s.name)} <span class="kind">${KIND[s.kind].label}</span>${s.parallel && i ? ' <span class="kind par">⇉ same time as step above</span>' : ''}${s.timed ? ` <span class="kind tm">⏱ running time${s.duration_min ? ' ' + durTxt(s.duration_min * 60) : ''}</span>` : ''}${s.active ? '' : ' <span class="kind">disabled</span>'}</div>
+          <div><div class="nm">${esc(s.name)} <span class="kind">${KIND[s.kind].label}</span>${s.parallel && i ? ' <span class="kind par">⇉ same time as step above</span>' : ''}${s.active ? '' : ' <span class="kind">disabled</span>'}</div>
             <div class="meta">${limitText(s) ? `<span style="color:var(--violet);font-weight:600">${limitText(s)}</span>` : (s.kind === 'number' && s.unit ? `<span>Unit: ${esc(s.unit)}</span>` : '')}
               ${s.instructions ? `<span>${esc(s.instructions)}</span>` : ''}<span class="faint">added by ${esc(s.created_by)}</span></div></div>
           <div class="acts">
@@ -1423,18 +1397,14 @@ function stepForm(id) {
         <div><label class="f">Max limit (optional)</label><input class="inp" id="sfMax" type="number" step="any" value="${s.max ?? ''}"></div>
         <div class="full small muted">With limits, the result is judged PASS/FAIL automatically. Leave empty to just record the value.</div></div>
       <label class="f" style="margin-top:14px">Instructions for the worker (optional)</label><textarea class="inp" id="sfIns" rows="2">${esc(s.instructions)}</textarea>
-      <label class="chk sf-par"><input type="checkbox" id="sfPar" ${s.parallel ? 'checked' : ''}><span><b>Runs at the same time as the step above</b><br><span class="muted small">e.g. Burn In and Cycle Test done in parallel: units count as being at both steps until each is done.</span></span></label>
-      <label class="chk sf-par"><input type="checkbox" id="sfTimed" ${s.timed ? 'checked' : ''}><span><b>Has a start / running time</b><br><span class="muted small">e.g. Burn In: workers press Start, everyone can see which units are running and when the time is reached.</span></span></label>
-      <div id="sfDurW" class="sf-dur"><label class="f">Running time in hours (optional)</label><input class="inp" id="sfDur" type="number" step="any" min="0" inputmode="decimal" placeholder="e.g. 4" value="${s.duration_min ? +(s.duration_min / 60).toFixed(2) : ''}"></div>`,
+      <label class="chk sf-par"><input type="checkbox" id="sfPar" ${s.parallel ? 'checked' : ''}><span><b>Runs at the same time as the step above</b><br><span class="muted small">e.g. Burn In and Cycle Test done in parallel: units count as being at both steps until each is done.</span></span></label>`,
     foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="sfSave">${id ? 'Save changes' : 'Add step'}</button>`,
   });
   const draw = () => { $('#sfKind', m).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === kind)); $('#sfNum', m).style.display = kind === 'number' ? '' : 'none'; };
   $('#sfKind', m).onclick = e => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; draw(); } };
   draw(); $('#sfName', m).focus();
-  const dw = () => { $('#sfDurW', m).style.display = $('#sfTimed', m).checked ? '' : 'none'; };
-  $('#sfTimed', m).onchange = dw; dw();
   $('#sfSave', m).onclick = async () => {
-    const body = { product: S.seqProduct, name: $('#sfName', m).value, kind, unit: $('#sfUnit', m).value, min: $('#sfMin', m).value, max: $('#sfMax', m).value, instructions: $('#sfIns', m).value, parallel: $('#sfPar', m).checked, timed: $('#sfTimed', m).checked, duration_h: $('#sfDur', m).value };
+    const body = { product: S.seqProduct, name: $('#sfName', m).value, kind, unit: $('#sfUnit', m).value, min: $('#sfMin', m).value, max: $('#sfMax', m).value, instructions: $('#sfIns', m).value, parallel: $('#sfPar', m).checked };
     if (id) await api('/api/steps/' + id, { method: 'PATCH', body }); else await api('/api/steps', { method: 'POST', body });
     closeModal(); toast(id ? 'Step updated' : 'Step added'); S.summary = null; showSequences(S.seqProduct);
   };
@@ -1754,22 +1724,6 @@ const ACT = {
   filterStatus: el => { S.list.status = el.dataset.s; route(); },
   drTab: el => { S.drawerTab = el.dataset.t; renderDrawer(); },
   setState: el => setState(el.dataset.state),
-  startRun: async el => {
-    if (!requireWorker()) return;
-    const s = S.unit.steps.find(x => x.step_id === +el.dataset.id);
-    const r = await ask({ title: `Start ${esc(s.name)}`, message: `Saves the start time${s.duration_min ? ` · planned ${durTxt(s.duration_min * 60)}` : ''}. Record the result when it is finished.`, input: { label: 'Where is it? (optional)', placeholder: 'e.g. Rack A, slot 3' }, okText: 'Start' });
-    if (r === null) return;
-    S.unit = await api(`/api/units/${S.unitId}/steps/${s.step_id}/start`, { method: 'POST', body: { place: r } });
-    renderDrawer(); toast(`${s.name} started`, 'ok');
-  },
-  stopRun: async el => {
-    if (!requireWorker()) return;
-    const s = S.unit.steps.find(x => x.step_id === +el.dataset.id);
-    const r = await ask({ title: `Stop ${esc(s.name)}?`, message: 'Use this if it was stopped early or started by mistake. No result is recorded; it can be started again.', input: { label: 'Why was it stopped?', placeholder: 'e.g. power cut, wrong unit' }, okText: 'Stop', danger: true, required: true });
-    if (!r) return;
-    S.unit = await api(`/api/units/${S.unitId}/steps/${s.step_id}/stop`, { method: 'POST', body: { reason: r } });
-    renderDrawer(); toast(`${s.name} stopped`);
-  },
   failStep: async el => {
     if (!requireWorker()) return;
     const s = S.unit.steps.find(x => x.step_id === +el.dataset.id);

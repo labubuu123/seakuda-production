@@ -3,7 +3,7 @@
 Tracks every Battery, UPS, LCD and Cradle unit through its process and test steps. The app is where work is done. The Excel file is generated automatically as the record.
 
 ## Start
-Double-click **`Start Seakuda.bat`**. The app opens in its own window. Keep the black console window open while you work; closing it stops the app.
+Double-click **`Start Seakuda.bat`**. It starts the program without opening a website window - open Seakuda in your browser or on the phones as usual. Keep the black console window open while you work; closing it stops the app.
 
 The first start installs the Python components it needs (Flask, openpyxl, waitress, a barcode reader and HTTPS support). Python 3.10 or newer is needed.
 

@@ -798,7 +798,8 @@ def summary():
                               (s["id"], *ua)).fetchone()[0]
             steps.append({"id": s["id"], "name": s["name"], "waiting": waiting, "parallel": s["parallel"],
                           "done_today": done_today, "fails": fails})
-        # steps that run at the same time: under the last one, the units that have done none of them yet
+        # steps that run at the same time: each unit is counted once - on a step when only that one is left,
+        # or (under the last step) in a note when two or more of them are still not done
         groups = []
         for st in steps:
             if st["parallel"] and groups:
@@ -806,11 +807,16 @@ def summary():
             else:
                 groups.append([st])
         for gr in (g for g in groups if len(g) > 1):
-            cond = " AND ".join(["next_steps LIKE ?"] * len(gr))
-            ids = [r[0] for r in c.execute(
-                f"SELECT id FROM units WHERE product=? AND state='active' AND status!='Failed' AND {cond} {ub}",
-                (code, *[f"%,{x['id']},%" for x in gr], *ua))]
-            gr[-1]["none_done"] = {"names": " / ".join(x["name"] for x in gr), "ids": ids}
+            cond = " OR ".join(["next_steps LIKE ?"] * len(gr))
+            par_units = c.execute(
+                f"SELECT id, next_steps FROM units WHERE product=? AND state='active' AND status!='Failed' AND ({cond}) {ub} ORDER BY serial",
+                (code, *[f"%,{x['id']},%" for x in gr], *ua)).fetchall()
+            left = [(r["id"], [x["id"] for x in gr if f",{x['id']}," in r["next_steps"]]) for r in par_units]
+            for x in gr:
+                x["only_ids"] = [uid for uid, ls in left if ls == [x["id"]]]
+                x["waiting"] = len(x["only_ids"])
+            gr[-1]["none_done"] = {"names": " / ".join(x["name"] for x in gr), "both": len(gr) == 2,
+                                   "ids": [uid for uid, ls in left if len(ls) > 1]}
         # first-pass yield: completed units whose every record needed only 1 attempt
         fp = c.execute(f"""SELECT COUNT(*) FROM units u WHERE product=? AND completed_at IS NOT NULL {ub}
                           AND NOT EXISTS (SELECT 1 FROM records r WHERE r.unit_id=u.id AND r.attempts>1)""",

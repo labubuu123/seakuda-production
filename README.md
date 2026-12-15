@@ -120,4 +120,4 @@ Only the program is on GitHub. The `data` folder (database, Excel, backups) and 
 You can also put the Excel file on a shared folder with `"excel_path": "S:\\QA\\Seakuda_Production_Records.xlsx"`.
 
 ## Logo
-`static/logo.svg` is a redrawn copy of the Seakuda logo. To use the official file, replace it with your own SVG of the same name.
+`static/logo-full.png` (full logo) and `static/favicon.png` (browser tab icon) are the Seakuda company logo. To change the logo, replace these files with new ones of the same names.

@@ -567,7 +567,7 @@ def changed():
 # ---------------------------------------------------------------- company password
 # One shared password protects the whole app (needed once it is reachable from the internet).
 # Each device logs in once and stays logged in for 180 days. Changing the password logs everyone out.
-OPEN_PATHS = {"/login", "/api/login", "/static/logo.svg"}
+OPEN_PATHS = {"/login", "/api/login", "/static/logo-full.png", "/static/favicon.png"}
 _fails = {}  # ip -> (count, first_fail_time): slows down password guessing
 
 

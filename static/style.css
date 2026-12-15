@@ -1135,3 +1135,11 @@ tr[data-act="goHref"]{cursor:pointer}
 /* row under steps that run at the same time: units with none of them done (not a process step) */
 .pipe-row.pipe-both{background:#f3f6fd;outline:1px dashed #c3d2f0;outline-offset:-1px}
 .pipe-row.pipe-both:not(.here){cursor:default}
+/* company logo (full wordmark; just the mark when the sidebar is narrow) */
+.brand{flex-direction:column;align-items:stretch;gap:8px}
+.logo{padding:10px 12px;border-radius:12px}
+.logo img.lg-full{width:100%;height:auto;max-height:34px;object-fit:contain;object-position:left center}
+.brand .brand-sub{padding-left:4px;letter-spacing:.02em}
+.m-logo{padding:6px 9px}
+.m-logo img{width:auto;height:18px;max-width:100%}
+.m-name{display:none}

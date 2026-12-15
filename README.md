@@ -23,9 +23,6 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
 4. **Failed?** The unit turns red. Fix the problem and press **Retest**. The attempt count is kept, and first-pass yield is calculated from it.
 5. Units are shipped by packing them into a **set** (Sets page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
 
-## Progress board
-Menu → **Progress board** (on phones: More → Progress board). One table per product: a row for every unit, a column for every process step. ✓ done, ✗ failed, "now" = the step the unit is at, – not needed. Hover / tap-and-hold a cell to see who did it and when; tap a row to open the unit. It shows the batch picked at the top, and the bottom row counts how many units finished each step.
-
 ## Process & Tests page
 A step can be set to **run at the same time as the step above** (tick the box when editing it, e.g. UPS Cycle Test next to Burn In). Both steps then get the same number on the Summary page, and a unit counts as "in progress" at each of them until it is done.
 

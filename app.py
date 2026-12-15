@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS steps(
   name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'check',
   unit TEXT DEFAULT '', min REAL, max REAL, instructions TEXT DEFAULT '',
   sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1,
-  created_by TEXT DEFAULT '', created_at TEXT NOT NULL, parallel INTEGER DEFAULT 0);
+  created_by TEXT DEFAULT '', created_at TEXT NOT NULL, parallel INTEGER DEFAULT 0,
+  timed INTEGER DEFAULT 0, duration_min INTEGER);
 CREATE TABLE IF NOT EXISTS units(
   id INTEGER PRIMARY KEY, product TEXT NOT NULL REFERENCES products(code),
   serial TEXT UNIQUE NOT NULL COLLATE NOCASE, model TEXT DEFAULT '', batch TEXT DEFAULT '',
@@ -148,6 +149,9 @@ CREATE TABLE IF NOT EXISTS records(
   done INTEGER DEFAULT 1, value TEXT DEFAULT '', result TEXT, remark TEXT DEFAULT '',
   attempts INTEGER DEFAULT 1, done_by TEXT, done_at TEXT,
   PRIMARY KEY(unit_id, step_id));
+CREATE TABLE IF NOT EXISTS runs(
+  unit_id INTEGER NOT NULL REFERENCES units(id), step_id INTEGER NOT NULL REFERENCES steps(id),
+  started_by TEXT, started_at TEXT NOT NULL, place TEXT DEFAULT '', PRIMARY KEY(unit_id, step_id));
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, ts TEXT, worker TEXT, product TEXT, serial TEXT, action TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
@@ -206,6 +210,10 @@ def init_db():
     migrate_batches(c)
     if "parallel" not in [r[1] for r in c.execute("PRAGMA table_info(steps)")]:  # step runs at the same time as the one above
         c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    scols = [r[1] for r in c.execute("PRAGMA table_info(steps)")]
+    if "timed" not in scols:  # step has a start / running time (e.g. Burn In)
+        c.execute("ALTER TABLE steps ADD COLUMN timed INTEGER DEFAULT 0")
+        c.execute("ALTER TABLE steps ADD COLUMN duration_min INTEGER")
     if not get_setting(c, "ups_cycle_parallel"):  # once: UPS Burn In and Cycle Test are done together (asked 2026-12-15)
         ups = c.execute("SELECT id, name FROM steps WHERE product='UPS' AND active=1 ORDER BY sort, id").fetchall()
         for a, b in zip(ups, ups[1:]):
@@ -291,10 +299,28 @@ def backfill_fail_events(c):
                   (u["id"], st["id"], "", remark, g["worker"], g["ts"]))
 
 
+def run_info(r, duration_min=None):
+    """A started (running) step: who/when/where, and how many seconds it has been running."""
+    try:
+        el = int((dt.datetime.now() - dt.datetime.strptime(r["started_at"], "%Y-%m-%d %H:%M:%S")).total_seconds())
+    except (TypeError, ValueError):
+        el = 0
+    d = {"started_by": r["started_by"], "started_at": r["started_at"], "place": r["place"] or "", "elapsed": max(el, 0)}
+    if duration_min is not None:
+        d["duration_min"] = duration_min
+    return d
+
+
+def fmt_dur(sec):
+    m = int(sec) // 60
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
 def checklist(conn, u):
     """Steps that belong to this unit, merged with what has been recorded."""
     steps = conn.execute("SELECT * FROM steps WHERE product=? ORDER BY sort, id", (u["product"],)).fetchall()
     recs = {r["step_id"]: r for r in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
+    runs = {r["step_id"]: run_info(r) for r in conn.execute("SELECT * FROM runs WHERE unit_id=?", (u["id"],))}
     files = {}
     for f in conn.execute("SELECT id, step_id, name, size, mime, uploaded_by, uploaded_at FROM attachments WHERE unit_id=? ORDER BY id",
                           (u["id"],)):
@@ -313,6 +339,7 @@ def checklist(conn, u):
         for k in ("value", "result", "remark", "done_by", "done_at", "attempts"):
             it[k] = r[k] if r else None
         it["files"] = files.get(s["id"], [])
+        it["run"] = None if it["done"] else runs.get(s["id"])
         items.append(it)
     return items
 
@@ -796,8 +823,15 @@ def summary():
                                    (s["id"], t + "%", *ua)).fetchone()[0]
             fails = c.execute(f"SELECT COUNT(*) FROM records WHERE step_id=? AND result='FAIL' {rb}",
                               (s["id"], *ua)).fetchone()[0]
-            steps.append({"id": s["id"], "name": s["name"], "waiting": waiting, "parallel": s["parallel"],
-                          "done_today": done_today, "fails": fails})
+            st = {"id": s["id"], "name": s["name"], "waiting": waiting, "parallel": s["parallel"],
+                  "done_today": done_today, "fails": fails}
+            if s["timed"]:
+                rr = c.execute(f"""SELECT r.* FROM runs r JOIN units ON units.id=r.unit_id
+                                   WHERE r.step_id=? AND units.state='active' {ub}""", (s["id"], *ua)).fetchall()
+                el = [run_info(r)["elapsed"] for r in rr]
+                st.update(timed=1, duration_min=s["duration_min"], running=len(rr),
+                          time_up=sum(1 for e in el if s["duration_min"] and e >= s["duration_min"] * 60))
+            steps.append(st)
         # steps that run at the same time: each unit is counted once - on a step when only that one is left,
         # or (under the last step) in a note when two or more of them are still not done
         groups = []
@@ -858,7 +892,7 @@ def set_counts(c, bid=None):
 def step_units(sid):
     """Units of the viewed batch for one step, in four groups: done, failed, at this step now, not yet."""
     c = db()
-    st = c.execute("SELECT id, name, product, parallel FROM steps WHERE id=?", (sid,)).fetchone()
+    st = c.execute("SELECT id, name, product, parallel, timed, duration_min FROM steps WHERE id=?", (sid,)).fetchone()
     if not st:
         raise ApiError("Step not found.", 404)
     bid = view_batch_id(c)
@@ -866,9 +900,13 @@ def step_units(sid):
                    r.result, r.value, r.remark, r.done_by, r.done_at, r.attempts
             FROM units u LEFT JOIN records r ON r.unit_id=u.id AND r.step_id=? AND r.done=1
             WHERE u.product=? {"AND u.batch_id=?" if bid else ""} ORDER BY COALESCE(r.done_at, '') DESC, u.serial"""
-    out = {"done": [], "fail": [], "now": [], "todo": []}
+    out = {"done": [], "fail": [], "now": [], "todo": [], "run": []}
+    runs = {r["unit_id"]: run_info(r, st["duration_min"]) for r in c.execute("SELECT * FROM runs WHERE step_id=?", (sid,))}
     for r in c.execute(q, (sid, st["product"], *((bid,) if bid else ()))).fetchall():
         d = dict(r)
+        if not r["done_at"] and r["id"] in runs and r["state"] == "active":
+            d["run"] = runs[r["id"]]
+            out["run"].append(d)
         if r["done_at"]:
             out["fail" if r["result"] == "FAIL" else "done"].append(d)
         elif r["state"] == "scrapped" or r["completed_at"]:  # scrapped, or finished before this step existed
@@ -879,6 +917,7 @@ def step_units(sid):
             out["todo"].append(d)
     for k in ("now", "todo"):
         out[k].sort(key=lambda x: x["serial"])
+    out["run"].sort(key=lambda x: -x["run"]["elapsed"])
     return jsonify({"step": dict(st), **out})
 
 
@@ -913,7 +952,14 @@ def list_units():
                      AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_value"""
     fail_cols += ", (SELECT name FROM batches b WHERE b.id=units.batch_id) AS batch_name"
     sql = f"SELECT *{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
-    return jsonify(rows(c.execute(sql, args)))
+    out = rows(c.execute(sql, args))
+    if out:  # running steps (e.g. Burn In started) for these units
+        byid = {u["id"]: u for u in out}
+        for r in c.execute("""SELECT r.*, s.name, s.duration_min FROM runs r JOIN steps s ON s.id=r.step_id
+                              WHERE s.timed=1 AND r.unit_id IN (SELECT id FROM units WHERE """ + " AND ".join(where) + ")", args):
+            if r["unit_id"] in byid:
+                byid[r["unit_id"]].setdefault("runs", []).append({"step": r["name"], **run_info(r, r["duration_min"])})
+    return jsonify(out)
 
 
 @app.post("/api/units")
@@ -1080,8 +1126,55 @@ def record_step(uid, sid):
         shown = (f"{value} {s['unit'] or ''}".strip() if value else "done") + (f" -> {result}" if result else "")
         log(c, w, "Retest" if prev else "Step done", f"{s['name']}: {shown}" + (f" ({remark})" if remark else ""),
             u["product"], u["serial"])
+    if d.get("done", True):  # recorded (done, fail or N/A): it is not running any more
+        c.execute("DELETE FROM runs WHERE unit_id=? AND step_id=?", (uid, sid))
     c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
     refresh_unit(c, uid)
+    changed()
+    return unit_detail(uid)
+
+
+@app.post("/api/units/<int:uid>/steps/<int:sid>/start")
+def start_step(uid, sid):
+    """Start a step that has a running time (e.g. Burn In): saves who started it, when, and where."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    u = get_unit(c, uid)
+    if u["state"] != "active":
+        raise ApiError(f"This unit is {u['state']} - it cannot be started.")
+    s = c.execute("SELECT * FROM steps WHERE id=? AND product=?", (sid, u["product"])).fetchone()
+    if not s or not s["timed"]:
+        raise ApiError("This step has no start / running time.")
+    if c.execute("SELECT 1 FROM records WHERE unit_id=? AND step_id=? AND done=1", (uid, sid)).fetchone():
+        raise ApiError(f"{s['name']} is already recorded for this unit.")
+    if c.execute("SELECT 1 FROM runs WHERE unit_id=? AND step_id=?", (uid, sid)).fetchone():
+        raise ApiError(f"{s['name']} is already running for this unit.")
+    place = (d.get("place") or "").strip()[:60]
+    c.execute("INSERT INTO runs(unit_id, step_id, started_by, started_at, place) VALUES(?,?,?,?,?)", (uid, sid, w, now(), place))
+    log(c, w, "Step started", s["name"] + (f" at {place}" if place else ""), u["product"], u["serial"])
+    c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
+    changed()
+    return unit_detail(uid)
+
+
+@app.post("/api/units/<int:uid>/steps/<int:sid>/stop")
+def stop_step(uid, sid):
+    """Stop a running step without recording a result (stopped early / started by mistake). A reason is required."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    u = get_unit(c, uid)
+    s = c.execute("SELECT * FROM steps WHERE id=? AND product=?", (sid, u["product"])).fetchone()
+    r = c.execute("SELECT * FROM runs WHERE unit_id=? AND step_id=?", (uid, sid)).fetchone()
+    if not s or not r:
+        raise ApiError("This step is not running.")
+    reason = (d.get("reason") or "").strip()
+    if not reason:
+        raise ApiError("Please write why it was stopped.")
+    c.execute("DELETE FROM runs WHERE unit_id=? AND step_id=?", (uid, sid))
+    log(c, w, "Step stopped", f"{s['name']} after {fmt_dur(run_info(r)['elapsed'])}: {reason}", u["product"], u["serial"])
+    c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
     changed()
     return unit_detail(uid)
 
@@ -1113,8 +1206,20 @@ def clean_step(d):
     lo, hi = (num(d.get("min")), num(d.get("max"))) if kind == "number" else (None, None)
     if lo is not None and hi is not None and lo > hi:
         raise ApiError("Min limit is bigger than max limit.")
+    timed = 1 if d.get("timed") else 0
+    dur = None
+    if timed and d.get("duration_h") not in (None, ""):
+        try:
+            dur = round(float(d["duration_h"]) * 60)
+        except (TypeError, ValueError):
+            raise ApiError("Running time must be a number of hours, e.g. 4 or 1.5.")
+        if dur <= 0 or dur > 24 * 60 * 14:
+            raise ApiError("Running time must be between 0 and 336 hours.")
+    elif timed and d.get("duration_h") is None:
+        dur = d.get("duration_min")
     return {"name": name, "kind": kind, "unit": (d.get("unit") or "").strip() if kind == "number" else "",
-            "min": lo, "max": hi, "instructions": (d.get("instructions") or "").strip(), "parallel": 1 if d.get("parallel") else 0}
+            "min": lo, "max": hi, "instructions": (d.get("instructions") or "").strip(), "parallel": 1 if d.get("parallel") else 0,
+            "timed": timed, "duration_min": dur}
 
 
 @app.post("/api/steps")
@@ -1127,9 +1232,10 @@ def add_step():
         raise ApiError("Unknown product.")
     s = clean_step(d)
     sort = c.execute("SELECT COALESCE(MAX(sort),0)+10 FROM steps WHERE product=?", (product,)).fetchone()[0]
-    c.execute("""INSERT INTO steps(product, name, kind, unit, min, max, instructions, sort, created_by, created_at, parallel)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-              (product, s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sort, w, now(), s["parallel"]))
+    c.execute("""INSERT INTO steps(product, name, kind, unit, min, max, instructions, sort, created_by, created_at, parallel,
+                                   timed, duration_min) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              (product, s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sort, w, now(), s["parallel"],
+               s["timed"], s["duration_min"]))
     log(c, w, "Sequence: step added", f"{s['name']} ({s['kind']})", product)
     refresh_product(c, product)
     auto_tick_new_cycle_steps(c, w, {c.execute("SELECT MAX(id) FROM steps WHERE product=?", (product,)).fetchone()[0]})
@@ -1150,12 +1256,17 @@ def edit_step(sid):
         log(c, w, "Sequence: step " + ("enabled" if d["active"] else "disabled"), old["name"], old["product"])
     else:
         s = clean_step({**dict(old), **d})
-        c.execute("UPDATE steps SET name=?, kind=?, unit=?, min=?, max=?, instructions=?, parallel=? WHERE id=?",
-                  (s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], s["parallel"], sid))
+        c.execute("""UPDATE steps SET name=?, kind=?, unit=?, min=?, max=?, instructions=?, parallel=?, timed=?, duration_min=?
+                     WHERE id=?""", (s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], s["parallel"],
+                                     s["timed"], s["duration_min"], sid))
+        if not s["timed"] and old["timed"]:
+            c.execute("DELETE FROM runs WHERE step_id=?", (sid,))
         log(c, w, "Sequence: step edited",
             f"{old['name']} -> {s['name']} ({s['kind']} {s['min']}..{s['max']} {s['unit']})"
             + (f"; {'runs at the same time as the step above' if s['parallel'] else 'runs after the step above'}"
-               if s["parallel"] != (old["parallel"] or 0) else ""), old["product"])
+               if s["parallel"] != (old["parallel"] or 0) else "")
+            + (f"; start / running time {'on' + (' (' + fmt_dur(s['duration_min'] * 60) + ')' if s['duration_min'] else '') if s['timed'] else 'off'}"
+               if (s["timed"], s["duration_min"]) != (old["timed"] or 0, old["duration_min"]) else ""), old["product"])
     refresh_product(c, old["product"])
     auto_tick_new_cycle_steps(c, w, {sid})  # e.g. renamed to "Cycle Test" or enabled again
     changed()

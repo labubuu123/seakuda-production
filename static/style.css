@@ -1143,3 +1143,23 @@ tr[data-act="goHref"]{cursor:pointer}
 .m-logo{padding:6px 9px}
 .m-logo img{width:auto;height:18px;max-width:100%}
 .m-name{display:none}
+/* steps with a start / running time (e.g. Burn In) */
+.run-t{display:inline-flex;align-items:center;gap:5px;font-weight:600;color:#b45309}
+.run-t .ic{width:14px;height:14px;flex:none}
+.run-t.up{color:#15803d}
+.run-t.short{font-size:12.5px;background:#fff4e5;border:1px solid #fbd38d;border-radius:999px;padding:2px 9px;margin:1px 4px 1px 0;white-space:nowrap}
+.run-t.short.up{background:#e8f8ee;border-color:#9fdfb6}
+.run-box{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;background:#fff7ed;border:1.5px solid #fbd38d;border-radius:10px;padding:9px 12px;margin:8px 0 6px}
+.run-box.up{background:#ecfdf3;border-color:#9fdfb6}
+.run-box .by{font-size:12.5px;color:var(--ink2);flex:1;min-width:180px}
+.btn.run-start{background:#f59e0b;border-color:#f59e0b;color:#fff;margin:8px 0 6px}
+.btn.run-start:hover{background:#d97706}
+.btn.run-start .ic{width:16px;height:16px}
+.pipe-row .rn{font-size:11.5px;font-weight:700;color:#b45309;background:#fff4e5;border-radius:999px;padding:2px 8px;cursor:pointer;white-space:nowrap}
+.pipe-row .rn.up{color:#15803d;background:#e8f8ee}
+.su-ic.run{background:#fff4e5;color:#b45309}
+.su-tabs:has(.su-run){grid-template-columns:repeat(5,1fr)}
+.su-tabs .su-run.on{background:#fff4e5;border-color:#f59e0b;color:#b45309}
+.kind.tm{color:#b45309;border-color:#fbd38d}
+.sf-dur{margin:8px 0 0 30px;max-width:220px}
+.pipe-row .nm .tags{flex:0 1 auto;flex-wrap:wrap;row-gap:3px;min-width:0}

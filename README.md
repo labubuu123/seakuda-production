@@ -23,6 +23,11 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
 4. **Failed?** The unit turns red. Fix the problem and press **Retest**. The attempt count is kept, and first-pass yield is calculated from it.
 5. Units are shipped by packing them into a **set** (Sets page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
 
+## Steps with a running time (e.g. Burn In)
+In Process & Tests, edit a step and tick **"Has a start / running time"**, with the running time in hours (optional). On the unit page the step then has a **Start** button: it saves who started it, when, and where (e.g. "Rack A, slot 3"). While it runs, a timer shows how long it has been running and how much time is left; when the time is reached it turns green. Record the result as usual (Mark as done / Fail) - that ends the run. **Stop** ends it without a result (a reason is required).
+
+Where to see running units: the Summary pipeline ("2 running · 1 time reached" - tap it for the list with place and time left), and the "Next step" column of the product list.
+
 ## Which units did a process step
 On the Summary page, tap any process step (or its "in progress" / "fail" label). A list opens with four tabs: **Done** (who did it and when, with the value), **In progress** (units at this step now), **Failed** and **Not yet**. Tap a unit to open it, or "Go through them" to step through the list.
 

@@ -1184,3 +1184,5 @@ tr[data-act="goHref"]{cursor:pointer}
 #listStep{max-width:230px}
 #listStep.on{border-color:var(--blue);background:#eef4ff;color:#1d4ed8;font-weight:600}
 @media (max-width:700px){#listStep{max-width:none}}
+.card.dc{margin-bottom:14px}
+.card.dc+.slot-grid,.banner+.slot-grid{margin-top:14px}

@@ -211,7 +211,7 @@ def init_db():
         for a, b in zip(ups, ups[1:]):
             if a["name"].strip().lower() == "burn in" and b["name"].strip().lower() == "cycle test":
                 c.execute("UPDATE steps SET parallel=1 WHERE id=?", (b["id"],))
-                log(c, "System", "Sequence: step edited", "Cycle Test runs at the same time as Burn In", "UPS")
+                log(c, "JJ", "Sequence: step edited", "Cycle Test runs at the same time as Burn In", "UPS")
                 refresh_product(c, "UPS")
         c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('ups_cycle_parallel', ?)", (now(),))
     if "next_steps" not in [r[1] for r in c.execute("PRAGMA table_info(units)")]:  # every step a unit is now at: ",13,16,"

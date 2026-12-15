@@ -134,13 +134,13 @@ CREATE TABLE IF NOT EXISTS steps(
   name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'check',
   unit TEXT DEFAULT '', min REAL, max REAL, instructions TEXT DEFAULT '',
   sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1,
-  created_by TEXT DEFAULT '', created_at TEXT NOT NULL);
+  created_by TEXT DEFAULT '', created_at TEXT NOT NULL, parallel INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS units(
   id INTEGER PRIMARY KEY, product TEXT NOT NULL REFERENCES products(code),
   serial TEXT UNIQUE NOT NULL COLLATE NOCASE, model TEXT DEFAULT '', batch TEXT DEFAULT '',
   remark TEXT DEFAULT '', state TEXT DEFAULT 'active', ship_ref TEXT DEFAULT '',
   status TEXT DEFAULT 'New', done_count INTEGER DEFAULT 0, total_count INTEGER DEFAULT 0,
-  next_step_id INTEGER, next_step TEXT DEFAULT '',
+  next_step_id INTEGER, next_step TEXT DEFAULT '', next_steps TEXT DEFAULT '',
   created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT, updated_by TEXT,
   completed_at TEXT, shipped_at TEXT);
 CREATE TABLE IF NOT EXISTS records(
@@ -172,7 +172,7 @@ CREATE INDEX IF NOT EXISTS ix_log_ts ON log(ts);
 CREATE TABLE IF NOT EXISTS batches(
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE, target_sets INTEGER,
   customer TEXT DEFAULT '', due TEXT DEFAULT '', remark TEXT DEFAULT '', status TEXT DEFAULT 'Open',
-  created_by TEXT, created_at TEXT NOT NULL, closed_by TEXT, closed_at TEXT);
+  created_by TEXT, created_at TEXT NOT NULL, closed_by TEXT, closed_at TEXT, targets TEXT DEFAULT '');
 """
 
 
@@ -204,6 +204,14 @@ def init_db():
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
         backfill_fail_events(c)
     migrate_batches(c)
+    if "parallel" not in [r[1] for r in c.execute("PRAGMA table_info(steps)")]:  # step runs at the same time as the one above
+        c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    if "next_steps" not in [r[1] for r in c.execute("PRAGMA table_info(units)")]:  # every step a unit is now at: ",13,16,"
+        c.execute("ALTER TABLE units ADD COLUMN next_steps TEXT DEFAULT ''")
+        for r in c.execute("SELECT id FROM units").fetchall():
+            refresh_unit(c, r["id"])
+    if "targets" not in [r[1] for r in c.execute("PRAGMA table_info(batches)")]:  # units to make per product: {"UPS": 10}
+        c.execute("ALTER TABLE batches ADD COLUMN targets TEXT DEFAULT ''")
     c.commit()
     c.close()
 
@@ -307,7 +315,16 @@ def refresh_unit(conn, unit_id):
     req = [i for i in items if i["applies"]]
     done = sum(1 for i in req if i["done"])
     failed = any(i["done"] and i["result"] == "FAIL" for i in req)
-    nxt = next((i for i in req if not i["done"]), None)
+    # steps marked "parallel" run at the same time as the step above: together they form one stage, and a
+    # unit is at every step of its current stage that is not done yet
+    stages = []
+    for i in req:
+        if i.get("parallel") and stages:
+            stages[-1].append(i)
+        else:
+            stages.append([i])
+    todo = next(([i for i in st if not i["done"]] for st in stages if any(not i["done"] for i in st)), [])
+    nxt = todo[0] if todo else None
     fail_at = next((i["name"] for i in req if i["done"] and i["result"] == "FAIL"), "")
     complete = bool(req) and done == len(req) and not failed
 
@@ -336,10 +353,10 @@ def refresh_unit(conn, unit_id):
         status = "In Progress"
 
     conn.execute(
-        """UPDATE units SET status=?, done_count=?, total_count=?, next_step_id=?, next_step=?,
+        """UPDATE units SET status=?, done_count=?, total_count=?, next_step_id=?, next_step=?, next_steps=?,
            fail_step=?, completed_at=? WHERE id=?""",
-        (status, done, len(req), nxt["step_id"] if nxt else None, nxt["name"] if nxt else "",
-         fail_at, completed_at, unit_id),
+        (status, done, len(req), nxt["step_id"] if nxt else None, " + ".join(i["name"] for i in todo),
+         ("," + ",".join(str(i["step_id"]) for i in todo) + ",") if todo else "", fail_at, completed_at, unit_id),
     )
 
 
@@ -756,6 +773,8 @@ def summary():
     ub, ua = ("AND batch_id=?", (bid,)) if bid else ("", ())  # units filter
     rb = "AND unit_id IN (SELECT id FROM units WHERE batch_id=?)" if bid else ""  # records filter
     out = []
+    tb = c.execute("SELECT targets FROM batches WHERE id=?", (bid,)).fetchone() if bid else None
+    targets = json.loads(tb["targets"]) if tb and tb["targets"] else {}
     for p in c.execute("SELECT * FROM products ORDER BY sort").fetchall():
         code = p["code"]
         counts = {r["status"]: r["n"] for r in
@@ -763,13 +782,13 @@ def summary():
         steps = []
         for s in c.execute("SELECT * FROM steps WHERE product=? AND active=1 ORDER BY sort, id", (code,)):
             waiting = c.execute(
-                f"SELECT COUNT(*) FROM units WHERE next_step_id=? AND state='active' AND status!='Failed' {ub}",
-                (s["id"], *ua)).fetchone()[0]
+                f"SELECT COUNT(*) FROM units WHERE next_steps LIKE ? AND state='active' AND status!='Failed' {ub}",
+                (f"%,{s['id']},%", *ua)).fetchone()[0]
             done_today = c.execute(f"SELECT COUNT(*) FROM records WHERE step_id=? AND done_at LIKE ? {rb}",
                                    (s["id"], t + "%", *ua)).fetchone()[0]
             fails = c.execute(f"SELECT COUNT(*) FROM records WHERE step_id=? AND result='FAIL' {rb}",
                               (s["id"], *ua)).fetchone()[0]
-            steps.append({"id": s["id"], "name": s["name"], "waiting": waiting,
+            steps.append({"id": s["id"], "name": s["name"], "waiting": waiting, "parallel": s["parallel"],
                           "done_today": done_today, "fails": fails})
         # first-pass yield: completed units whose every record needed only 1 attempt
         fp = c.execute(f"""SELECT COUNT(*) FROM units u WHERE product=? AND completed_at IS NOT NULL {ub}
@@ -779,7 +798,7 @@ def summary():
                                    (code, *ua)).fetchone()[0]
         out.append({
             "code": code, "name": p["name"], "in_set": p["in_set"],
-            "total": sum(counts.values()), "counts": counts,
+            "total": sum(counts.values()), "counts": counts, "target": targets.get(code),
             "created_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND created_at LIKE ? {ub}",
                                        (code, t + "%", *ua)).fetchone()[0],
             "completed_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND completed_at LIKE ? {ub}",
@@ -823,7 +842,7 @@ def list_units():
         q = f"%{request.args['q']}%"
         where.append("(serial LIKE ? OR remark LIKE ?)"); args += [q] * 2
     if request.args.get("step"):
-        where.append("next_step_id=?"); args.append(request.args["step"])
+        where.append("next_steps LIKE ?"); args.append(f"%,{request.args['step']},%")
     if request.args.get("failed_at"):  # units with a FAIL result on this step
         where.append("id IN (SELECT unit_id FROM records WHERE step_id=? AND result='FAIL')"); args.append(request.args["failed_at"])
     bid = None if request.args.get("q") else view_batch_id(c)  # a search looks in every batch
@@ -1039,7 +1058,7 @@ def clean_step(d):
     if lo is not None and hi is not None and lo > hi:
         raise ApiError("Min limit is bigger than max limit.")
     return {"name": name, "kind": kind, "unit": (d.get("unit") or "").strip() if kind == "number" else "",
-            "min": lo, "max": hi, "instructions": (d.get("instructions") or "").strip()}
+            "min": lo, "max": hi, "instructions": (d.get("instructions") or "").strip(), "parallel": 1 if d.get("parallel") else 0}
 
 
 @app.post("/api/steps")
@@ -1052,9 +1071,9 @@ def add_step():
         raise ApiError("Unknown product.")
     s = clean_step(d)
     sort = c.execute("SELECT COALESCE(MAX(sort),0)+10 FROM steps WHERE product=?", (product,)).fetchone()[0]
-    c.execute("""INSERT INTO steps(product, name, kind, unit, min, max, instructions, sort, created_by, created_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?)""",
-              (product, s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sort, w, now()))
+    c.execute("""INSERT INTO steps(product, name, kind, unit, min, max, instructions, sort, created_by, created_at, parallel)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+              (product, s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sort, w, now(), s["parallel"]))
     log(c, w, "Sequence: step added", f"{s['name']} ({s['kind']})", product)
     refresh_product(c, product)
     changed()
@@ -1074,10 +1093,12 @@ def edit_step(sid):
         log(c, w, "Sequence: step " + ("enabled" if d["active"] else "disabled"), old["name"], old["product"])
     else:
         s = clean_step({**dict(old), **d})
-        c.execute("UPDATE steps SET name=?, kind=?, unit=?, min=?, max=?, instructions=? WHERE id=?",
-                  (s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sid))
+        c.execute("UPDATE steps SET name=?, kind=?, unit=?, min=?, max=?, instructions=?, parallel=? WHERE id=?",
+                  (s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], s["parallel"], sid))
         log(c, w, "Sequence: step edited",
-            f"{old['name']} -> {s['name']} ({s['kind']} {s['min']}..{s['max']} {s['unit']})", old["product"])
+            f"{old['name']} -> {s['name']} ({s['kind']} {s['min']}..{s['max']} {s['unit']})"
+            + (f"; {'runs at the same time as the step above' if s['parallel'] else 'runs after the step above'}"
+               if s["parallel"] != (old["parallel"] or 0) else ""), old["product"])
     refresh_product(c, old["product"])
     changed()
     return jsonify({"ok": True})
@@ -1832,8 +1853,20 @@ def clean_batch(c, d, bid=None):
     due = (d.get("due") or "").strip()[:10]
     if due and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
         raise ApiError("Delivery date must look like 2027-01-31.")
+    targets = d.get("targets") or {}
+    if isinstance(targets, str):  # as stored in the database
+        targets = json.loads(targets or "{}")
+    codes = {r[0] for r in c.execute("SELECT code FROM products")}
+    clean = {}
+    for code, v in targets.items():
+        v = str(v if v is not None else "").strip()
+        if code in codes and v:
+            if not v.isdigit() or int(v) > 100000:
+                raise ApiError("Target units must be whole numbers.")
+            if int(v):
+                clean[code] = int(v)
     return {"name": name, "target_sets": int(t) if t else None, "customer": (d.get("customer") or "").strip()[:80],
-            "due": due, "remark": (d.get("remark") or "").strip()[:300]}
+            "due": due, "remark": (d.get("remark") or "").strip()[:300], "targets": json.dumps(clean) if clean else ""}
 
 
 def close_batch(c, b, w, move_to=None):
@@ -1865,8 +1898,8 @@ def create_batch():
     c = db()
     f = clean_batch(c, d)
     old = current_batch(c)
-    cur = c.execute("""INSERT INTO batches(name, target_sets, customer, due, remark, created_by, created_at)
-                       VALUES(?,?,?,?,?,?,?)""", (*f.values(), w, now()))
+    cur = c.execute("""INSERT INTO batches(name, target_sets, customer, due, remark, targets, created_by, created_at)
+                       VALUES(?,?,?,?,?,?,?,?)""", (*f.values(), w, now()))
     bid = cur.lastrowid
     c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(bid),))
     log(c, w, "Batch started", f["name"] + (f" - {f['target_sets']} sets" if f["target_sets"] else "")
@@ -1884,7 +1917,7 @@ def edit_batch(bid):
     c = db()
     b = get_batch(c, bid)
     f = clean_batch(c, {**dict(b), **d}, bid)
-    c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=? WHERE id=?", (*f.values(), bid))
+    c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=?, targets=? WHERE id=?", (*f.values(), bid))
     log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else ""))
     changed()
     return jsonify({"ok": True})
@@ -1951,6 +1984,7 @@ def batch_report(bid):
         fails = c.execute("""SELECT COUNT(*) FROM fail_events f JOIN units u ON u.id=f.unit_id
                              WHERE u.product=? AND u.batch_id=?""", (p["code"], bid)).fetchone()[0]
         prods.append({"code": p["code"], "name": p["name"], "total": sum(st.values()), "counts": st, "fails": fails,
+                      "target": (json.loads(b["targets"]) if b["targets"] else {}).get(p["code"]),
                       "first_pass_yield": round(100 * fp / done, 1) if done else None})
     top = rows(c.execute("""SELECT s.id, s.name step, s.product, COUNT(*) n, COUNT(DISTINCT f.unit_id) units
                             FROM fail_events f JOIN units u ON u.id=f.unit_id JOIN steps s ON s.id=f.step_id

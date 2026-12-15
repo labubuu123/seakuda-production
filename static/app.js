@@ -261,18 +261,27 @@ function prodCard(p) {
       <div class="tot"><b>${p.total}</b><span class="small muted">units</span></div></div>
     <div class="bar" style="margin-top:14px;height:10px">${segs || ''}</div>
     <div class="legend">${STATUSES.filter(s => p.counts[s]).map(s => `<span data-act="${s === 'Failed' || s === 'On Hold' ? 'queueFailed' : 'goStatus'}" data-p="${p.code}" data-s="${s}"><i style="background:${ST_COLOR[s]}"></i>${s} <b>${p.counts[s]}</b></span>`).join('') || '<span class="faint">No units yet</span>'}</div>
+    ${p.target ? targetBox(p) : ''}
     <div class="mini-stats">
       <div><b>${p.created_today}</b><span>Started today</span></div>
       <div><b>${p.completed_today}</b><span>Completed today</span></div>
       <div><b>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</b><span>First-pass yield</span></div>
     </div>
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>at this step</span></div>
-    <div class="pipe">${p.steps.map((s, i) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" ${s.fails ? `data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Click to see the units that failed here"` : `data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Click to see units waiting here"`}>
-        <span class="n">${i + 1}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? `<span class="wip" data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Units now at this step (it is their next step) - click to see them">${s.waiting} in progress</span>` : ''}${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
+    <div class="pipe">${(() => { let k = 0; return p.steps.map(s => ({ ...s, stage: s.parallel && k ? k : ++k })); })().map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" ${s.fails ? `data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Click to see the units that failed here"` : `data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Click to see units waiting here"`}>
+        <span class="n ${s.parallel && i ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? `<span class="wip" data-act="goStep" data-p="${p.code}" data-step="${s.id}" title="Units now at this step (it is their next step) - click to see them">${s.waiting} in progress</span>` : ''}${s.fails ? `<span class="f" data-act="queueFailed" data-p="${p.code}" data-stepid="${s.id}" data-step="${esc(s.name)}" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a><button class="btn sm ghost" data-act="newUnits" data-p="${p.code}">${IC.plus}Add units</button></div>
   </div>`;
+}
+// batch target for a product: how many units still need to be completed
+function targetBox(p) {
+  const done = (p.counts.Completed || 0) + (p.counts.Shipped || 0), need = Math.max(0, p.target - done);
+  return `<div class="tgt ${need ? '' : 'ok'}"><div class="tgt-top">
+      <span class="tgt-need">${need ? `<b>${need}</b> more needed` : `${IC.check}<b>Target reached</b>`}</span>
+      <span class="tgt-of"><b>${done}</b> of ${p.target} completed</span></div>
+    <div class="tgt-bar"><i style="width:${Math.min(100, 100 * done / p.target)}%"></i></div></div>`;
 }
 // older "Serial mismatch checked" entries were saved as "SET-x: UPS:<tested>><packed>" - show them as a sentence
 const logDetail = l => l.action === 'Serial mismatch checked'
@@ -299,7 +308,7 @@ async function showProduct(code) {
   view().innerHTML = `${batchBar()}
     ${prodSwitch(code)}
     <div class="page-h"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
-      <div><h1>${esc(prodName(code))}</h1><p>${ps.total} units · ${ps.steps.length} process steps · click a unit to update its progress</p></div>
+      <div><h1>${esc(prodName(code))}</h1><p>${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p></div>
       <div class="sp"></div>
       <a class="btn" href="#/sequences/${code}">${IC.seq}Edit process</a>
       ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}</div>
@@ -518,7 +527,7 @@ function stepFiles(s, locked) {
 }
 function stepCard(s, i, u, locked) {
   const editing = S.editing.has(s.step_id);
-  const isNext = u.next_step_id === s.step_id && !locked && !u.fail_step;
+  const isNext = (u.next_steps ? u.next_steps.includes(',' + s.step_id + ',') : u.next_step_id === s.step_id) && !locked && !u.fail_step;
   const cls = ['step', !s.applies ? 'na' : '', s.done && s.result === 'FAIL' ? 'fail' : s.done ? 'done' : '', isNext ? 'next' : ''].join(' ');
   const lim = limitText(s);
   let out = `<div class="${cls}" data-step="${s.step_id}"><div class="num">${s.done ? (s.result === 'FAIL' ? '✕' : s.result === 'N/A' ? '–' : '✓') : i + 1}</div><div>
@@ -1231,6 +1240,7 @@ function batchCard(b) {
     ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.shipped} of ${tgt} planned sets shipped</div>` : ''}
     <div class="small muted bt-dates">Started ${fmtT(b.created_at)}${b.closed_at ? ` · closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}` : ''}</div>
     ${b.status === 'Open' && (left.sets || left.units) ? `<div class="small bt-left">${left.sets} set${left.sets === 1 ? '' : 's'} still packing · ${left.units} unit${left.units === 1 ? '' : 's'} not shipped yet</div>` : ''}
+    ${(t => Object.keys(t).length ? `<div class="small muted">Target: ${Object.entries(t).map(([c, n]) => `${n} ${esc(prodName(c))}`).join(' · ')}</div>` : '')((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })())}
     ${b.remark ? `<div class="small bt-rmk">${esc(b.remark)}</div>` : ''}
     <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a>
       <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit name, customer, date">${IC.edit}</button>
@@ -1241,6 +1251,7 @@ function batchForm(b) { // b = null: start a new batch
   const bs = S.meta.batches || [], cur = bs.find(x => x.current), left = (cur && cur.leftovers) || {};
   let k = bs.length + 1; while (bs.some(x => x.name.toLowerCase() === `batch ${k}`)) k++;
   const v = b || { name: `Batch ${k}` };
+  const tg = (() => { try { return JSON.parse(v.targets || '{}'); } catch (e) { return {}; } })();
   const askClose = !b && cur && cur.status === 'Open';
   const m = modal({
     title: b ? `Edit ${esc(b.name)}` : 'Start new batch', sub: b ? '' : 'From now on, new units and new sets go into this batch.',
@@ -1250,15 +1261,21 @@ function batchForm(b) { // b = null: start a new batch
       <div><label class="f">Delivery date <span class="faint">(optional)</span></label><input class="inp" id="btDue" type="date" value="${esc(v.due || '')}"></div>
       <div class="full"><label class="f">Customer <span class="faint">(optional)</span></label><input class="inp" id="btCus" value="${esc(v.customer || '')}" maxlength="80"></div>
       <div class="full"><label class="f">Remark <span class="faint">(optional)</span></label><input class="inp" id="btRmk" value="${esc(v.remark || '')}" maxlength="300"></div></div>
+      <div class="bt-tg"><div class="bt-tg-h"><b>Target units per product</b> <span class="faint">(optional)</span><span class="grow"></span>
+        <label class="bt-tg-all">Same for all <input class="inp" id="btAll" type="number" inputmode="numeric" min="0" placeholder="e.g. 10"></label></div>
+        <div class="bt-tg-grid">${(S.meta.products || []).map(p => `<label><span><i class="dot" style="background:${prod(p.code).color}"></i>${esc(p.name)}</span><input class="inp bt-tgt" data-p="${p.code}" type="number" inputmode="numeric" min="0" value="${tg[p.code] ?? ''}"></label>`).join('')}</div>
+        <div class="small muted">Shown on the Summary page as “N more needed”.</div></div>
       ${askClose ? `<div class="bt-close">
         <label class="chk"><input type="checkbox" id="btClose" checked><span>Close <b>${esc(cur.name)}</b> now. It becomes read-only, but everything in it can still be viewed.</span></label>
         ${left.sets || left.units ? `<label class="chk" id="btMoveL"><input type="checkbox" id="btMove" checked><span>Move what is unfinished in ${esc(cur.name)} into the new batch: <b>${left.sets}</b> set${left.sets === 1 ? '' : 's'} still packing and <b>${left.units}</b> unit${left.units === 1 ? '' : 's'} not shipped.</span></label>` : ''}</div>` : ''}`,
     foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="btSave">${b ? 'Save' : 'Start batch'}</button>`,
   });
   const c = $('#btClose', m), ml = $('#btMoveL', m);
+  $('#btAll', m).oninput = e => m.querySelectorAll('.bt-tgt').forEach(i => { i.value = e.target.value; });
   if (c && ml) c.onchange = () => { ml.hidden = !c.checked; };
   $('#btSave', m).onclick = async () => {
-    const d = { name: $('#btName', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value };
+    const d = { name: $('#btName', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value,
+      targets: Object.fromEntries([...m.querySelectorAll('.bt-tgt')].map(i => [i.dataset.p, i.value])) };
     if (!d.name.trim()) return $('#btName', m).focus();
     if (!requireWorker()) return;
     if (b) { await api('/api/batches/' + b.id, { method: 'PATCH', body: d }); toast('Batch saved'); }
@@ -1272,7 +1289,7 @@ function batchForm(b) { // b = null: start a new batch
 }
 async function showBatchReport(id) {
   const r = await api(`/api/batches/${id}/report`), b = r.batch, sc = r.set_counts;
-  const P = r.products.filter(p => p.total);
+  const P = r.products.filter(p => p.total || p.target);
   const fails = r.products.reduce((a, p) => a + p.fails, 0), maxF = Math.max(1, ...r.top_fails.map(f => f.n));
   const c = (p, k) => p.counts[k] || 0;
   const kpi = (lab, n, sub) => `<div class="card kpi"><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
@@ -1286,9 +1303,9 @@ async function showBatchReport(id) {
       ${kpi('Units', P.reduce((a, p) => a + p.total, 0), P.map(p => `${p.total} ${esc(p.name)}`).join(' · ') || 'none')}
       ${kpi('Failures', fails, fails ? 'test results that failed (incl. retested)' : 'no test failed')}
     </div>
-    <div class="card"><div class="card-h"><h3>Products</h3></div><div class="tbl-wrap"><table class="t bt-tbl"><thead><tr><th>Product</th><th>Units</th><th>Completed</th><th>Shipped</th><th>In progress</th><th>Failed now</th><th>Scrapped</th><th>First-pass yield</th><th>Failures</th></tr></thead><tbody>
-      ${P.map(p => `<tr><td><span class="row"><i class="dot" style="background:${prod(p.code).color}"></i><b>${esc(p.name)}</b></span></td><td>${p.total}</td><td>${c(p, 'Completed')}</td><td>${c(p, 'Shipped')}</td><td>${c(p, 'New') + c(p, 'In Progress') + c(p, 'On Hold')}</td>
-        <td>${c(p, 'Failed') ? `<b style="color:var(--red)">${c(p, 'Failed')}</b>` : 0}</td><td>${c(p, 'Scrapped')}</td><td>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</td><td>${p.fails}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No units in this batch</td></tr>'}</tbody></table></div></div>
+    <div class="card"><div class="card-h"><h3>Products</h3></div><div class="tbl-wrap"><table class="t bt-tbl"><thead><tr><th>Product</th><th>Target</th><th>Units</th><th>Completed</th><th>Shipped</th><th>In progress</th><th>Failed now</th><th>Scrapped</th><th>First-pass yield</th><th>Failures</th></tr></thead><tbody>
+      ${P.map(p => `<tr><td><span class="row"><i class="dot" style="background:${prod(p.code).color}"></i><b>${esc(p.name)}</b></span></td><td>${p.target ?? '–'}</td><td>${p.total}</td><td>${c(p, 'Completed')}</td><td>${c(p, 'Shipped')}</td><td>${c(p, 'New') + c(p, 'In Progress') + c(p, 'On Hold')}</td>
+        <td>${c(p, 'Failed') ? `<b style="color:var(--red)">${c(p, 'Failed')}</b>` : 0}</td><td>${c(p, 'Scrapped')}</td><td>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</td><td>${p.fails}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No units in this batch</td></tr>'}</tbody></table></div></div>
     <div class="dash-cols bt-cols">
       <div class="card"><div class="card-h"><h3>Where units failed most</h3></div><div class="card-b">
         ${r.top_fails.length ? `<div class="an-bars">${r.top_fails.map(f => `<div class="an-row"><span class="an-name">${esc(f.step)} <span class="faint">· ${esc(prodName(f.product))}</span></span>
@@ -1315,7 +1332,7 @@ async function showSequences(code) {
         <button class="btn pri" data-act="stepForm">${IC.plus}Add step / test</button></div>
       <div class="seq-list">${steps.map((s, i) => `<div class="seq ${s.active ? '' : 'off'}">
           <div class="num">${i + 1}</div>
-          <div><div class="nm">${esc(s.name)} <span class="kind">${KIND[s.kind].label}</span>${s.active ? '' : ' <span class="kind">disabled</span>'}</div>
+          <div><div class="nm">${esc(s.name)} <span class="kind">${KIND[s.kind].label}</span>${s.parallel && i ? ' <span class="kind par">⇉ same time as step above</span>' : ''}${s.active ? '' : ' <span class="kind">disabled</span>'}</div>
             <div class="meta">${limitText(s) ? `<span style="color:var(--violet);font-weight:600">${limitText(s)}</span>` : (s.kind === 'number' && s.unit ? `<span>Unit: ${esc(s.unit)}</span>` : '')}
               ${s.instructions ? `<span>${esc(s.instructions)}</span>` : ''}<span class="faint">added by ${esc(s.created_by)}</span></div></div>
           <div class="acts">
@@ -1342,14 +1359,15 @@ function stepForm(id) {
         <div><label class="f">Min limit (optional)</label><input class="inp" id="sfMin" type="number" step="any" value="${s.min ?? ''}"></div>
         <div><label class="f">Max limit (optional)</label><input class="inp" id="sfMax" type="number" step="any" value="${s.max ?? ''}"></div>
         <div class="full small muted">With limits, the result is judged PASS/FAIL automatically. Leave empty to just record the value.</div></div>
-      <label class="f" style="margin-top:14px">Instructions for the worker (optional)</label><textarea class="inp" id="sfIns" rows="2">${esc(s.instructions)}</textarea>`,
+      <label class="f" style="margin-top:14px">Instructions for the worker (optional)</label><textarea class="inp" id="sfIns" rows="2">${esc(s.instructions)}</textarea>
+      <label class="chk sf-par"><input type="checkbox" id="sfPar" ${s.parallel ? 'checked' : ''}><span><b>Runs at the same time as the step above</b><br><span class="muted small">e.g. Burn In and Cycle Test done in parallel: units count as being at both steps until each is done.</span></span></label>`,
     foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="sfSave">${id ? 'Save changes' : 'Add step'}</button>`,
   });
   const draw = () => { $('#sfKind', m).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === kind)); $('#sfNum', m).style.display = kind === 'number' ? '' : 'none'; };
   $('#sfKind', m).onclick = e => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; draw(); } };
   draw(); $('#sfName', m).focus();
   $('#sfSave', m).onclick = async () => {
-    const body = { product: S.seqProduct, name: $('#sfName', m).value, kind, unit: $('#sfUnit', m).value, min: $('#sfMin', m).value, max: $('#sfMax', m).value, instructions: $('#sfIns', m).value };
+    const body = { product: S.seqProduct, name: $('#sfName', m).value, kind, unit: $('#sfUnit', m).value, min: $('#sfMin', m).value, max: $('#sfMax', m).value, instructions: $('#sfIns', m).value, parallel: $('#sfPar', m).checked };
     if (id) await api('/api/steps/' + id, { method: 'PATCH', body }); else await api('/api/steps', { method: 'POST', body });
     closeModal(); toast(id ? 'Step updated' : 'Step added'); S.summary = null; showSequences(S.seqProduct);
   };

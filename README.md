@@ -24,6 +24,8 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
 5. Units are shipped by packing them into a **set** (Sets page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
 
 ## Process & Tests page
+A step can be set to **run at the same time as the step above** (tick the box when editing it, e.g. UPS Cycle Test next to Burn In). Both steps then get the same number on the Summary page, and a unit counts as "in progress" at each of them until it is done.
+
 Add, rename, reorder, disable steps and set measurement limits for each product. Units already completed keep the steps they were completed with. Units still in production pick up new steps.
 
 ## Files (`data` folder)
@@ -71,6 +73,7 @@ Each production run is a **batch** (e.g. "Batch 2 – 8 sets for ACME, delivery 
 - **Start new batch** (Batches page): name, planned sets, customer, delivery date. It can close the old batch at the same time and move what is unfinished (sets still packing, units not shipped) into the new batch.
 - A **closed** batch is read-only but everything stays viewable. **Reopen** it if something must be corrected.
 - Each batch has a **Report** (sets shipped, units, first-pass yield, where units failed) and its own **Excel** download. The main Excel file has a Batch column and a Batches sheet.
+- **Target units per product** (in Start / Edit batch, with a "Same for all" box): each product card on the Summary page then shows "N more needed" and "X of Y completed".
 - A unit left over in a closed batch: open it and press **Move to current batch**.
 - Tip: press **Ship** on finished sets (with the DO number) before closing a batch, otherwise they count as unfinished.
 

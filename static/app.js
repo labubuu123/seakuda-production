@@ -1279,7 +1279,7 @@ function batchBar() {
   const b = viewBatch(); if (!b.id) return '';
   const info = [b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
   const cur = isCurView();
-  return `<div class="bt-bar ${cur ? '' : 'old'}"><button class="bt-pick" data-act="pickBatch" title="View another batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
+  return `<div class="bt-bar ${cur ? '' : 'old'} ${cur && !info ? 'bare' : ''}"><button class="bt-pick" data-act="pickBatch" title="View another batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
     <span class="bt-info">${info}</span>${cur ? '' : `<button class="btn sm pri" data-act="viewBatch" data-id="">Back to current</button>`}</div>`;
 }
 function pickBatch() {

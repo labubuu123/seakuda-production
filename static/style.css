@@ -1195,3 +1195,6 @@ tr[data-act="goHref"]{cursor:pointer}
 .an-fpy b{font-size:18px}
 .an-fpy span{font-size:11px;color:var(--ink3)}
 .an-today{margin:2px 0 8px}
+/* batch bar lines up with the page (centred on wide screens); just the batch button when there is nothing else to show */
+.bt-bar{margin-left:auto;margin-right:auto}
+.bt-bar.bare{background:none;border:0;padding:0}

@@ -826,6 +826,45 @@ def set_counts(c, bid=None):
     return {"created": created, "finished": finished, "packing": created - finished, "shipped": shipped}
 
 
+# ---------------------------------------------------------------- progress board: every unit x every process step
+@app.get("/api/board")
+def board():
+    c = db()
+    bid = view_batch_id(c)
+    out = []
+    prods = c.execute("SELECT code, name FROM products ORDER BY sort").fetchall()
+    for p in prods:
+        if request.args.get("product") and p["code"] != request.args["product"]:
+            continue
+        units = c.execute(f"""SELECT * FROM units WHERE product=? {"AND batch_id=?" if bid else ""}
+                              ORDER BY serial""", (p["code"], *((bid,) if bid else ()))).fetchall()
+        used = {r[0] for r in c.execute(f"""SELECT DISTINCT r.step_id FROM records r JOIN units u ON u.id=r.unit_id
+                                            WHERE u.product=? {"AND u.batch_id=?" if bid else ""}""",
+                                         (p["code"], *((bid,) if bid else ())))}
+        steps, k = [], 0
+        for st in c.execute("SELECT id, name, kind, parallel, active FROM steps WHERE product=? ORDER BY sort, id", (p["code"],)):
+            if st["active"] or st["id"] in used:
+                k = k if (st["parallel"] and k) else k + 1
+                steps.append({"id": st["id"], "name": st["name"], "parallel": st["parallel"], "active": st["active"], "stage": k})
+        rows_ = []
+        for u in units:
+            cells, items = {}, checklist(c, u)
+            listed = {i["step_id"] for i in items}
+            for it in items:
+                if it["done"]:
+                    cells[it["step_id"]] = {"r": it["result"] or "DONE", "by": it["done_by"], "at": it["done_at"],
+                                            "v": it["value"] or "", "rm": it["remark"] or ""}
+                elif not it["applies"]:
+                    cells[it["step_id"]] = {"r": "SKIP"}
+            for st in steps:  # step that does not apply to this unit (completed before the step was added)
+                if st["id"] not in listed:
+                    cells[st["id"]] = {"r": "SKIP"}
+            rows_.append({"id": u["id"], "serial": u["serial"], "status": u["status"], "next_steps": u["next_steps"] or "",
+                          "done": u["done_count"], "total": u["total_count"], "cells": cells})
+        out.append({"code": p["code"], "name": p["name"], "steps": steps, "units": rows_})
+    return jsonify(out)
+
+
 # ---------------------------------------------------------------- routes: units
 UNIT_SORTS = {"updated": "COALESCE(updated_at, created_at) DESC", "serial": "serial", "created": "created_at DESC"}
 

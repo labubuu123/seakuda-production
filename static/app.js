@@ -46,6 +46,7 @@ const KIND = {
   text: { label: 'Text', desc: 'e.g. S/N, version' },
 };
 const IC = {
+  grid: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>',
   layers: '<svg class="ic" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
   dash: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   seq: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
@@ -133,7 +134,7 @@ function renderNav() {
   const cnt = c => { const p = S.summary?.products.find(x => x.code === c); return p ? p.total : ''; };
   const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches') ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
   $('#nav').innerHTML =
-    a('dashboard', IC.dash, 'Summary') +
+    a('dashboard', IC.dash, 'Summary') + a('board', IC.grid, 'Progress board') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
     `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') +
@@ -151,7 +152,7 @@ function renderTabbar(page) {
     t(page === 'product', prodHref, IC.box, 'Products') +
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     t(page === 'shipping', '#/shipping', IC.ship, 'Sets') +
-    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'batches'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'batches', 'board'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -162,6 +163,7 @@ function moreMenu() {
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
+      ${row('', IC.grid, 'Progress board', 'Which unit has done which process step', '#/board')}
       ${row('', IC.layers, 'Batches', 'Production runs: start, close, old batches', '#/batches')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
@@ -217,6 +219,7 @@ async function route() {
   if (page === 'settings') return showSettings();
   if (page === 'analysis') return showAnalysis();
   if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
+  if (page === 'board') { if (arg) S.boardP = arg; return showBoard(); }
   return showDashboard();
 }
 window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWrap').classList.remove('open'); S.unitId = null; } S.keepDrawer = false; S.list = { status: '', q: '', sort: 'updated', ...(S.pendingList || {}) }; S.pendingList = null; route(); });
@@ -236,7 +239,7 @@ async function showDashboard() {
   const kpi = (lab, n, sub, icon, col, bg, act = '') => `<div class="card kpi ${act ? 'click' : ''}" ${act}><div class="kic" style="background:${bg};color:${col}">${icon}</div><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
+      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/board">${IC.grid}Progress board</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
     <div class="kpis">
       ${kpi('Total units', sum(p => p.total), 'All products in ' + esc(viewBatch().name || 'this batch'), IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
@@ -1203,6 +1206,49 @@ async function setPick(code) {
   });
 }
 
+// ------------------------------------------------------------------ progress board: every unit x every process step
+async function showBoard() {
+  const data = await api('/api/board?' + bq());
+  const f = S.boardP || '';
+  const shown = data.filter(p => !f || p.code === f);
+  view().innerHTML = `${batchBar()}
+    <div class="page-h"><div><h1>Progress board</h1><p>Which unit has done which process step. Tap a unit to open it.</p></div></div>
+    <div class="bd-tools"><div class="chips">${[{ code: '', name: 'All products' }, ...data].map(p => `<button class="chip ${p.code === f ? 'on' : ''}" data-act="boardP" data-p="${p.code}">${p.code ? `<i class="dot" style="width:9px;height:9px;border-radius:3px;background:${prod(p.code).color}"></i>` : ''}${esc(p.name)}${p.code ? ` <span class="c">${p.units.length}</span>` : ''}</button>`).join('')}</div>
+      <div class="search bd-find">${IC.search}<input class="inp" id="bdQ" placeholder="Find serial number…" autocomplete="off" value="${esc(S.boardQ || '')}"></div></div>
+    <div class="bd-legend"><span><i class="bc ok">${IC.check}</i>Done</span><span><i class="bc bad">${IC.x}</i>Failed</span><span><i class="bc now">now</i>At this step</span><span><i class="bc na">–</i>Not needed</span><span><i class="bc"></i>Not yet</span></div>
+    ${shown.map(boardCard).join('') || '<div class="card empty">No products</div>'}`;
+  const q = $('#bdQ');
+  const apply = () => { const v = (S.boardQ = q.value.trim()).toLowerCase(); document.querySelectorAll('.bd tbody tr').forEach(r => { r.hidden = !!v && !r.dataset.s.includes(v); }); };
+  q.oninput = apply; apply();
+}
+function boardCell(st, u) {
+  const c = u.cells[st.id];
+  if (c && c.r === 'SKIP') return '<td class="bd-c skip" title="Not part of this unit\'s process"><i class="bc skip"></i></td>';
+  if (c) {
+    const tip = `${st.name} · ${c.r === 'FAIL' ? 'FAILED' : c.r === 'N/A' ? 'not needed' : 'done'} by ${c.by || '?'}, ${c.at || ''}${c.v ? ' · ' + c.v : ''}${c.rm ? ' · ' + c.rm : ''}`;
+    const k = c.r === 'FAIL' ? ['bad', IC.x] : c.r === 'N/A' ? ['na', '–'] : ['ok', IC.check];
+    return `<td class="bd-c" title="${esc(tip)}"><i class="bc ${k[0]}">${k[1]}</i></td>`;
+  }
+  if (u.status !== 'Failed' && u.next_steps.includes(',' + st.id + ',')) return `<td class="bd-c" title="${esc(st.name)} · this unit is at this step now"><i class="bc now">now</i></td>`;
+  return `<td class="bd-c" title="${esc(st.name)} · not done yet"><i class="bc"></i></td>`;
+}
+function boardCard(p) {
+  const pc = prod(p.code), U = p.units;
+  const done = U.filter(u => u.status === 'Completed' || u.status === 'Shipped').length;
+  const nDone = st => U.filter(u => u.cells[st.id] && u.cells[st.id].r !== 'SKIP' && u.cells[st.id].r !== 'FAIL').length;
+  const nNeed = st => U.filter(u => !(u.cells[st.id] && u.cells[st.id].r === 'SKIP')).length;
+  return `<div class="card bd-card"><div class="card-h"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><h3>${esc(p.name)}</h3>
+      <span class="muted small">${U.length} unit${U.length === 1 ? '' : 's'} · ${done} completed</span><span class="grow"></span><a class="btn sm ghost" href="#/product/${p.code}">Open ${esc(p.name)}</a></div>
+    ${U.length && p.steps.length ? `<div class="bd-wrap"><table class="bd"><thead><tr><th class="bd-sn">Serial no.</th>
+      ${p.steps.map((st, i) => `<th class="bd-h" title="${esc(st.name)}${st.parallel && i ? ' (same time as the step before)' : ''}"><span class="bd-n ${st.parallel && i ? 'par' : ''}">${st.stage}</span><span class="bd-nm">${esc(st.name)}</span></th>`).join('')}
+      <th class="bd-pr">Steps</th></tr></thead>
+      <tbody>${U.map(u => `<tr data-act="openUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}" class="${u.status === 'Failed' ? 'fail' : ''}">
+        <td class="bd-sn">${serTail(u.serial)}</td>${p.steps.map(st => boardCell(st, u)).join('')}
+        <td class="bd-pr ${u.status === 'Failed' ? 'bad' : u.status === 'Completed' || u.status === 'Shipped' ? 'ok' : ''}">${u.status === 'Completed' || u.status === 'Shipped' ? IC.check + esc(u.status) : u.status === 'Failed' ? 'Failed' : `${u.done}/${u.total}`}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td class="bd-sn">Done</td>${p.steps.map(st => `<td class="bd-c">${nDone(st)}<span class="faint">/${nNeed(st)}</span></td>`).join('')}<td class="bd-pr">${done}/${U.length}</td></tr></tfoot>
+    </table></div>` : `<div class="empty small">${U.length ? 'No process steps yet' : 'No units in this batch'}</div>`}</div>`;
+}
+
 // ------------------------------------------------------------------ production batches
 // top of Summary / products / Sets / Failure analysis: which batch is shown (tap to see an older one)
 function batchBar() {
@@ -1634,10 +1680,11 @@ const ACT = {
   goSets: () => { location.hash = '#/shipping'; },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },
   pickBatch,
+  boardP: el => { S.boardP = el.dataset.p; showBoard(); },
   viewBatch: el => {
     S.batch = +el.dataset.id || null; S.summary = null; closeModal();
     const pg = (location.hash.slice(2) || 'dashboard').split('/')[0];
-    if (['dashboard', 'product', 'shipping', 'analysis'].includes(pg) && !location.hash.match(/^#\/shipping\/\d/)) route(); else location.hash = '#/dashboard';
+    if (['dashboard', 'product', 'shipping', 'analysis', 'board'].includes(pg) && !location.hash.match(/^#\/shipping\/\d/)) route(); else location.hash = '#/dashboard';
     if (S.batch) toast(`Showing ${(viewBatch().name || 'batch')}. New work still goes into the current batch.`);
   },
   viewBatchSets: (el, e) => { e && e.preventDefault(); S.batch = +el.dataset.id === curBatchId() ? null : +el.dataset.id; S.summary = null; location.hash = '#/shipping'; },

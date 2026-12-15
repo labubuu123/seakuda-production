@@ -870,8 +870,8 @@ async function showShipping() {
   view().innerHTML = `
     <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
       <div class="sp"></div><button class="btn pri lg" data-act="newSet">${IC.plus}New set</button></div>
-    <div class="ss-tabs">${[['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length], ['cards', 'Sets', packing.length]].map(([v, l, n]) => `<button class="${(S.ssView || 'dis') === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}<span class="c">${n}</span></button>`).join('')}</div>
-    ${(S.ssView || 'dis') === 'dis' ? dischargeList(packing) : `<div class="ss-top"><h3 class="sec-h">Sets <span class="c">${packing.length}</span>
+    <div class="ss-tabs">${[['cards', 'Sets', packing.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length]].map(([v, l, n]) => `<button class="${(S.ssView || 'cards') === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}<span class="c">${n}</span></button>`).join('')}</div>
+    ${(S.ssView || 'cards') === 'dis' ? dischargeList(packing) : `<div class="ss-top"><h3 class="sec-h">Sets <span class="c">${packing.length}</span>
         <span class="ss-sum"><b>${packing.filter(x => x.units.length >= nP).length}</b> complete · <b>${packing.filter(x => x.units.length < nP).length}</b> still packing</span></h3>
       ${packing.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
     <div class="ss-grid">${packing.map(set => {
@@ -886,7 +886,7 @@ async function showShipping() {
     }).join('')
       || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>
     <div class="empty small" id="ssNone" hidden>No set has that serial number or name.</div>`}`;
-  if ((S.ssView || 'dis') === 'dis') return bindDischargeList();
+  if ((S.ssView || 'cards') === 'dis') return bindDischargeList();
   const q = $('#ssQ');
   if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); let k = 0; document.querySelectorAll('.ss-card').forEach(c => { c.hidden = !!v && !c.dataset.s.includes(v); k += !c.hidden; }); $('#ssNone').hidden = k > 0; };
 

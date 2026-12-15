@@ -870,7 +870,8 @@ async function showShipping() {
   view().innerHTML = `
     <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
       <div class="sp"></div><button class="btn pri lg" data-act="newSet">${IC.plus}New set</button></div>
-    <div class="ss-top"><h3 class="sec-h">Sets <span class="c">${packing.length}</span>
+    <div class="seg ss-views">${[['cards', 'Sets'], ['dis', 'Battery discharge list']].map(([v, l]) => `<button class="${(S.ssView || 'cards') === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}</button>`).join('')}</div>
+    ${S.ssView === 'dis' ? dischargeList(packing) : `<div class="ss-top"><h3 class="sec-h">Sets <span class="c">${packing.length}</span>
         <span class="ss-sum"><b>${packing.filter(x => x.units.length >= nP).length}</b> complete · <b>${packing.filter(x => x.units.length < nP).length}</b> still packing</span></h3>
       ${packing.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
     <div class="ss-grid">${packing.map(set => {
@@ -884,10 +885,36 @@ async function showShipping() {
         <div class="ss-foot">${fmtT(set.created_at)} · ${esc(set.created_by)}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
     }).join('')
       || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>Press “New set”, then scan or choose one serial number of each product.</p></div>`}</div>
-    <div class="empty small" id="ssNone" hidden>No set has that serial number or name.</div>`;
+    <div class="empty small" id="ssNone" hidden>No set has that serial number or name.</div>`}`;
+  if (S.ssView === 'dis') return bindDischargeList();
   const q = $('#ssQ');
   if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); let k = 0; document.querySelectorAll('.ss-card').forEach(c => { c.hidden = !!v && !c.dataset.s.includes(v); k += !c.hidden; }); $('#ssNone').hidden = k > 0; };
 
+}
+// every packed battery: discharged to 30% for shipping or not yet
+function dischargeList(sets) {
+  const rowsD = sets.map(set => ({ set, bat: set.units.find(u => u.product === 'BATTERY') })).filter(r => r.bat);
+  const nDone = rowsD.filter(r => r.set.dis_at).length, f = S.disF || 'todo';
+  const max = (sets[0] || {}).ship_soc_max ?? 30;
+  const shown = rowsD.filter(r => f === 'all' || (f === 'done') === !!r.set.dis_at)
+    .sort((a, b) => f === 'done' ? (b.set.dis_at || '').localeCompare(a.set.dis_at || '') : a.set.set_no.localeCompare(b.set.set_no));
+  return `<div class="ss-top"><h3 class="sec-h">Batteries packed in sets <span class="c">${rowsD.length}</span>
+      <span class="ss-sum"><b>${nDone}</b> discharged to ${max}% · <b>${rowsD.length - nDone}</b> not yet</span></h3>
+    <div class="row" style="gap:10px;flex-wrap:wrap">
+      <div class="seg">${[['todo', `Not yet (${rowsD.length - nDone})`], ['done', `Discharged (${nDone})`], ['all', 'All']].map(([v, l]) => `<button class="${f === v ? 'on' : ''}" data-act="disF" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="search ss-find">${IC.search}<input class="inp" id="dlQ" placeholder="Find battery or set…" autocomplete="off"></div></div></div>
+    ${shown.length ? `<div class="card"><table class="t dl-t"><thead><tr><th>Battery serial no.</th><th>Set</th><th>Discharge</th><th>By</th><th>When</th></tr></thead><tbody>
+      ${shown.map(({ set, bat }) => `<tr data-act="openSet" data-id="${set.id}" data-s="${esc((bat.serial + ' ' + set.set_no).toLowerCase())}" class="clickable">
+        <td><span class="sn">${serTail(bat.serial)}</span></td><td><b>${esc(set.set_no)}</b></td>
+        <td>${set.dis_at ? `<span class="pill st-Completed">${IC.check}${esc(set.dis_soc)}%${set.dis_scanned ? ' · scanned' : ''}</span>` : `<span class="pill dl-todo">Not yet</span>`}</td>
+        <td class="dl-by">${set.dis_at ? `${esc(set.dis_by)}<span class="dl-m"> · ${esc(fmtT(set.dis_at))}</span>` : '<span class="muted">-</span>'}</td><td class="muted">${set.dis_at ? esc(fmtT(set.dis_at)) : '-'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="empty small" id="dlNone" hidden>No battery or set matches.</div>`
+    : `<div class="card empty"><b>${f === 'done' ? 'No battery has been discharged yet' : f === 'todo' ? 'All packed batteries are discharged' : 'No batteries are packed in sets yet'}</b></div>`}`;
+}
+function bindDischargeList() {
+  const q = $('#dlQ');
+  if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); let k = 0; document.querySelectorAll('.dl-t tbody tr').forEach(r => { r.hidden = !!v && !r.dataset.s.includes(v); k += !r.hidden; }); $('#dlNone').hidden = k > 0; };
 }
 async function showSet(id) {
   const set = S.set = await api('/api/sets/' + id);
@@ -1443,6 +1470,8 @@ const ACT = {
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
   goSets: () => { location.hash = '#/shipping'; },
+  ssView: el => { S.ssView = el.dataset.v; showShipping(); },
+  disF: el => { S.disF = el.dataset.v; showShipping(); },
   anDays: el => { S.anDays = el.dataset.d; showAnalysis(); },
   anStep: el => anStep(+el.dataset.id),
   anOpen: el => { closeModal(); const q = S.anQueue; S.queue = { title: q.title, ids: q.ids, i: Math.max(0, q.ids.indexOf(+el.dataset.id)) }; openUnit(+el.dataset.id, true); },

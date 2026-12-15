@@ -826,6 +826,35 @@ def set_counts(c, bid=None):
     return {"created": created, "finished": finished, "packing": created - finished, "shipped": shipped}
 
 
+# ---------------------------------------------------------------- one process step: which units did it
+@app.get("/api/steps/<int:sid>/units")
+def step_units(sid):
+    """Units of the viewed batch for one step, in four groups: done, failed, at this step now, not yet."""
+    c = db()
+    st = c.execute("SELECT id, name, product, parallel FROM steps WHERE id=?", (sid,)).fetchone()
+    if not st:
+        raise ApiError("Step not found.", 404)
+    bid = view_batch_id(c)
+    q = f"""SELECT u.id, u.serial, u.status, u.state, u.next_steps, u.completed_at,
+                   r.result, r.value, r.remark, r.done_by, r.done_at, r.attempts
+            FROM units u LEFT JOIN records r ON r.unit_id=u.id AND r.step_id=? AND r.done=1
+            WHERE u.product=? {"AND u.batch_id=?" if bid else ""} ORDER BY COALESCE(r.done_at, '') DESC, u.serial"""
+    out = {"done": [], "fail": [], "now": [], "todo": []}
+    for r in c.execute(q, (sid, st["product"], *((bid,) if bid else ()))).fetchall():
+        d = dict(r)
+        if r["done_at"]:
+            out["fail" if r["result"] == "FAIL" else "done"].append(d)
+        elif r["state"] == "scrapped" or r["completed_at"]:  # scrapped, or finished before this step existed
+            continue
+        elif r["status"] != "Failed" and f",{sid}," in (r["next_steps"] or ""):
+            out["now"].append(d)
+        else:
+            out["todo"].append(d)
+    for k in ("now", "todo"):
+        out[k].sort(key=lambda x: x["serial"])
+    return jsonify({"step": dict(st), **out})
+
+
 # ---------------------------------------------------------------- routes: units
 UNIT_SORTS = {"updated": "COALESCE(updated_at, created_at) DESC", "serial": "serial", "created": "created_at DESC"}
 

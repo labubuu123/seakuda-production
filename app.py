@@ -355,7 +355,7 @@ def refresh_unit(conn, unit_id):
     conn.execute(
         """UPDATE units SET status=?, done_count=?, total_count=?, next_step_id=?, next_step=?, next_steps=?,
            fail_step=?, completed_at=? WHERE id=?""",
-        (status, done, len(req), nxt["step_id"] if nxt else None, " + ".join(i["name"] for i in todo),
+        (status, done, len(req), nxt["step_id"] if nxt else None, " / ".join(i["name"] for i in todo),
          ("," + ",".join(str(i["step_id"]) for i in todo) + ",") if todo else "", fail_at, completed_at, unit_id),
     )
 
@@ -1105,6 +1105,7 @@ def add_step():
               (product, s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sort, w, now(), s["parallel"]))
     log(c, w, "Sequence: step added", f"{s['name']} ({s['kind']})", product)
     refresh_product(c, product)
+    auto_tick_new_cycle_steps(c, w, {c.execute("SELECT MAX(id) FROM steps WHERE product=?", (product,)).fetchone()[0]})
     changed()
     return jsonify({"ok": True})
 
@@ -1129,6 +1130,7 @@ def edit_step(sid):
             + (f"; {'runs at the same time as the step above' if s['parallel'] else 'runs after the step above'}"
                if s["parallel"] != (old["parallel"] or 0) else ""), old["product"])
     refresh_product(c, old["product"])
+    auto_tick_new_cycle_steps(c, w, {sid})  # e.g. renamed to "Cycle Test" or enabled again
     changed()
     return jsonify({"ok": True})
 
@@ -1309,7 +1311,7 @@ def set_test_report(c, sid):
     return None
 
 
-def auto_tick_cycle_test(c, sid, worker="", unit_ids=None):
+def auto_tick_cycle_test(c, sid, worker="", unit_ids=None, step_ids=None):
     """A set with a cycle test report means every product in it went through the cycle test:
     tick each unit's 'cycle test' step (any step whose name contains 'cycle test') that is not recorded yet.
     Steps already done, failed or un-ticked-and-redone by a worker are left alone. Returns how many were ticked."""
@@ -1326,6 +1328,8 @@ def auto_tick_cycle_test(c, sid, worker="", unit_ids=None):
             continue
         for st in c.execute("""SELECT * FROM steps WHERE product=? AND active=1 AND kind='check'
                                AND LOWER(name) LIKE '%cycle test%'""", (u["product"],)).fetchall():
+            if step_ids is not None and st["id"] not in step_ids:
+                continue
             if c.execute("SELECT 1 FROM records WHERE unit_id=? AND step_id=?", (u["id"], st["id"])).fetchone():
                 continue
             c.execute("""INSERT INTO records(unit_id, step_id, done, value, result, remark, attempts, done_by, done_at)
@@ -1337,10 +1341,29 @@ def auto_tick_cycle_test(c, sid, worker="", unit_ids=None):
     return n
 
 
+def auto_tick_new_cycle_steps(c, worker="", step_ids=None):
+    """A cycle test step that nobody has recorded yet (e.g. just added to LCD or Cradle): tick it for every unit
+    in a set that already has a cycle test report. Steps that already have records are left alone, so a worker's
+    un-tick is kept."""
+    steps = [r["id"] for r in c.execute(
+        """SELECT id FROM steps s WHERE active=1 AND kind='check' AND LOWER(name) LIKE '%cycle test%'
+           AND NOT EXISTS (SELECT 1 FROM records r WHERE r.step_id=s.id)""").fetchall()
+             if step_ids is None or r["id"] in step_ids]
+    if not steps:
+        return 0
+    return sum(auto_tick_cycle_test(c, r["id"], worker, step_ids=set(steps))
+               for r in c.execute("SELECT id FROM ship_sets WHERE status='Packing'").fetchall())
+
+
 def auto_tick_existing_sets():
-    """Once: apply the cycle-test auto-tick to sets that already had a report before this feature."""
+    """At start: tick cycle test steps nobody has recorded yet (added while the program was older), and once,
+    apply the cycle-test auto-tick to sets that already had a report before this feature."""
     conn = connect()
     try:
+        n = auto_tick_new_cycle_steps(conn)
+        conn.commit()
+        if n:
+            print(f"  Cycle test : {n} new cycle test step(s) ticked from set test reports")
         if get_setting(conn, "cycle_autotick_backfilled"):
             return
         n = sum(auto_tick_cycle_test(conn, r["id"]) for r in conn.execute("SELECT id FROM ship_sets").fetchall())

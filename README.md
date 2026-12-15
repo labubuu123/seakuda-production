@@ -88,6 +88,8 @@ Each set page has a *Before shipping* box: measure the battery %, then **Scan ba
 ## Cycle test auto-tick
 When a cycle test report (CSV) is attached to a set, every product in that set gets its *cycle test* step ticked automatically (any step whose name contains 'cycle test'; remark: 'Auto-ticked: cycle test report ...'). Units packed later into such a set are ticked too. Steps already recorded, or un-ticked by a worker, are left alone. Existing sets are caught up once when the app starts.
 
+A cycle test step added later (e.g. "Cycle Test" for LCD or Cradle) is ticked automatically for every unit in a set that already has a test report - right away when the step is added, or at the next start for steps added while the program was older. Steps that already have records are left alone, so a worker's un-tick is kept.
+
 ## Backup
 Once a day the app saves the records (database + Excel file) as a zip in `OneDrive\Seakuda Backup\daily` (the last 30 days are kept) and copies every attached file to `OneDrive\Seakuda Backup\attachments`. Without OneDrive it uses `Documents\Seakuda Backup`; set `backup_dir` in config.json to choose another folder. Status and a **Back up now** button are on the *Workers & Excel* page. To restore: close the app, copy `seakuda.db` from a zip into `data\`, copy the `attachments` folder into `data\`, start the app.
 

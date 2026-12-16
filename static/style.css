@@ -1198,3 +1198,29 @@ tr[data-act="goHref"]{cursor:pointer}
 /* batch bar lines up with the page (centred on wide screens); just the batch button when there is nothing else to show */
 .bt-bar{margin-left:auto;margin-right:auto}
 .bt-bar.bare{background:none;border:0;padding:0}
+/* Activity Log: labelled filters; one card per entry on phones */
+.lg-f{display:flex;flex-direction:column;gap:3px}
+.lg-f span{font-size:11px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.05em}
+#lgP{width:160px}#lgD{width:170px}
+.lg-cards{display:none}
+@media (max-width:700px){
+  #logTable{overflow:visible}
+  .lg-tbl{display:none}
+  .lg-cards{display:block;padding:0 12px 12px}
+  .card:has(#logTable) .toolbar{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+  .card:has(#logTable) .toolbar .search{grid-column:1/-1}
+  .card:has(#logTable) .toolbar .grow{display:none}
+  #lgP,#lgD{width:100%;height:44px;min-width:0}
+  #lgClear{grid-column:1/-1;justify-self:start}
+  .lg-day{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ink3);padding:12px 2px 6px}
+  .lg-card{display:flex;gap:10px;padding:11px 2px;border-top:1px solid var(--line2);cursor:pointer}
+  .lg-card .avatar{width:32px;height:32px;font-size:12px;flex:none}
+  .lg-card .grow{min-width:0}
+  .lg-top{display:flex;align-items:baseline;gap:8px}
+  .lg-top b{font-size:14px}
+  .lg-t{margin-left:auto;font-size:12px;color:var(--ink3);white-space:nowrap}
+  .lg-act{font-size:14px;font-weight:600;color:var(--ink);margin-top:1px}
+  .lg-p{display:inline-block;font-size:11px;font-weight:600;color:var(--ink2);background:var(--bg);border-radius:999px;padding:1px 8px;margin-left:4px;vertical-align:1px}
+  .lg-sn{font-size:13px;margin-top:3px;word-break:break-all}
+  .lg-d{font-size:13px;color:var(--ink2);margin-top:3px;line-height:1.4;overflow-wrap:anywhere}
+}

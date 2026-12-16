@@ -1454,22 +1454,34 @@ async function showLog() {
   view().innerHTML = `
     <div class="page-h"><div><h1>Activity Log</h1><p>Every action is recorded with worker name and time. This also goes into the Excel file.</p></div></div>
     <div class="card"><div class="toolbar">
-      <select class="inp" id="lgP" style="width:160px"><option value="">All products</option>${S.meta.products.map(p => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select>
-      <input class="inp" id="lgD" type="date" style="width:170px" value="${q.date}">
+      <label class="lg-f"><span>Product</span><select class="inp" id="lgP"><option value="">All products</option>${S.meta.products.map(p => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="lg-f"><span>Date</span><input class="inp" id="lgD" type="date" value="${q.date}"></label>
       <div class="search">${IC.search}<input class="inp" id="lgQ" placeholder="Serial, action, detail…" value="${esc(q.q)}"></div>
-      <span class="grow"></span><button class="btn sm ghost" id="lgClear">Clear filters</button></div>
+      <span class="grow"></span>${q.product || q.date || q.q ? '<button class="btn sm ghost" id="lgClear">Clear filters</button>' : ''}</div>
       <div class="tbl-wrap" id="logTable"></div></div>`;
   $('#lgP').value = q.product;
   const load = async () => {
     const rowsL = await api('/api/log?' + new URLSearchParams(q));
-    $('#logTable').innerHTML = rowsL.length ? `<table class="t"><thead><tr><th>Time</th><th>Worker</th><th>Product</th><th>Serial</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+    let day = '';
+    const dayName = d => d === today() ? 'Today' : (() => { const y = new Date(); y.setDate(y.getDate() - 1); return d === `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`; })() ? 'Yesterday'
+      : new Date(d + 'T00:00').toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const cards = rowsL.map(l => {
+      const d = (l.ts || '').slice(0, 10), head = d !== day ? `<div class="lg-day">${esc(dayName(d))}</div>` : '';
+      day = d;
+      return `${head}<div class="lg-card" ${l.serial ? `data-act="openSerial" data-serial="${esc(l.serial)}"` : ''}>${avatar(l.worker)}
+        <div class="grow"><div class="lg-top"><b>${esc(l.worker)}</b><span class="lg-t">${esc((l.ts || '').slice(11, 16))}</span></div>
+          <div class="lg-act">${esc(l.action)}${l.product ? ` <span class="lg-p">${esc(prodName(l.product))}</span>` : ''}</div>
+          ${l.serial ? `<div class="lg-sn mono">${serTail(l.serial)}</div>` : ''}
+          ${l.detail ? `<div class="lg-d">${esc(logDetail(l))}</div>` : ''}</div></div>`;
+    }).join('');
+    $('#logTable').innerHTML = rowsL.length ? `<div class="lg-cards">${cards}</div><table class="t lg-tbl"><thead><tr><th>Time</th><th>Worker</th><th>Product</th><th>Serial</th><th>Action</th><th>Detail</th></tr></thead><tbody>
       ${rowsL.map(l => `<tr ${l.serial ? `data-act="openSerial" data-serial="${esc(l.serial)}"` : ''}><td class="small" style="white-space:nowrap">${esc(l.ts)}</td><td><div class="row">${avatar(l.worker).replace('class="avatar"', 'class="avatar" style="width:26px;height:26px;font-size:10px;background:hsl(' + hue(l.worker) + ' 55% 48%)"')}${esc(l.worker)}</div></td>
         <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${esc(logDetail(l))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No matching activity</div>';
   };
-  $('#lgP').onchange = e => { q.product = e.target.value; load(); };
-  $('#lgD').onchange = e => { q.date = e.target.value; load(); };
+  $('#lgP').onchange = e => { q.product = e.target.value; showLog(); };
+  $('#lgD').onchange = e => { q.date = e.target.value; showLog(); };
   let tm; $('#lgQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { q.q = e.target.value; load(); }, 250); };
-  $('#lgClear').onclick = () => { S.logQ = { product: '', q: '', date: '' }; showLog(); };
+  if ($('#lgClear')) $('#lgClear').onclick = () => { S.logQ = { product: '', q: '', date: '' }; showLog(); };
   load();
 }
 

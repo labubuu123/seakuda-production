@@ -1883,16 +1883,16 @@ def delete_set(sid):
 
 @app.get("/api/sets/available")
 def set_available():
-    """Units of a product (not failed / scrapped / shipped). Units not in any set come first (Completed
-    first); units already packed in another set are listed after them with that set's name, so the
-    worker is warned instead of not finding them."""
+    """Units of a product (not scrapped / shipped). Units not in any set come first (Completed first,
+    failed ones last, marked); units already packed in another set are listed after them with that set's
+    name, so the worker is warned instead of not finding them."""
     c = db()
     return jsonify(rows(c.execute(
-        """SELECT u.id, u.product, u.serial, u.status, u.completed_at, u.updated_at,
+        """SELECT u.id, u.product, u.serial, u.status, u.fail_step, u.completed_at, u.updated_at,
                   ss.id AS in_set_id, ss.set_no AS in_set_no, b.name AS batch_name, b.status AS batch_status, u.batch_id
            FROM units u LEFT JOIN ship_sets ss ON ss.id = u.set_id LEFT JOIN batches b ON b.id = u.batch_id
-           WHERE u.product=? AND u.state='active' AND u.status!='Failed'
-           ORDER BY u.set_id IS NOT NULL, b.status='Closed', u.status='Completed' DESC, COALESCE(u.completed_at, u.updated_at) DESC, u.serial
+           WHERE u.product=? AND u.state='active'
+           ORDER BY u.set_id IS NOT NULL, b.status='Closed', u.status='Failed', u.status='Completed' DESC, COALESCE(u.completed_at, u.updated_at) DESC, u.serial
            LIMIT 800""", (request.args.get("product", ""),))))
 
 
@@ -1931,9 +1931,6 @@ def set_add_unit(sid):
         raise ApiError(f"{pname} {u['serial']} is not part of a set (it is a record only).")
     if u["state"] != "active":
         raise ApiError(f"{pname} {u['serial']} is {u['status']} and cannot be packed.")
-    if u["status"] == "Failed":
-        raise ApiError(f"{pname} {u['serial']} FAILED at {u['fail_step'] or 'a step'}. Failed units cannot be added to a set - "
-                       "fix it and pass the retest first.")
     have = c.execute("SELECT id, serial, status FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
     if have and not (old and have["id"] == old["id"]):
         if have["status"] == "Failed":
@@ -1986,7 +1983,7 @@ def ship_set(sid):
     missing = [p["name"] for p in products if p["code"] not in have]
     if missing:
         raise ApiError("The set is not complete. Missing: " + ", ".join(missing) + ".")
-    bad = [f"{u['serial']} ({u['status']})" for u in ss["units"] if u["state"] != "active"]
+    bad = [f"{u['serial']} ({u['status']})" for u in ss["units"] if u["state"] != "active" or u["status"] == "Failed"]
     if bad:
         raise ApiError("These units cannot be shipped: " + ", ".join(bad) + ".")
     t = now()

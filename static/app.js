@@ -1340,10 +1340,10 @@ async function setPick(code, replace = 0) {
   const list = all.filter(u => u.in_set_id !== S.set.id); // not the ones already in this set
   const free = list.filter(u => !u.in_set_id).length;
   modal({
-    title: replace ? `Replace failed ${esc(prodName(code))} ${esc(serTailText((S.set.units.find(x => x.id === replace) || {}).serial || ''))}` : `Choose ${esc(prodName(code))}`, sub: `${free} not in any set yet (Completed first). Units already in another set are marked in orange. Failed units are not listed.`,
+    title: replace ? `Replace failed ${esc(prodName(code))} ${esc(serTailText((S.set.units.find(x => x.id === replace) || {}).serial || ''))}` : `Choose ${esc(prodName(code))}`, sub: `${free} not in any set yet (Completed first). Units already in another set are marked in orange, failed units in red.`,
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
-      <div class="pick-list">${list.map(u => `<button class="pick-i ${u.in_set_id ? 'taken' : ''}" data-act="setPickUnit" data-id="${u.id}" data-r="${replace}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b>
-        <span class="row" style="gap:6px">${u.batch_id !== (S.set.batch || {}).id ? `<span class="pill bt-tag" title="Left over from another batch">${esc(u.batch_name || '')}${u.batch_status === 'Closed' ? ' (closed)' : ''}</span>` : ''}${u.in_set_id ? `<span class="pill in-set">In ${esc(u.in_set_no)}</span>` : ''}<span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></span></button>`).join('')}</div>`
+      <div class="pick-list">${list.map(u => `<button class="pick-i ${u.in_set_id ? 'taken' : ''} ${u.status === 'Failed' ? 'failed' : ''}" data-act="setPickUnit" data-f="${esc(u.status === 'Failed' ? (u.fail_step || 'a step') : '')}" data-sn="${esc(u.serial)}" data-id="${u.id}" data-r="${replace}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b>
+        <span class="row" style="gap:6px">${u.batch_id !== (S.set.batch || {}).id ? `<span class="pill bt-tag" title="Left over from another batch">${esc(u.batch_name || '')}${u.batch_status === 'Closed' ? ' (closed)' : ''}</span>` : ''}${u.in_set_id ? `<span class="pill in-set">In ${esc(u.in_set_no)}</span>` : ''}<span class="pill st-${u.status.replace(/ /g, '')}">${u.status === 'Failed' ? `${IC.alert}Failed${u.fail_step ? ' at ' + esc(u.fail_step) : ''}` : esc(u.status)}</span></span></button>`).join('')}</div>`
       : `<div class="empty" style="padding:20px">No ${esc(prodName(code))} units are available.</div>`,
     foot: `<button class="btn" onclick="closeModal()">Close</button>`,
     onOpen: m => { const q = $('#pkQ', m); if (q) { if (!isTouch()) q.focus(); q.oninput = () => m.querySelectorAll('.pick-i').forEach(b => b.hidden = !b.dataset.s.includes(q.value.trim().toLowerCase())); } },
@@ -1727,7 +1727,9 @@ const ACT = {
   },
   setAddTyped: async () => { const i = $('#setIn'); const v = i.value.trim(); if (!v) return; i.value = ''; try { await setAdd({ serial: v }); } catch (e) { } },
   setPick: el => setPick(el.dataset.p, +el.dataset.r || 0),
-  setPickUnit: async el => { closeModal(); try { await setAdd({ unit_id: +el.dataset.id, ...(+el.dataset.r ? { replace: +el.dataset.r } : {}) }); } catch (e) { } },
+  setPickUnit: async el => {
+    if (el.dataset.f && !await ask({ title: 'This unit failed', message: `<b class="ser">${esc(el.dataset.sn)}</b> failed at <b>${esc(el.dataset.f)}</b>.<br>Pack it anyway? It shows as Failed in the set, and the set cannot be shipped until it passes a retest or is replaced.`, okText: 'Pack anyway' })) return;
+    closeModal(); try { await setAdd({ unit_id: +el.dataset.id, ...(+el.dataset.r ? { replace: +el.dataset.r } : {}) }); } catch (e) { } },
   setCam: () => {
     if (!requireWorker()) return;
     cameraScan({ title: `Scan each product's QR (${setProducts().map(p => p.name).join(', ')})`, continuous: true, onCode: t => setAdd({ serial: t }).then(() => {

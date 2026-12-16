@@ -1254,3 +1254,6 @@ tr[data-act="goHref"]{cursor:pointer}
 .slot-fail svg{width:16px;height:16px;flex:none;margin-top:1px}
 .slot-rl{width:100%;font-size:12px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.05em}
 .dr-set-fail{display:block;color:#b91c1c;font-weight:600;margin-top:2px}
+/* set "Choose from list": failed units are listed too, in red */
+.pick-i.failed{background:#fef6f6;border-color:#fca5a5}
+.pick-i .pill.st-Failed svg{width:12px;height:12px;margin-right:3px;vertical-align:-2px}

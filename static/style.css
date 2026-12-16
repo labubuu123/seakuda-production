@@ -1224,3 +1224,20 @@ tr[data-act="goHref"]{cursor:pointer}
   .lg-sn{font-size:13px;margin-top:3px;word-break:break-all}
   .lg-d{font-size:13px;color:var(--ink2);margin-top:3px;line-height:1.4;overflow-wrap:anywhere}
 }
+/* Sets page: SOC Chart tab */
+.soc-all{margin-bottom:22px}
+.soc-sets{display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:10px}
+.soc-sets label{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer}
+.soc-grid-sets{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:14px}
+.soc-mini-h{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.soc-mini-h a{color:var(--ink);text-decoration:none}
+.soc-mini-h a:hover{text-decoration:underline}
+.soc-mini .soc-svg{height:190px}
+@media (max-width:700px){
+  .soc-grid-sets{grid-template-columns:1fr}
+  .soc-all .soc-svg{height:260px}
+  .soc-mini .soc-svg{height:170px}
+}
+@media (max-width:700px){
+  .soc-all .card-h{flex-direction:column;align-items:flex-start;gap:2px}
+}

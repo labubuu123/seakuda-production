@@ -993,8 +993,8 @@ async function showShipping() {
   view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
       <div class="sp"></div>${canAdd ? `<button class="btn pri lg" data-act="newSet">${IC.plus}New set</button>` : ''}</div>
-    <div class="ss-tabs">${[['cards', 'Sets', sets.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length]].map(([v, l, n]) => `<button class="${ssv === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}<span class="c">${n}</span></button>`).join('')}</div>
-    ${ssv === 'dis' ? dischargeList(sets) : `<div class="ss-top"><h3 class="sec-h">Packing <span class="c">${packing.length}</span>
+    <div class="ss-tabs">${[['cards', 'Sets', sets.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length], ['soc', 'SOC Chart', sets.filter(x => (x.files || []).some(isCsv)).length]].map(([v, l, n]) => `<button class="${ssv === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}<span class="c">${n}</span></button>`).join('')}</div>
+    ${ssv === 'soc' ? '<div id="socTab"></div>' : ssv === 'dis' ? dischargeList(sets) : `<div class="ss-top"><h3 class="sec-h">Packing <span class="c">${packing.length}</span>
         <span class="ss-sum"><b>${packing.filter(x => setStateOf(x, nP)[0] === 'ok').length}</b> ready to ship · <b>${packing.filter(x => setStateOf(x, nP)[0] !== 'ok').length}</b> not ready yet</span></h3>
       ${sets.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
     <div class="ss-grid">${packing.map(x => ssCard(x, nP)).join('')
@@ -1002,6 +1002,7 @@ async function showShipping() {
     ${shipped.length ? `<h3 class="sec-h ss-shipped-h">Shipped <span class="c">${shipped.length}</span></h3><div class="ss-grid">${shipped.map(x => ssCard(x, nP)).join('')}</div>` : ''}
     <div class="empty small" id="ssNone" hidden>No set has that serial number or name.</div>`}`;
   if (ssv === 'dis') return bindDischargeList();
+  if (ssv === 'soc') return socTab(sets);
   const q = $('#ssQ');
   if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); let k = 0; document.querySelectorAll('.ss-card').forEach(c => { c.hidden = !!v && !c.dataset.s.includes(v); k += !c.hidden; }); $('#ssNone').hidden = k > 0; };
 }
@@ -1193,11 +1194,11 @@ async function socChart(ids) {
   });
   drawSoc(m, series, marks, xMode, view);
 }
-function drawSoc(m, series, marks, xMode, view) {
+function drawSoc(m, series, marks, xMode, view, opt = {}) {
   const svg = m.querySelector('.soc-svg'), tip = m.querySelector('.soc-tip');
-  const W = 900, H = 380, L = 44, R = 14, T = 18, B = 34, pw = W - L - R, ph = H - T - B;
+  const W = svg.viewBox.baseVal.width || 900, H = svg.viewBox.baseVal.height || 380, L = 44, R = 14, T = 18, B = 34, pw = W - L - R, ph = H - T - B;
   const all = series.flatMap(s => s.pts.map(p => p.x));
-  const x0 = Math.min(...all), x1 = Math.max(...all, x0 + 60);
+  const x0 = opt.x0 ?? Math.min(...all), x1 = Math.max(opt.x1 ?? -Infinity, ...all, x0 + 60);
   const X = v => L + (v - x0) / (x1 - x0) * pw, Y = v => T + (1 - v / 100) * ph;
   const fmtX = v => {
     if (xMode === 'clock') { const t = new Date(v * 1000); return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (x1 - x0 > 86400 ? ' ' + t.toLocaleDateString([], { day: 'numeric', month: 'short' }) : ''); }
@@ -1240,6 +1241,68 @@ function drawSoc(m, series, marks, xMode, view) {
   };
   const leave = () => { tip.hidden = true; cross.setAttribute('x1', -10); cross.setAttribute('x2', -10); dots.forEach(d => { d.setAttribute('cx', -10); d.setAttribute('cy', -10); }); };
   svg.onpointermove = move; svg.onpointerdown = move; svg.onpointerleave = leave;
+}
+// Sets page, "SOC Chart" tab: every set's cycle test on one chart, then one small chart per set
+async function socTab(sets) {
+  const box = $('#socTab');
+  const list = sets.filter(x => (x.files || []).some(isCsv)).sort((a, b) => a.id - b.id);
+  if (!list.length) { box.innerHTML = '<div class="card empty"><b>No cycle test files yet</b><p>Attach a cycle test CSV to a set and its SOC chart shows here.</p></div>'; return; }
+  box.innerHTML = '<div class="loading-steps"><i></i><i></i><i></i></div>';
+  const ts = t => new Date(t.replace(' ', 'T')).getTime() / 1000;
+  // each set: its files joined end to end, time counted from the start of the set's first file
+  const data = await Promise.all(list.map(async set => {
+    const files = (await Promise.all(set.files.filter(isCsv).map(f => api(`/api/setfiles/${f.id}/soc`, { quiet: true }).catch(() => null)))).filter(Boolean);
+    files.sort((a, b) => ts(a.start) - ts(b.start));
+    if (!files.length) return null;
+    const t0 = ts(files[0].start), pts = [], marks = [];
+    files.forEach((d, k) => {
+      const base = ts(d.start) - t0;
+      if (k) marks.push({ x: base, label: `File ${k + 1}` });
+      d.points.forEach(p => pts.push({ x: base + p[0], y: p[1], m: p[2], f: set.set_no, brk: false }));
+      if (pts.length) pts[pts.length - 1].brk = true;
+    });
+    return { set, files, pts, marks, span: pts.length ? pts[pts.length - 1].x : 0, last: pts.length ? pts[pts.length - 1].y : null };
+  }));
+  const ok = data.filter(d => d && d.pts.length);
+  if (!$('#socTab')) return; // left the tab while loading
+  if (!ok.length) { box.innerHTML = '<div class="card empty"><b>No SOC readings found</b><p>The attached files have no Date/Time and MB_SOC columns.</p></div>'; return; }
+  const many = ok.length > SERIES.length;
+  // colour slots: slot k shows in SERIES[k] and holds a set id (or null), so a set keeps its colour while others are ticked on/off
+  let sel = (S.socSets || []).map(id => ok.some(d => d.set.id === id) ? id : null);
+  if (!sel.some(Boolean)) sel = ok.slice(-SERIES.length).map(d => d.set.id); // newest sets the first time
+  const maxSpan = Math.max(...ok.map(d => d.span));
+  const dur = v => `${Math.floor(v / 3600)}h${String(Math.floor(v % 3600 / 60)).padStart(2, '0')}`;
+  box.innerHTML = `
+    <div class="card soc-all"><div class="card-h"><h3>All sets</h3><span class="small muted">MB_SOC (%) · time from the start of each set's test</span></div>
+      <div class="card-b">
+        <div class="soc-pick soc-sets">${ok.map(d => `<label><input type="checkbox" value="${d.set.id}" ${sel.includes(d.set.id) ? 'checked' : ''}><i></i>${esc(d.set.set_no)}</label>`).join('')}</div>
+        ${many ? `<div class="small muted" style="margin:-4px 0 8px">Up to ${SERIES.length} sets at once, so the lines stay easy to tell apart. Tick the ones to compare.</div>` : ''}
+        <div class="soc-wrap"><svg class="soc-svg" viewBox="${matchMedia('(max-width:700px)').matches ? '0 0 400 300' : '0 0 900 380'}" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>
+      </div></div>
+    <h3 class="sec-h">Each set <span class="c">${ok.length}</span></h3>
+    <div class="soc-grid-sets">${ok.map(d => `<div class="card soc-mini" data-id="${d.set.id}"><div class="card-b">
+        <div class="soc-mini-h"><a href="#/shipping/${d.set.id}"><b>${esc(d.set.set_no)}</b></a>
+          <span class="small muted">${d.files.length} file${d.files.length > 1 ? 's' : ''} · ${dur(d.span)}${d.last !== null ? ` · ends at <b>${d.last}%</b>` : ''}</span></div>
+        <div class="soc-wrap"><svg class="soc-svg" viewBox="0 0 460 210" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>
+      </div></div>`).join('')}</div>`;
+  // colours follow the set: the n-th ticked set keeps the n-th colour
+  const drawAll = () => {
+    box.querySelectorAll('.soc-sets label').forEach(l => { const k = sel.indexOf(+l.querySelector('input').value); l.querySelector('i').style.background = k < 0 ? 'var(--line)' : SERIES[k]; });
+    const shown = sel.map((id, k) => id && { d: ok.find(d => d.set.id === id), k }).filter(Boolean);
+    drawSoc(box.querySelector('.soc-all'), shown.map(({ d, k }) => ({ name: d.set.set_no, color: SERIES[k], pts: d.pts })), [], 'elapsed', 'compare', { x0: 0 });
+  };
+  drawAll();
+  box.querySelectorAll('.soc-sets input').forEach(c => c.onchange = () => {
+    const id = +c.value;
+    if (c.checked) {
+      let k = sel.indexOf(null); if (k < 0 && sel.length < SERIES.length) k = sel.length;
+      if (k < 0) { c.checked = false; return toast(`At most ${SERIES.length} sets at once`, 'err'); }
+      sel[k] = id;
+    } else { if (sel.filter(Boolean).length === 1) { c.checked = true; return; } sel[sel.indexOf(id)] = null; }
+    S.socSets = sel.slice();
+    drawAll();
+  });
+  ok.forEach(d => drawSoc(box.querySelector(`.soc-mini[data-id="${d.set.id}"]`), [{ name: d.set.set_no, color: SERIES[0], pts: d.pts }], d.marks, 'elapsed', 'combined', { x0: 0, x1: maxSpan }));
 }
 async function setAdd(body) {
   if (!requireWorker()) return null;

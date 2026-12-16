@@ -1728,7 +1728,7 @@ const ACT = {
   setAddTyped: async () => { const i = $('#setIn'); const v = i.value.trim(); if (!v) return; i.value = ''; try { await setAdd({ serial: v }); } catch (e) { } },
   setPick: el => setPick(el.dataset.p, +el.dataset.r || 0),
   setPickUnit: async el => {
-    if (el.dataset.f && !await ask({ title: 'This unit failed', message: `<b class="ser">${esc(el.dataset.sn)}</b> failed at <b>${esc(el.dataset.f)}</b>.<br>Pack it anyway? It shows as Failed in the set, and the set cannot be shipped until it passes a retest or is replaced.`, okText: 'Pack anyway' })) return;
+    if (el.dataset.f && !await ask({ title: 'This unit failed', message: `<b class="ser">${esc(el.dataset.sn)}</b> failed at <b>${esc(el.dataset.f)}</b>.<br>Pack it anyway? It shows as Failed in the set until it passes a retest or is replaced.`, okText: 'Pack anyway' })) return;
     closeModal(); try { await setAdd({ unit_id: +el.dataset.id, ...(+el.dataset.r ? { replace: +el.dataset.r } : {}) }); } catch (e) { } },
   setCam: () => {
     if (!requireWorker()) return;

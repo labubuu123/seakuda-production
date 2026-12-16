@@ -1983,7 +1983,7 @@ def ship_set(sid):
     missing = [p["name"] for p in products if p["code"] not in have]
     if missing:
         raise ApiError("The set is not complete. Missing: " + ", ".join(missing) + ".")
-    bad = [f"{u['serial']} ({u['status']})" for u in ss["units"] if u["state"] != "active" or u["status"] == "Failed"]
+    bad = [f"{u['serial']} ({u['status']})" for u in ss["units"] if u["state"] != "active"]
     if bad:
         raise ApiError("These units cannot be shipped: " + ", ".join(bad) + ".")
     t = now()

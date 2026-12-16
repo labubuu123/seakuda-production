@@ -1142,6 +1142,8 @@ function uploadFiles(url, files, btn) {
   });
 }
 const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+// SOC Chart tab: more colours so many sets can be shown together (repeats only after 20 sets)
+const SOC_COLORS = [...SERIES, '#0891b2', '#a16207', '#9333ea', '#65a30d', '#be185d', '#1e3a8a', '#ea580c', '#0f766e', '#7c2d12', '#64748b', '#c026d3', '#15803d'];
 async function socChart(ids) {
   const set = S.set, csv = set.files.filter(isCsv);
   ids = ids || csv.slice(-SERIES.length).map(f => f.id);
@@ -1250,8 +1252,11 @@ async function socTab(sets) {
   box.innerHTML = '<div class="loading-steps"><i></i><i></i><i></i></div>';
   const ts = t => new Date(t.replace(' ', 'T')).getTime() / 1000;
   // each set: its files joined end to end, time counted from the start of the set's first file
-  const data = await Promise.all(list.map(async set => {
-    const files = (await Promise.all(set.files.filter(isCsv).map(f => api(`/api/setfiles/${f.id}/soc`, { quiet: true }).catch(() => null)))).filter(Boolean);
+  const ids = list.flatMap(set => set.files.filter(isCsv).map(f => f.id));
+  const got = {}; // one request for every file, so the server isn't flooded
+  (await api('/api/setfiles/soc?ids=' + ids.join(','))).forEach((d, i) => { if (d) got[ids[i]] = d; });
+  const data = list.map(set => {
+    const files = set.files.filter(isCsv).map(f => got[f.id]).filter(Boolean);
     files.sort((a, b) => ts(a.start) - ts(b.start));
     if (!files.length) return null;
     const t0 = ts(files[0].start), pts = [], marks = [];
@@ -1262,21 +1267,20 @@ async function socTab(sets) {
       if (pts.length) pts[pts.length - 1].brk = true;
     });
     return { set, files, pts, marks, span: pts.length ? pts[pts.length - 1].x : 0, last: pts.length ? pts[pts.length - 1].y : null };
-  }));
+  });
   const ok = data.filter(d => d && d.pts.length);
   if (!$('#socTab')) return; // left the tab while loading
   if (!ok.length) { box.innerHTML = '<div class="card empty"><b>No SOC readings found</b><p>The attached files have no Date/Time and MB_SOC columns.</p></div>'; return; }
-  const many = ok.length > SERIES.length;
-  // colour slots: slot k shows in SERIES[k] and holds a set id (or null), so a set keeps its colour while others are ticked on/off
-  let sel = (S.socSets || []).map(id => ok.some(d => d.set.id === id) ? id : null);
-  if (!sel.some(Boolean)) sel = ok.slice(-SERIES.length).map(d => d.set.id); // newest sets the first time
+  // every set gets its own colour (fixed by its place in the list, so it never changes when others are ticked on/off)
+  const color = d => SOC_COLORS[ok.indexOf(d) % SOC_COLORS.length];
+  let sel = S.socSets ? S.socSets.filter(id => ok.some(d => d.set.id === id)) : ok.map(d => d.set.id); // all sets the first time
   const maxSpan = Math.max(...ok.map(d => d.span));
   const dur = v => `${Math.floor(v / 3600)}h${String(Math.floor(v % 3600 / 60)).padStart(2, '0')}`;
   box.innerHTML = `
     <div class="card soc-all"><div class="card-h"><h3>All sets</h3><span class="small muted">MB_SOC (%) · time from the start of each set's test</span></div>
       <div class="card-b">
-        <div class="soc-pick soc-sets">${ok.map(d => `<label><input type="checkbox" value="${d.set.id}" ${sel.includes(d.set.id) ? 'checked' : ''}><i></i>${esc(d.set.set_no)}</label>`).join('')}</div>
-        ${many ? `<div class="small muted" style="margin:-4px 0 8px">Up to ${SERIES.length} sets at once, so the lines stay easy to tell apart. Tick the ones to compare.</div>` : ''}
+        <div class="soc-sets-h"><button class="btn sm ghost" data-k="all">Show all</button><button class="btn sm ghost" data-k="none">Hide all</button><span class="small muted">Tick the sets to show · hover a name to highlight its line</span></div>
+        <div class="soc-pick soc-sets">${ok.map(d => `<label data-id="${d.set.id}"><input type="checkbox" value="${d.set.id}" ${sel.includes(d.set.id) ? 'checked' : ''}><i style="background:${color(d)}"></i>${esc(d.set.set_no)}</label>`).join('')}</div>
         <div class="soc-wrap"><svg class="soc-svg" viewBox="${matchMedia('(max-width:700px)').matches ? '0 0 400 300' : '0 0 900 380'}" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>
       </div></div>
     <h3 class="sec-h">Each set <span class="c">${ok.length}</span></h3>
@@ -1287,20 +1291,26 @@ async function socTab(sets) {
       </div></div>`).join('')}</div>`;
   // colours follow the set: the n-th ticked set keeps the n-th colour
   const drawAll = () => {
-    box.querySelectorAll('.soc-sets label').forEach(l => { const k = sel.indexOf(+l.querySelector('input').value); l.querySelector('i').style.background = k < 0 ? 'var(--line)' : SERIES[k]; });
-    const shown = sel.map((id, k) => id && { d: ok.find(d => d.set.id === id), k }).filter(Boolean);
-    drawSoc(box.querySelector('.soc-all'), shown.map(({ d, k }) => ({ name: d.set.set_no, color: SERIES[k], pts: d.pts })), [], 'elapsed', 'compare', { x0: 0 });
+    box.querySelectorAll('.soc-sets label').forEach(l => l.classList.toggle('off', !sel.includes(+l.dataset.id)));
+    const shown = ok.filter(d => sel.includes(d.set.id));
+    drawSoc(box.querySelector('.soc-all'), shown.map(d => ({ name: d.set.set_no, color: color(d), pts: d.pts })), [], 'elapsed', 'compare', { x0: 0 });
+    box.querySelectorAll('.soc-all polyline').forEach(pl => { const k = shown.findIndex(d => color(d) === pl.getAttribute('stroke')); pl.dataset.id = k < 0 ? '' : shown[k].set.id; });
   };
+  const save = () => { S.socSets = sel.slice(); drawAll(); };
+  box.querySelectorAll('.soc-sets-h button').forEach(b => b.onclick = () => {
+    sel = b.dataset.k === 'all' ? ok.map(d => d.set.id) : [];
+    box.querySelectorAll('.soc-sets input').forEach(c => c.checked = sel.includes(+c.value)); save();
+  });
+  // hover / touch a set name: its line stands out, the others fade
+  box.querySelectorAll('.soc-sets label').forEach(l => {
+    l.onmouseenter = () => box.querySelector('.soc-all').classList.add('focus') || box.querySelectorAll('.soc-all polyline').forEach(pl => pl.classList.toggle('hl', pl.dataset.id === l.dataset.id));
+    l.onmouseleave = () => box.querySelector('.soc-all').classList.remove('focus');
+  });
   drawAll();
   box.querySelectorAll('.soc-sets input').forEach(c => c.onchange = () => {
     const id = +c.value;
-    if (c.checked) {
-      let k = sel.indexOf(null); if (k < 0 && sel.length < SERIES.length) k = sel.length;
-      if (k < 0) { c.checked = false; return toast(`At most ${SERIES.length} sets at once`, 'err'); }
-      sel[k] = id;
-    } else { if (sel.filter(Boolean).length === 1) { c.checked = true; return; } sel[sel.indexOf(id)] = null; }
-    S.socSets = sel.slice();
-    drawAll();
+    sel = c.checked ? [...sel, id] : sel.filter(x => x !== id);
+    save();
   });
   ok.forEach(d => drawSoc(box.querySelector(`.soc-mini[data-id="${d.set.id}"]`), [{ name: d.set.set_no, color: SERIES[0], pts: d.pts }], d.marks, 'elapsed', 'combined', { x0: 0, x1: maxSpan }));
 }

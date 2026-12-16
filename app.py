@@ -1378,6 +1378,20 @@ def set_file_soc(fid):
     return jsonify({"id": f["id"], "name": f["name"], **cycle_data(f)})
 
 
+@app.get("/api/setfiles/soc")
+def set_files_soc():
+    """Several cycle test files' SOC in one request (Sets page, SOC Chart tab). A file that can't be read gives null."""
+    c, out = db(), []
+    ids = [int(x) for x in (request.args.get("ids") or "").split(",") if x.strip().isdigit()][:500]
+    for fid in ids:
+        try:
+            f = set_file_row(c, fid)
+            out.append({"id": f["id"], "name": f["name"], **cycle_data(f)})
+        except Exception:
+            out.append(None)
+    return jsonify(out)
+
+
 def cycle_data(f):
     """Parsed cycle test CSV (SOC points + serials tested), cached next to the file."""
     path = os.path.join(FILES, f"set-{f['set_id']}", f["stored"])

@@ -1241,3 +1241,9 @@ tr[data-act="goHref"]{cursor:pointer}
 @media (max-width:700px){
   .soc-all .card-h{flex-direction:column;align-items:flex-start;gap:2px}
 }
+.soc-sets-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.soc-sets-h .small{margin-left:6px}
+.soc-sets label.off{color:var(--ink3);font-weight:500}
+.soc-sets label.off i{opacity:.35}
+.soc-all.focus polyline{opacity:.15}
+.soc-all.focus polyline.hl{opacity:1;stroke-width:3.5}

@@ -1247,3 +1247,10 @@ tr[data-act="goHref"]{cursor:pointer}
 .soc-sets label.off i{opacity:.35}
 .soc-all.focus polyline{opacity:.15}
 .soc-all.focus polyline.hl{opacity:1;stroke-width:3.5}
+/* set page: a packed unit that failed stays in its slot, marked red, with Replace buttons */
+.slot.filled.failed{border-color:#fca5a5;background:#fef6f6}
+.slot .pill.st-Failed svg{width:12px;height:12px;margin-right:3px;vertical-align:-2px}
+.slot-fail{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#991b1b;background:#fee2e2;border-radius:10px;padding:9px 11px;line-height:1.4}
+.slot-fail svg{width:16px;height:16px;flex:none;margin-top:1px}
+.slot-rl{width:100%;font-size:12px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.05em}
+.dr-set-fail{display:block;color:#b91c1c;font-weight:600;margin-top:2px}

@@ -542,7 +542,7 @@ function renderDrawer() {
       </div>
       <div class="dr-meta"><span>Steps <b>${u.done_count}/${u.total_count}</b></span><span>Created <b>${fmtT(u.created_at)}</b> by <b>${esc(u.created_by)}</b></span>
         ${u.remark ? `<span>Remark <b>${esc(u.remark)}</b></span>` : ''}</div>
-      ${uset ? `<div class="dr-set on">${IC.ship}<span class="grow">${uset.status === 'Shipped' ? 'Shipped in set' : 'In set'} <b>${esc(uset.set_no)}</b>${uset.serial ? ` <span class="ser small">· ${esc(uset.serial)}</span>` : ''}</span><button class="btn sm pri" data-act="openSet" data-id="${uset.id}">Open set</button></div>`
+      ${uset ? `<div class="dr-set on">${IC.ship}<span class="grow">${uset.status === 'Shipped' ? 'Shipped in set' : 'In set'} <b>${esc(uset.set_no)}</b>${uset.serial ? ` <span class="ser small">· ${esc(uset.serial)}</span>` : ''}${u.status === 'Failed' && uset.status !== 'Shipped' ? '<small class="dr-set-fail">Failed: retest it, or replace it in the set</small>' : ''}</span><button class="btn sm pri" data-act="openSet" data-id="${uset.id}">Open set</button></div>`
         : (S.meta?.products.find(p => p.code === u.product) || {}).in_set ? `<div class="dr-set">${IC.ship}<span class="grow">Not in a set yet</span></div>` : ''}
       ${ub && !ub.current ? `<div class="dr-set dr-bt">${IC.layers}<span class="grow">${ub.status === 'Closed' ? 'In closed batch' : 'In batch'} <b>${esc(ub.name)}</b>${ub.status === 'Closed' ? ' · read-only' : ''}</span>
         ${u.state !== 'shipped' && u.state !== 'scrapped' && !u.set_id ? `<button class="btn sm" data-act="moveUnitBatch">Move to current batch</button>` : ''}</div>` : ''}
@@ -950,6 +950,7 @@ async function anStep(id) {
 const setProducts = () => (S.meta?.products || []).filter(p => p.in_set);
 // a long serial: the common start is faded, the last 6 digits (what people compare) stand out
 const serTail = sn => sn.length > 8 ? `<span class="sn"><span class="sn-h">${esc(sn.slice(0, -6))}</span><b>${esc(sn.slice(-6))}</b></span>` : `<span class="sn"><b>${esc(sn)}</b></span>`;
+const serTailText = sn => sn.length > 8 ? '…' + sn.slice(-6) : sn;
 // how far a packed unit is through its own process steps
 const unitDone = u => u.status === 'Completed' || u.status === 'Shipped';
 function unitTag(u) {
@@ -1052,9 +1053,12 @@ async function showSet(id) {
       : open ? '' : `<div class="banner teal">${IC.ship}<span>This set is shipped. Its units are locked.</span></div>`}
     <div class="slot-grid">${P.map(p => {
       const u = set.units.find(x => x.product === p.code), pc = prod(p.code);
-      return `<div class="card slot ${u ? 'filled' : ''}">
-        <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${u ? '<span class="pill st-Completed">Packed</span>' : '<span class="pill st-New">Missing</span>'}</div>
-        ${u ? `<div class="slot-st"><span class="muted small">Process steps</span>${unitTag(u)}${pill(u.status)}</div><div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>`
+      const bad = u && u.status === 'Failed';
+      return `<div class="card slot ${u ? 'filled' : ''} ${bad ? 'failed' : ''}">
+        <div class="row"><div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div><b>${esc(p.name)}</b><span class="grow"></span>${bad ? `<span class="pill st-Failed">${IC.alert}Failed</span>` : u ? '<span class="pill st-Completed">Packed</span>' : '<span class="pill st-New">Missing</span>'}</div>
+        ${u ? `<div class="slot-st"><span class="muted small">Process steps</span>${unitTag(u)}${pill(u.status)}</div><div class="slot-ser"><a class="ser" data-act="openUnit" data-id="${u.id}">${esc(u.serial)}</a>${open && !bad ? `<button class="btn sm ghost" data-act="setRemove" data-id="${u.id}" title="Remove from set">${IC.x}</button>` : ''}</div>
+          ${bad ? `<div class="slot-fail">${IC.alert}<span>Failed at <b>${esc(u.fail_step || 'a step')}</b>. It stays in the set until it passes a retest or is replaced.</span></div>
+            ${open ? `<div class="row slot-btns"><span class="slot-rl">Replace with:</span><button class="btn sm pri" data-act="setPick" data-p="${p.code}" data-r="${u.id}">${IC.seq}Choose from list</button><button class="btn sm pri" data-act="setCamOne" data-p="${p.code}" data-r="${u.id}">${IC.cam}Scan QR</button></div>` : ''}` : ''}`
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;
@@ -1327,18 +1331,18 @@ async function setAdd(body) {
     if (go) location.hash = '#/shipping/' + o.id;
     throw e;
   }
-  if (r.added) toast(`${r.added.name} ${r.added.serial} packed`); else if (r.message) toast(r.message);
+  if (r.added) toast(`${r.added.name} ${r.added.serial} ${body.replace ? 'put in as the replacement' : 'packed'}`); else if (r.message) toast(r.message);
   await showSet(S.set.id);
   return r;
 }
-async function setPick(code) {
+async function setPick(code, replace = 0) {
   const all = await api('/api/sets/available?product=' + code);
   const list = all.filter(u => u.in_set_id !== S.set.id); // not the ones already in this set
   const free = list.filter(u => !u.in_set_id).length;
   modal({
-    title: `Choose ${esc(prodName(code))}`, sub: `${free} not in any set yet (Completed first). Units already in another set are marked in orange. Failed units are not listed.`,
+    title: replace ? `Replace failed ${esc(prodName(code))} ${esc(serTailText((S.set.units.find(x => x.id === replace) || {}).serial || ''))}` : `Choose ${esc(prodName(code))}`, sub: `${free} not in any set yet (Completed first). Units already in another set are marked in orange. Failed units are not listed.`,
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
-      <div class="pick-list">${list.map(u => `<button class="pick-i ${u.in_set_id ? 'taken' : ''}" data-act="setPickUnit" data-id="${u.id}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b>
+      <div class="pick-list">${list.map(u => `<button class="pick-i ${u.in_set_id ? 'taken' : ''}" data-act="setPickUnit" data-id="${u.id}" data-r="${replace}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b>
         <span class="row" style="gap:6px">${u.batch_id !== (S.set.batch || {}).id ? `<span class="pill bt-tag" title="Left over from another batch">${esc(u.batch_name || '')}${u.batch_status === 'Closed' ? ' (closed)' : ''}</span>` : ''}${u.in_set_id ? `<span class="pill in-set">In ${esc(u.in_set_no)}</span>` : ''}<span class="pill st-${u.status.replace(/ /g, '')}">${esc(u.status)}</span></span></button>`).join('')}</div>`
       : `<div class="empty" style="padding:20px">No ${esc(prodName(code))} units are available.</div>`,
     foot: `<button class="btn" onclick="closeModal()">Close</button>`,
@@ -1722,15 +1726,19 @@ const ACT = {
     toast(`Set ${set.set_no} created`); location.hash = '#/shipping/' + set.id;
   },
   setAddTyped: async () => { const i = $('#setIn'); const v = i.value.trim(); if (!v) return; i.value = ''; try { await setAdd({ serial: v }); } catch (e) { } },
-  setPick: el => setPick(el.dataset.p),
-  setPickUnit: async el => { closeModal(); try { await setAdd({ unit_id: +el.dataset.id }); } catch (e) { } },
+  setPick: el => setPick(el.dataset.p, +el.dataset.r || 0),
+  setPickUnit: async el => { closeModal(); try { await setAdd({ unit_id: +el.dataset.id, ...(+el.dataset.r ? { replace: +el.dataset.r } : {}) }); } catch (e) { } },
   setCam: () => {
     if (!requireWorker()) return;
     cameraScan({ title: `Scan each product's QR (${setProducts().map(p => p.name).join(', ')})`, continuous: true, onCode: t => setAdd({ serial: t }).then(() => {
       if (S.set.units.length === setProducts().length) { stopCamera(); toast('All products packed — ready'); }
     }) });
   },
-  setCamOne: el => { if (!requireWorker()) return; cameraScan({ title: 'Scan the ' + prodName(el.dataset.p) + ' QR', onCode: t => setAdd({ serial: t, product: el.dataset.p }).catch(() => { }) }); },
+  setCamOne: el => {
+    if (!requireWorker()) return;
+    const r = +el.dataset.r || 0, old = r && S.set.units.find(x => x.id === r);
+    cameraScan({ title: old ? `Scan the new ${prodName(el.dataset.p)} to replace ${serTailText(old.serial)}` : 'Scan the ' + prodName(el.dataset.p) + ' QR', onCode: t => setAdd({ serial: t, product: el.dataset.p, ...(r ? { replace: r } : {}) }).catch(() => { }) });
+  },
   setRemove: async el => {
     const u = S.set.units.find(x => x.id === +el.dataset.id);
     if (!requireWorker() || !await ask({ title: `Remove ${esc(u.serial)} from this set?`, message: 'The unit goes back to “Ready”.', okText: 'Remove' })) return;

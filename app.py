@@ -1912,6 +1912,14 @@ def set_add_unit(sid):
     if d.get("product") and d["product"] != u["product"]:  # scanned from a product slot: must be that product
         want = c.execute("SELECT name FROM products WHERE code=?", (d["product"],)).fetchone()
         raise ApiError(f"{u['serial']} is a {pname}, not a {want['name'] if want else d['product']}.")
+    old = None  # replacing a unit already in the set (e.g. one that failed): the new one takes its place in one step
+    if d.get("replace"):
+        old = c.execute("SELECT * FROM units WHERE id=? AND set_id=?", (d["replace"], sid)).fetchone()
+        if not old:
+            raise ApiError("The unit being replaced is no longer in this set. Please refresh.")
+        if old["product"] != u["product"]:
+            want = c.execute("SELECT name FROM products WHERE code=?", (old["product"],)).fetchone()
+            raise ApiError(f"{u['serial']} is a {pname}, not a {want['name'] if want else old['product']}.")
     if u["set_id"] == sid:
         return jsonify({**set_detail(c, sid), "added": None, "message": f"{pname} {u['serial']} is already in this set."})
     if u["set_id"]:
@@ -1926,8 +1934,10 @@ def set_add_unit(sid):
     if u["status"] == "Failed":
         raise ApiError(f"{pname} {u['serial']} FAILED at {u['fail_step'] or 'a step'}. Failed units cannot be added to a set - "
                        "fix it and pass the retest first.")
-    have = c.execute("SELECT serial FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
-    if have:
+    have = c.execute("SELECT id, serial, status FROM units WHERE set_id=? AND product=?", (sid, u["product"])).fetchone()
+    if have and not (old and have["id"] == old["id"]):
+        if have["status"] == "Failed":
+            raise ApiError(f"This set has a failed {pname} ({have['serial']}). Press 'Replace' on it to put this one in its place.")
         raise ApiError(f"This set already has a {pname} ({have['serial']}). Remove it first to change it.")
     if u["batch_id"] != ss["batch_id"]:  # a unit left over from another batch
         ub = c.execute("SELECT name, status FROM batches WHERE id=?", (u["batch_id"],)).fetchone()
@@ -1937,8 +1947,11 @@ def set_add_unit(sid):
         c.execute("UPDATE units SET batch_id=? WHERE id=?", (ss["batch_id"], u["id"]))
         log(c, w, "Moved to batch", f"{ub['name'] if ub else '?'} → {ss['batch']['name']} (packed into {ss['set_no']})",
             u["product"], u["serial"])
+    if old:
+        c.execute("UPDATE units SET set_id=NULL, updated_at=?, updated_by=? WHERE id=?", (now(), w, old["id"]))
+        log(c, w, "Replaced in set", f"{ss['set_no']} · replaced by {u['serial']}", old["product"], old["serial"])
     c.execute("UPDATE units SET set_id=?, updated_at=?, updated_by=? WHERE id=?", (sid, now(), w, u["id"]))
-    log(c, w, "Packed into set", ss["set_no"], u["product"], u["serial"])
+    log(c, w, "Packed into set", f"{ss['set_no']} · replacing {old['serial']}" if old else ss["set_no"], u["product"], u["serial"])
     auto_tick_cycle_test(c, sid, w, unit_ids={u["id"]})
     changed()
     return jsonify({**set_detail(c, sid), "added": {"product": u["product"], "serial": u["serial"], "name": pname}})

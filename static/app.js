@@ -261,7 +261,7 @@ function prodCard(p) {
     <div class="legend">${STATUSES.filter(s => p.counts[s]).map(s => `<span data-act="${s === 'Failed' || s === 'On Hold' ? 'queueFailed' : 'goStatus'}" data-p="${p.code}" data-s="${s}"><i style="background:${ST_COLOR[s]}"></i>${s} <b>${p.counts[s]}</b></span>`).join('') || '<span class="faint">No units yet</span>'}</div>
     ${targetBox(p)}
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>at this step</span></div>
-    <div class="pipe">${(nos => p.steps.map((s, i) => ({ ...s, stage: nos[i] })))(stepNos(p.steps)).map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="done" title="Click to see which units did this step">
+    <div class="pipe">${(nos => p.steps.map((s, i) => ({ ...s, stage: nos[i] })))(stepNos(p.steps)).map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Click to see which units did this step">
         <span class="n ${/[A-Z]/.test(s.stage) ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? (s.only_ids ? `<span class="wip" data-act="queueIds" data-ids="${s.only_ids.join(',')}" data-title="${esc(p.name)} · only ${esc(s.name)} left" title="Units with only this step left - click to see them">${s.waiting} in progress</span>` : `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>`) : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>${s.none_done ? `
@@ -291,7 +291,7 @@ function targetBox(p) {
 }
 // tap a process step: which units did it (done), failed it, are at it now, or have not reached it yet
 const STEP_TABS = [['done', 'Done'], ['now', 'In progress'], ['fail', 'Failed'], ['todo', 'Not yet']];
-async function stepUnits(id, tab = 'done') {
+async function stepUnits(id, tab = 'now') {
   const d = await api(`/api/steps/${id}/units?${bq()}`);
   const draw = t => {
     const list = d[t], title = `${prodName(d.step.product)} · ${d.step.name} · ${STEP_TABS.find(x => x[0] === t)[1]}`;
@@ -1716,7 +1716,7 @@ const ACT = {
   pickBatch,
   queueIds: el => openQueue(el.dataset.title, el.dataset.ids.split(',').map(id => ({ id: +id }))),
   setTarget: async (el, e) => { e && e.stopPropagation(); if (!requireWorker()) return; S.meta.batches = await api('/api/batches'); const b = S.meta.batches.find(x => x.id === viewBatchId()); if (b) batchForm(b); },
-  stepUnits: (el, e) => { e && e.stopPropagation(); stepUnits(+el.dataset.id, el.dataset.t || 'done'); },
+  stepUnits: (el, e) => { e && e.stopPropagation(); stepUnits(+el.dataset.id, el.dataset.t || 'now'); },
   viewBatch: el => {
     S.batch = +el.dataset.id || null; S.summary = null; closeModal();
     const pg = (location.hash.slice(2) || 'dashboard').split('/')[0];

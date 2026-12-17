@@ -1569,3 +1569,28 @@ form.busy button{opacity:.6}
   .tabbar .tb .ic{width:20px;height:20px}
   .tb-scan .fab{width:46px;height:46px}
 }
+
+/* ---- Sets page on phones: cards fit the screen, more compact, serial keeps its last digits visible */
+.ss-grid>*{min-width:0}
+.ss-card .sn{display:inline-flex;min-width:0;flex:0 1 auto}
+.ss-card .sn-h{direction:rtl;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
+.ss-card .sn b{flex:none}
+.ss-line>:last-child{margin-left:auto;flex:none}
+@media (max-width:700px){
+  .ph-hide{display:none}
+  .ph-only{display:inline}
+  .page-h p{font-size:13px}
+  .ss-tabs{margin-bottom:14px}
+  .ss-tabs button{font-size:13.5px;white-space:nowrap;gap:5px}
+  .ss-top{margin-bottom:10px;gap:10px}
+  .ss-grid{gap:10px}
+  .ss-card{padding:14px 14px 12px;gap:9px;border-radius:16px}
+  .ss-name{font-size:15.5px}
+  .ss-card .ss-slots{gap:5px}
+  .ss-line{gap:8px;font-size:12.5px}
+  .ss-line .pn{width:44px;font-size:11.5px}
+  .ss-card .sn{font-size:12px}
+  .ss-foot{padding-top:8px;font-size:11px}
+}
+.ph-only{display:none}
+@media (max-width:700px){.ph-only{display:inline}}

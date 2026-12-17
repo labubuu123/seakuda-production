@@ -2233,8 +2233,8 @@ function measurePart(skipHelp) {
     localStorage.setItem('seakuda.measured', '1');
     const L = d.screw ? d.shank : d.length, D = d.screw ? d.dia : d.width;
     modal({
-      title: d.screw ? `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm` : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`,
-      sub: d.screw ? `Screw: length ${fmtQ(L)} mm without the head (${fmtQ(d.length)} mm with it), thread Ø ${fmtQ(D)} mm, head Ø ${fmtQ(d.head_dia)} mm` : `Length ${fmtQ(d.length)} mm, width ${fmtQ(d.width)} mm`,
+      title: d.screw ? (d.thread && d.std_len ? `${d.thread} × ${fmtQ(d.std_len)}` : `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm`) : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`,
+      sub: d.screw ? `${d.std_len ? `Standard size ${d.thread || ''} × ${fmtQ(d.std_len)} · measured ` : 'Screw: '}length ${fmtQ(L)} mm without the head (${fmtQ(d.length)} mm with it), thread Ø ${fmtQ(D)} mm, head Ø ${fmtQ(d.head_dia)} mm` : `Length ${fmtQ(d.length)} mm, width ${fmtQ(d.width)} mm`,
       body: `<div class="ms"><div class="ms-pics">${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}${d.picture ? `<img class="ms-pic" src="${d.picture}" alt="The card, straightened">` : ''}</div>
         ${d.matches.length ? `<div class="fp-list">${d.matches.map((x, i) => `<button class="fp-i ${x.fits && !i ? 'first' : ''}" data-act="partOpen" data-id="${x.id}">
             <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>

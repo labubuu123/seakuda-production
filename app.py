@@ -2774,6 +2774,8 @@ body{{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;color:#111}}
 # ---------------------------------------------------------------- measuring card: size of a part from a photo
 # A printed card with 4 ArUco markers (ids 0-3) in its corners. Their known positions turn the photo into a
 # straight top-down view at 10 pixels per mm, so the part lying on the card can be measured in mm.
+SCREW_LENGTHS = [2, 2.5, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90,
+                 100, 110, 120, 130, 140, 150]
 CARD_W, CARD_H, CARD_M = 150.0, 100.0, 18.0  # card and marker size, mm
 CARD_POS = {0: (0, 0), 1: (CARD_W - CARD_M, 0), 2: (CARD_W - CARD_M, CARD_H - CARD_M), 3: (0, CARD_H - CARD_M)}
 MPX = 10  # pixels per mm in the straightened view
@@ -2832,37 +2834,116 @@ def measure_photo(data):
     fit = np.linalg.norm(cv2.perspectiveTransform(src[None], H)[0] - dst, axis=1).max() / MPX
     if fit > 1.5:  # the corners do not agree: the card is bent, folded or not flat
         raise ApiError("The measuring card does not lie flat (or a corner square is covered). Flatten the card and take the photo again.")
-    W, Hh = int(CARD_W * MPX), int(CARD_H * MPX)
-    top = cv2.warpPerspective(rgb, H, (W, Hh), flags=cv2.INTER_LINEAR, borderValue=(255, 255, 255))
-    # where a part can lie: the card without its markers and a thin edge
-    area = np.zeros((Hh, W), "uint8")
-    cv2.rectangle(area, (3 * MPX, 3 * MPX), (W - 3 * MPX, Hh - 3 * MPX), 255, -1)
+    # the straightened view also shows the paper around the card (E mm on each side): a part may lie partly past
+    # the card's edge, e.g. a long screw whose head is just outside the printed frame
+    E = 25
+    W, Hh = int((CARD_W + 2 * E) * MPX), int((CARD_H + 2 * E) * MPX)
+    H = np.array([[1, 0, E * MPX], [0, 1, E * MPX], [0, 0, 1]], "float64") @ H
+    top = cv2.warpPerspective(rgb, H, (W, Hh), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0))
+    o = E * MPX  # where the card starts in this view
+    card = np.zeros((Hh, W), "uint8")  # the card itself, without its markers and a thin edge
+    cv2.rectangle(card, (o + 3 * MPX, o + 3 * MPX), (o + int(CARD_W * MPX) - 3 * MPX, o + int(CARD_H * MPX) - 3 * MPX), 255, -1)
+    area = np.full((Hh, W), 255, "uint8")  # where a part may be: everywhere except the black markers
     for x, y in CARD_POS.values():
-        cv2.rectangle(area, (int((x - 2) * MPX), int((y - 2) * MPX)), (int((x + CARD_M + 2) * MPX), int((y + CARD_M + 2) * MPX)), 0, -1)
-    g = cv2.GaussianBlur(cv2.cvtColor(top, cv2.COLOR_RGB2GRAY), (5, 5), 0)
+        p0 = (o + int((x - 2) * MPX), o + int((y - 2) * MPX)); p1 = (o + int((x + CARD_M + 2) * MPX), o + int((y + CARD_M + 2) * MPX))
+        cv2.rectangle(card, p0, p1, 0, -1)
+        cv2.rectangle(area, p0, p1, 0, -1)
+    frame = np.zeros((Hh, W), "uint8")  # the thin printed line around the card
+    cv2.rectangle(frame, (o, o), (o + int(CARD_W * MPX), o + int(CARD_H * MPX)), 255, int(3 * MPX))
+    raw = cv2.cvtColor(top, cv2.COLOR_RGB2GRAY).astype("float32")
     sat = cv2.cvtColor(top, cv2.COLOR_RGB2HSV)[..., 1]
-    bg = float(np.median(g[area > 0]))
-    mask = (((g < bg - 35) | (sat > 70)) & (area > 0)).astype("uint8") * 255
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), "uint8"))
+    bg = float(np.median(raw[card > 0]))
+    marks = (area == 0).astype("uint8") * 255
+
+    def paper_light(hide):
+        """How bright the bare paper is at every point (light is never even across the card): the places in
+        `hide` (markers, the part) are filled in from the paper around them."""
+        f = 4
+        small = cv2.resize(np.clip(raw, 0, 255).astype("uint8"), None, fx=1 / f, fy=1 / f, interpolation=cv2.INTER_AREA)
+        hm = cv2.resize(hide, (small.shape[1], small.shape[0]), interpolation=cv2.INTER_NEAREST)
+        small = cv2.inpaint(small, hm, 8, cv2.INPAINT_TELEA).astype("float32")
+        small = cv2.GaussianBlur(small, (0, 0), 3)
+        return np.maximum(cv2.resize(small, (W, Hh), interpolation=cv2.INTER_LINEAR), 1)
+
+    def clean(m):  # drop specks, and the thin printed frame line (a part is much thicker than it)
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), "uint8"))
+        thin = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((7, 7), "uint8"))
+        return np.where(frame > 0, thin, m)
+
+    # 1) roughly where the part is: clearly darker than the paper near it, or coloured
+    big = cv2.dilate(((raw < bg - 25) & (area > 0)).astype("uint8") * 255, np.ones((3 * MPX + 1, 3 * MPX + 1), "uint8"))
+    big = cv2.bitwise_or(big, (raw < 0.6 * bg).astype("uint8") * 255)
+    pap = paper_light(cv2.bitwise_or(big, cv2.dilate(marks, np.ones((9, 9), "uint8"))))
+    n = raw / pap  # 1 = bare paper, lower = darker than the paper around it
+    mask = clean((((n < 0.85) | (sat > 70)) & (area > 0)).astype("uint8") * 255)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), "uint8"))
+
+    def off_edge(m):  # leave out what runs off the view (the table around the paper) - it may surround the card
+        nl, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        keep = np.zeros(nl, bool)
+        for j in range(1, nl):
+            x, y, w, h = st[j, :4]
+            keep[j] = x > 2 and y > 2 and x + w < W - 3 and y + h < Hh - 3
+        return np.where(keep[lab], 255, 0).astype("uint8")
+    mask = off_edge(mask)
     cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    def inside(c):  # not touching the edge of the measuring area (e.g. the table showing at a corner)
+
+    def on_card(c):  # mostly on the card, and not running off the picture (the table, the edge of the paper)
         x, y, w, h = cv2.boundingRect(c)
-        return x > 4 * MPX and y > 4 * MPX and x + w < W - 4 * MPX and y + h < Hh - 4 * MPX
-    cnts = [c for c in cnts if cv2.contourArea(c) > 3 * MPX * MPX and inside(c)]
+        if x <= 2 or y <= 2 or x + w >= W - 3 or y + h >= Hh - 3:
+            return False
+        one = np.zeros((Hh, W), "uint8")
+        cv2.drawContours(one, [c], -1, 255, -1)
+        a = cv2.countNonZero(one)
+        return a > 0 and cv2.countNonZero(one & card) >= 0.5 * a
+    cnts = [c for c in cnts if cv2.contourArea(c) > 3 * MPX * MPX and on_card(c)]
     if not cnts:
         raise ApiError("No part was found on the card. Put it in the white middle of the card, not on the black squares.")
     cnt = max(cnts, key=cv2.contourArea)
-    # the exact edge: halfway between the card's white and the part's own shade (a blurry edge counts half)
-    near = np.zeros_like(mask)
-    cv2.drawContours(near, [cnt], -1, 255, -1)
-    obj = float(np.median(g[near > 0]))
-    near = cv2.dilate(near, np.ones((2 * MPX + 1, 2 * MPX + 1), "uint8"))
-    fine = (((g < (bg + obj) / 2) | (sat > 70)) & (near > 0) & (area > 0)).astype("uint8") * 255
-    fine = cv2.morphologyEx(fine, cv2.MORPH_CLOSE, np.ones((5, 5), "uint8"))
-    fc, _ = cv2.findContours(fine, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    if fc:
-        cnt = max(fc, key=cv2.contourArea)
+    seed = np.zeros((Hh, W), "uint8")
+    cv2.drawContours(seed, [cnt], -1, 255, -1)
+
+    # 2) the paper's brightness again, now with the whole part (and its shadow) left out
+    pap = paper_light(cv2.bitwise_or(cv2.dilate(seed, np.ones((4 * MPX + 1, 4 * MPX + 1), "uint8")),
+                                     cv2.dilate(marks, np.ones((9, 9), "uint8"))))
+    n = raw / pap
+    near = cv2.dilate(seed, np.ones((3 * MPX + 1, 3 * MPX + 1), "uint8")) & area
+
+    def biggest_on_seed(m):
+        cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        best, score = None, 0
+        for c in cs:
+            one = np.zeros((Hh, W), "uint8")
+            cv2.drawContours(one, [c], -1, 255, -1)
+            sc = cv2.countNonZero(one & seed)
+            if sc > score:
+                best, score = c, sc
+        return best
+
+    # a) everything darker than the paper (the part, and its shadow if there is one)
+    dark = clean((((n < 0.9) | (n > 1.15) | (sat > 70)) & (near > 0)).astype("uint8") * 255)
+    dark = cv2.morphologyEx(dark, cv2.MORPH_CLOSE, np.ones((5, 5), "uint8"))
+    ca = biggest_on_seed(off_edge(dark))
+    # b) the part only: a shadow is an even grey (no texture) only a little darker than the paper; the part
+    #    is much darker, has texture (metal, threads, print), shines brighter than the paper, or is coloured
+    k = (5, 5)
+    sd = np.sqrt(np.maximum(cv2.blur(n * n, k) - cv2.blur(n, k) ** 2, 0))
+    real = (((n < 0.5) | (n > 1.15) | (sat > 70) | ((sd > 0.02) & (n < 0.97))) & (near > 0)).astype("uint8") * 255
+    real = cv2.morphologyEx(real, cv2.MORPH_CLOSE, np.ones((3, 3), "uint8"))
+    real = cv2.morphologyEx(real, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))  # thin shadow edges
+    real = cv2.morphologyEx(real, cv2.MORPH_CLOSE, np.ones((5, 5), "uint8"))
+    cb = biggest_on_seed(off_edge(real))
+    if ca is not None:
+        cnt = ca
+    if cb is not None and ca is not None and cv2.contourArea(cb) >= 0.45 * cv2.contourArea(ca):
+        # the texture spreads the edge by about 2 px: take that back
+        one = np.zeros((Hh, W), "uint8")
+        cv2.drawContours(one, [cb], -1, 255, -1)
+        one = cv2.erode(one, np.ones((3, 3), "uint8"), iterations=2)
+        cs, _ = cv2.findContours(one, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        if cs:
+            cnt = max(cs, key=cv2.contourArea)
+    mask = seed
     (cx, cy), (rw, rh), ang = cv2.minAreaRect(cnt)
     if rw < rh:
         rw, rh, ang = rh, rw, ang + 90
@@ -2880,9 +2961,9 @@ def measure_photo(data):
     width = float(np.percentile(prof, 98))
     out = {"length": round(length, 1), "width": round(width, 1), "markers": len(found)}
     # a head: one end clearly wider than the rest (screws, bolts, pins)
-    head = None
+    head, head_end = None, 0
     sm = np.convolve(prof, np.ones(3) / 3, mode="same")
-    for side in (sm, sm[::-1]):
+    for end, side in enumerate((sm, sm[::-1])):
         above = side > core * 1.35
         start = next((i for i in range(min(len(side), int(1.5 * MPX))) if above[i]), None)  # the very end may be slanted
         if start is None:
@@ -2891,12 +2972,44 @@ def measure_photo(data):
         while i < len(side) and above[i]:
             i += 1
         if i - start >= 0.6 * MPX and (head is None or i > head):
-            head = i
-    if head and width > core * 1.4 and length > 2.2 * core:
-        out.update({"screw": True, "shank": round(length - head / MPX, 1), "dia": round(core, 1), "head_dia": round(width, 1)})
+            head, head_end = i, end
+    screw = bool(head and width > core * 1.4 and length > 2.2 * core)
+    shank = length - head / MPX if screw else None
+    # a round part stands above the card (a screw head 7 mm high): seen from a phone held close, its top edges look
+    # pushed away from the spot under the camera. Where the camera was is known from the 4 corner squares, so the
+    # ends are moved back. Only for round, long parts (screws, pins, rods) - their height is their width.
+    cam = _camera_over_card(H, rgb.shape, _focal35(data), E)
+    if cam and (screw or length > 4 * core):
+        Cx, Cy, Z = cam
+        cxr = R @ np.array([(Cx + E) * MPX, (Cy + E) * MPX, 1.0])  # the spot under the camera, in the straightened part
+        sc = cxr[0] / MPX  # ... as a position along the part (mm)
+        a0, a1 = xs[0] / MPX, (xs[-1] + 1) / MPX  # the two ends, along the part
+
+        def back(pos, h):
+            return pos - (pos - sc) * h / Z
+        hs = [core, core]
+        if screw:
+            hs[head_end] = width
+        t0, t1 = back(a0, hs[0]), back(a1, hs[1])
+        if screw:  # where the head meets the shank: the head is seen there at the height where it is 1.35 x the shank wide
+            D, d = width, min(core * 1.35, width * 0.999)
+            ht = (D - np.sqrt(max(D * D - d * d, 0))) / 2
+            hb = a0 + head / MPX if head_end == 0 else a1 - head / MPX
+            tb = back(hb, ht)
+            shank = (t1 - tb) if head_end == 0 else (tb - t0)
+        length = t1 - t0
+        core *= 1 - core / 2 / Z
+        width *= 1 - width / 2 / Z
+        out.update({"length": round(float(length), 1), "width": round(float(width), 1), "camera_mm": int(round(Z))})
+    if screw:
+        out.update({"screw": True, "shank": round(float(shank), 1), "dia": round(float(core), 1), "head_dia": round(float(width), 1)})
         near = min(METRIC, key=lambda m: abs(m[0] - core))
         if abs(near[0] - core) <= 0.35:
             out["thread"] = near[1]
+        # the nearest standard screw length (ISO), when the measurement is close to one
+        std = min(SCREW_LENGTHS, key=lambda v: abs(v - shank))
+        if abs(std - shank) <= max(1.2, std * 0.02):
+            out["std_len"] = std
     # a picture of what was measured, for the worker to check
     show = top.copy()
     cv2.drawContours(show, [cnt], -1, (220, 30, 30), 3)
@@ -3010,6 +3123,36 @@ def _forget_photo(pid, fid, stored):
             os.remove(os.path.join(part_folder(pid), name))
         except OSError:
             pass
+
+
+def _focal35(data):
+    """The lens's focal length in 35 mm terms, from the photo's details (most phone main cameras: about 26 mm)."""
+    try:
+        import io
+        from PIL import Image
+        f = Image.open(io.BytesIO(data)).getexif().get_ifd(0x8769).get(41989)
+        return float(f) if f and 12 <= float(f) <= 200 else 26.0
+    except Exception:
+        return 26.0
+
+
+def _camera_over_card(H, shape, f35, E):
+    """Where the phone was when the photo was taken: the spot on the card under it (mm) and its height (mm).
+    H turns photo points into the straightened view (E mm of paper around the card, MPX pixels per mm)."""
+    import numpy as np
+    h, w = shape[:2]
+    f = f35 / 43.27 * np.hypot(w, h)
+    K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]])
+    S = np.array([[MPX, 0, E * MPX], [0, MPX, E * MPX], [0, 0, 1]], "float64")
+    B = np.linalg.inv(K) @ np.linalg.inv(H) @ S  # card mm -> camera rays
+    lam = 1 / np.linalg.norm(B[:, 0])
+    r1, r2, t = B[:, 0] * lam, B[:, 1] * lam, B[:, 2] * lam
+    Rm = np.column_stack([r1, r2, np.cross(r1, r2)])
+    C = -Rm.T @ t
+    Z = abs(C[2])
+    if not (60 <= Z <= 1500) or abs(np.linalg.norm(r2) - 1) > 0.15:
+        return None
+    return float(C[0]), float(C[1]), float(Z)
 
 
 def _open_rgb(src, size=800):

@@ -3185,11 +3185,51 @@ def cut_background(path):
         with _cut_lock:  # one at a time: the model uses all the processor cores
             if _cut_session is None:
                 _cut_session = new_session("isnet-general-use")
-            cut = remove(im, session=_cut_session, post_process_mask=True)
-        a = np.asarray(cut.getchannel("A"), "float32") / 255
+            rgb = np.asarray(im)
+            h, w = rgb.shape[:2]
+            a = np.asarray(remove(im, session=_cut_session, only_mask=True, post_process_mask=True), "float32") / 255
+            import cv2
+            edge = np.median(np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]]), axis=0).astype("uint8")
+            # When the part fills the picture (a PCB from close up) the model can take the most eye-catching thing ON
+            # it (a piece of tape) for the part. Signs: a plain table at the edges, only a small piece kept of what
+            # differs from the table, and the rest of it busy (a PCB) rather than plain (the paper under a screw).
+            # Then it looks again with a margin of the table's colour around the photo, which finds the whole part.
+            lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype("float32")
+            b = max(4, int(0.03 * min(h, w)))
+            border = np.concatenate([lab[:b].reshape(-1, 3), lab[-b:].reshape(-1, 3), lab[:, :b].reshape(-1, 3), lab[:, -b:].reshape(-1, 3)])
+            med = np.median(border, axis=0)
+            plain_edge = (np.linalg.norm(border - med, axis=1) < 20).mean() >= 0.6
+            differs = np.linalg.norm(lab - med, axis=2) > 25
+            kept = a > 0.5
+            rest = differs & ~cv2.dilate(kept.astype("uint8"), np.ones((15, 15), "uint8")).astype(bool)
+            busy = rest.any() and (cv2.Canny(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), 60, 160) > 0)[rest].mean() > 0.06
+            if plain_edge and kept.mean() < 0.3 * max(differs.mean(), 1e-3) and busy:
+                p = int(0.2 * max(h, w))
+                big = np.empty((h + 2 * p, w + 2 * p, 3), "uint8")
+                big[:] = edge
+                big[p:p + h, p:p + w] = rgb
+                a = np.asarray(remove(Image.fromarray(big), session=_cut_session, only_mask=True, post_process_mask=True),
+                               "float32")[p:p + h, p:p + w] / 255
+        # holes inside the part's outline are filled (the model leaves patches on a busy PCB), unless the hole has the
+        # table's colour (the hole of a washer or a bracket)
+        solid = (a > 0.3).astype("uint8")
+        cnts, hier = cv2.findContours(solid, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        if hier is not None:
+            lab_img = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype("float32")
+            edge_lab = cv2.cvtColor(edge[None, None], cv2.COLOR_RGB2LAB)[0, 0].astype("float32")
+            fill = np.zeros_like(solid)
+            for k, cnt in enumerate(cnts):
+                if hier[0][k][3] < 0:
+                    continue  # an outline, not a hole
+                hole = cv2.drawContours(np.zeros_like(solid), [cnt], -1, 1, -1).astype(bool)
+                if hole.sum() and np.linalg.norm(lab_img[hole].mean(0) - edge_lab) > 22:
+                    fill |= hole
+            a = np.maximum(a, fill.astype("float32"))
+            a[(a > 0.3) & (cv2.erode(solid | fill, np.ones((5, 5), "uint8")) > 0)] = 1.0  # solid inside, soft only at the edge
+        cut = im.copy()
+        cut.putalpha(Image.fromarray((np.clip(a, 0, 1) * 255).astype("uint8")))
         # only the part itself: other things in the picture (a cable lying next to it) are left out - pieces much
         # smaller than the biggest one, or far from it
-        import cv2
         n, lab, st, _ = cv2.connectedComponentsWithStats((a > 0.5).astype("uint8"), connectivity=8)
         if n > 2:
             areas = st[1:, cv2.CC_STAT_AREA]
@@ -3751,6 +3791,33 @@ def part_photo_edit_src(fid, what):
     r = app.response_class(buf.getvalue(), mimetype=mime)
     r.headers["Cache-Control"] = "no-store"
     return r
+
+
+@app.get("/api/partphotos/<int:fid>/automask")
+def part_photo_automask(fid):
+    """The background worked out again (newest method) for the editor: a mask the worker can still change before saving."""
+    import io
+    import shutil
+    import tempfile
+    from PIL import Image
+    f = db().execute("SELECT * FROM part_photos WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("Picture not found.", 404)
+    folder = part_folder(f["part_id"])
+    src = os.path.join(folder, _orig_of(f["part_id"], f["stored"]) or f["stored"])
+    tmp = tempfile.mkdtemp(prefix="seakuda_cut_")
+    try:
+        path = os.path.join(tmp, "p" + os.path.splitext(src)[1])
+        _open_rgb(src, 2000).save(path, "JPEG", quality=95)
+        if not cut_background(path):
+            raise ApiError("The part could not be told from the background in this photo. Paint it by hand instead.")
+        b = io.BytesIO()
+        Image.open(os.path.join(tmp, "mask_p.png")).save(b, "PNG")
+        r = app.response_class(b.getvalue(), mimetype="image/png")
+        r.headers["Cache-Control"] = "no-store"
+        return r
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 @app.post("/api/partphotos/<int:fid>/mask")

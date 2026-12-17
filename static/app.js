@@ -2374,7 +2374,7 @@ async function photoBgEdit(fid) {
     body: `<div class="be"><div class="be-tools">
         <div class="seg be-mode"><button class="on" data-m="erase">Remove</button><button data-m="keep">Bring back</button></div>
         <div class="seg be-size"><button data-s="10">S</button><button class="on" data-s="22">M</button><button data-s="44">L</button></div>
-        <button class="btn sm" id="beUndo" disabled>↶ Undo</button></div>
+        <button class="btn sm" id="beAuto" title="Work out the background again, with the newest method">Auto again</button><button class="btn sm" id="beUndo" disabled>↶ Undo</button></div>
       <div class="be-stage"><canvas id="beCv"></canvas><div class="pls-wait" id="beWait">Loading…</div></div></div>`,
     foot: `<button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn" id="beAll">Keep all</button><button class="btn pri" id="beSave">${IC.check}Save</button>`,
   });
@@ -2402,6 +2402,18 @@ async function photoBgEdit(fid) {
   m.querySelectorAll('.be-size button').forEach(b => b.onclick = () => { size = +b.dataset.s; m.querySelectorAll('.be-size button').forEach(x => x.classList.toggle('on', x === b)); });
   const snap = () => { undo.push(mg.getImageData(0, 0, W, H)); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
   undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u, 0, 0); draw(); } undoBtn.disabled = !undo.length; };
+  $('#beAuto', m).onclick = once(async function () {
+    const lbl = this.innerHTML; this.disabled = true; this.innerHTML = 'Working…';
+    try {
+      const r = await fetch(`/api/partphotos/${fid}/automask`);
+      if (!r.ok) throw new Error((await r.json()).error);
+      const nm = await load(URL.createObjectURL(await r.blob()));
+      snap(); mg.globalCompositeOperation = 'copy'; mg.drawImage(nm, 0, 0, W, H); mg.globalCompositeOperation = 'source-over';
+      const d2 = mg.getImageData(0, 0, W, H); for (let i = 0; i < d2.data.length; i += 4) { d2.data[i + 3] = d2.data[i]; d2.data[i] = d2.data[i + 1] = d2.data[i + 2] = 255; } mg.putImageData(d2, 0, 0);
+      draw();
+    } catch (e) { toast(e.message || 'Could not work it out', 'err'); }
+    this.disabled = false; this.innerHTML = lbl;
+  });
   $('#beAll', m).onclick = () => { snap(); mg.globalCompositeOperation = 'source-over'; mg.fillStyle = '#fff'; mg.fillRect(0, 0, W, H); draw(); };
   const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height, W / r.width]; };
   const paint = (x, y, k) => {

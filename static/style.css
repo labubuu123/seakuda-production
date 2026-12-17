@@ -1528,3 +1528,28 @@ form.busy button{opacity:.6}
   .tb-scan .fab{width:52px;height:52px}
 }
 @media (max-width:350px){.tabbar .tb span{font-size:10.5px;letter-spacing:-.3px}.tb .ic{width:21px;height:21px}.tabbar{grid-template-columns:3fr 3fr 52px 2fr 2fr 2fr;padding-left:0;padding-right:0}.tb-scan .fab{width:48px;height:48px}}
+/* ---- unit screen, tidier: Redo and un-tick side by side, PASS/FAIL of test files, clear Scrap button */
+.sd-btns{display:inline-flex;gap:8px;align-items:center}
+.sf-res{font-style:normal;font-weight:700;font-size:10.5px;letter-spacing:.03em;border-radius:6px;padding:1px 6px;margin-right:6px}
+.sf-res.PASS{background:var(--green-s);color:#2b7a32}
+.sf-res.FAIL{background:var(--red-s);color:var(--red)}
+@media (max-width:700px){
+  .dr-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .dr-actions .btn{height:44px;justify-content:center}
+  .dr-actions .dr-scrap{border:1px solid #f5caca;background:#fff}
+  .dr-actions .small.muted{grid-column:1/-1}
+  .step-name .k-type{display:none}
+  .step-name{display:flex;align-items:center;flex-wrap:wrap;gap:6px;line-height:1.3}
+  .step-name .kind{margin-left:0}
+  /* finished step: "Done / by who, when" on the left, Redo and un-tick on the right - one compact row */
+  .step-done{display:grid;grid-template-columns:auto auto 1fr auto;align-items:center;gap:2px 8px}
+  .step-done .sp{display:none}
+  .step-done .val{grid-column:1;grid-row:1}
+  .step-done .res{grid-column:2;grid-row:1;justify-self:start}
+  .step-done .att{grid-column:1/4;grid-row:3;justify-self:start}
+  .step-done .by{grid-column:1/4;grid-row:2;min-width:0;line-height:1.3}
+  .step-done .sd-btns{grid-column:4;grid-row:1/3;display:flex;gap:6px;align-self:center}
+  .step-done .sd-btns .btn{flex:none;height:40px;padding:0 14px}
+  .step-done .sd-btns .sd-undo{width:40px;padding:0;border:1px solid var(--line);background:#fff}
+  .sf-n span{word-break:break-all;font-size:13px}
+}

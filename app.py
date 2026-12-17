@@ -11,6 +11,7 @@ Data lives in ./data :
 import datetime as dt
 import json
 import re
+import csv
 import os
 import gzip
 import socket
@@ -326,14 +327,42 @@ def backfill_fail_events(c):
                   (u["id"], st["id"], "", remark, g["worker"], g["ts"]))
 
 
+_csv_result = {}
+
+
+def csv_test_result(uid, stored):
+    """PASS / FAIL of a test-result CSV (a 'Result' column: FAIL if any row failed), or None. Files never change: kept."""
+    key = (uid, stored)
+    if key not in _csv_result:
+        res = None
+        try:
+            path = os.path.join(FILES, str(uid), stored)
+            if os.path.getsize(path) < 20 * 1024 * 1024:
+                with open(path, encoding="utf-8-sig", errors="replace", newline="") as fh:
+                    rd = csv.reader(fh)
+                    head = [h.strip().lower() for h in next(rd, [])]
+                    if "result" in head:
+                        i = head.index("result")
+                        seen = {(row[i].strip().upper() if len(row) > i else "") for row in rd}
+                        res = "FAIL" if "FAIL" in seen else "PASS" if "PASS" in seen else None
+        except Exception:
+            res = None
+        _csv_result[key] = res
+    return _csv_result[key]
+
+
 def checklist(conn, u):
     """Steps that belong to this unit, merged with what has been recorded."""
     steps = conn.execute("SELECT * FROM steps WHERE product=? ORDER BY sort, id", (u["product"],)).fetchall()
     recs = {r["step_id"]: r for r in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
     files = {}
-    for f in conn.execute("SELECT id, step_id, name, size, mime, uploaded_by, uploaded_at FROM attachments WHERE unit_id=? ORDER BY id",
+    for f in conn.execute("SELECT id, step_id, name, stored, size, mime, uploaded_by, uploaded_at FROM attachments WHERE unit_id=? ORDER BY id",
                           (u["id"],)):
-        files.setdefault(f["step_id"], []).append(dict(f))
+        f = dict(f)
+        stored = f.pop("stored")
+        if f["name"].lower().endswith(".csv"):
+            f["result"] = csv_test_result(u["id"], stored)
+        files.setdefault(f["step_id"], []).append(f)
     items = []
     for s in steps:
         r = recs.get(s["id"])

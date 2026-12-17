@@ -594,7 +594,7 @@ function renderDrawer() {
       <div class="dr-actions">
         ${ub && ub.status === 'Closed' ? '<span class="small muted">Closed batch · read-only</span>' : `<button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
         ${u.state !== 'active' ? `<button class="btn sm" data-act="setState" data-state="active">${u.state === 'hold' ? 'Resume' : 'Reactivate'}</button>` : ''}
-        ${u.state !== 'scrapped' && u.state !== 'shipped' ? `<button class="btn sm ghost" style="color:var(--red)" data-act="setState" data-state="scrapped">Scrap</button>` : ''}`}
+        ${u.state !== 'scrapped' && u.state !== 'shipped' ? `<button class="btn sm ghost dr-scrap" style="color:var(--red)" data-act="setState" data-state="scrapped">Scrap</button>` : ''}`}
       </div>
       <div class="tabs"><button class="tab ${S.drawerTab === 'steps' ? 'on' : ''}" data-act="drTab" data-t="steps">Process checklist</button>
         <button class="tab ${S.drawerTab === 'hist' ? 'on' : ''}" data-act="drTab" data-t="hist">History (${history.length})</button></div>
@@ -629,7 +629,7 @@ function stepFiles(s, locked) {
       const isImg = /^image\/(png|jpe?g|gif|webp)$/i.test(f.mime || ''), x = (f.name.includes('.') ? f.name.split('.').pop() : 'file').slice(0, 4).toLowerCase();
       const thumb = isImg ? `<img src="/api/files/${f.id}?thumb=1" alt="" loading="lazy">` : `<b style="background:${FTYPE[x] || '#64748b'}">${esc(x.toUpperCase())}</b>`;
       return `<div class="sf-i"><a href="/api/files/${f.id}" target="_blank" rel="noopener"><span class="sf-t">${thumb}</span>
-        <span class="sf-n"><span>${esc(f.name)}</span><small>${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
+        <span class="sf-n"><span>${esc(f.name)}</span><small>${f.result ? `<em class="sf-res ${f.result}">${f.result}</em>` : ''}${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
         ${locked ? '' : `<button data-act="delFile" data-id="${f.id}" title="Remove file" aria-label="Remove ${esc(f.name)}">${IC.x}</button>`}</div>`;
     }).join('')}</div></div>`;
 }
@@ -639,15 +639,15 @@ function stepCard(s, i, u, locked) {
   const cls = ['step', !s.applies ? 'na' : '', s.done && s.result === 'FAIL' ? 'fail' : s.done ? 'done' : '', isNext ? 'next' : ''].join(' ');
   const lim = limitText(s);
   let out = `<div class="${cls}" data-step="${s.step_id}"><div class="num">${s.done ? (s.result === 'FAIL' ? '✕' : s.result === 'N/A' ? '–' : '✓') : i}</div><div>
-    <div class="step-name">${esc(s.name)}<span class="kind">${KIND[s.kind].label}</span>${!s.applies ? '<span class="kind">not required</span>' : ''}${isNext ? '<span class="kind" style="color:var(--blue);border-color:#bcd0ff">next</span>' : ''}</div>
+    <div class="step-name">${esc(s.name)}<span class="kind k-type">${KIND[s.kind].label}</span>${!s.applies ? '<span class="kind">not required</span>' : ''}${isNext ? '<span class="kind" style="color:var(--blue);border-color:#bcd0ff">next</span>' : ''}</div>
     ${s.instructions ? `<div class="step-ins">${esc(s.instructions)}</div>` : ''}${lim ? `<div class="step-lim">${lim}</div>` : ''}`;
   if (s.done && !editing) {
     const shown = s.result === 'N/A' || (s.kind === 'check' && s.result === 'FAIL') ? '' : s.kind === 'check' ? '<span style="color:var(--green)">Done</span>' : s.kind === 'passfail' ? '' : `${esc(s.value)}${s.unit ? ' <span class="muted" style="font-weight:500">' + esc(s.unit) + '</span>' : ''}`;
     out += `<div class="step-done">${shown ? `<span class="val">${shown}</span>` : ''}${s.result ? `<span class="res ${s.result === 'N/A' ? 'NA' : s.result}">${s.result}</span>` : ''}
       ${s.attempts > 1 ? `<span class="att">Attempt ${s.attempts}</span>` : ''}
       <span class="by">by <b>${esc(s.done_by)}</b> · ${fmtT(s.done_at)}${s.remark ? ' · “' + esc(s.remark) + '”' : ''}</span><span class="sp"></span>
-      ${locked ? '' : `<button class="btn sm ${s.result === 'FAIL' ? 'pri' : ''}" data-act="retest" data-id="${s.step_id}">${s.result === 'FAIL' ? 'Retest' : 'Redo'}</button>
-      <button class="btn sm ghost" data-act="undoStep" data-id="${s.step_id}" title="Un-tick this step">${IC.undo}</button>`}</div>`;
+      ${locked ? '' : `<span class="sd-btns"><button class="btn sm ${s.result === 'FAIL' ? 'pri' : ''}" data-act="retest" data-id="${s.step_id}">${s.result === 'FAIL' ? 'Retest' : 'Redo'}</button>
+      <button class="btn sm ghost sd-undo" data-act="undoStep" data-id="${s.step_id}" title="Un-tick this step" aria-label="Un-tick this step">${IC.undo}</button></span>`}</div>`;
   } else if (!locked && s.applies) {
     if (!s.done && s.name.trim().toLowerCase() === 'burn in') out += S.unit.burnin
       ? `<div class="bi-on">In burn in since <b>${esc(fmtT(S.unit.burnin.added_at))}</b> · ${esc(S.unit.burnin.added_by || '')}</div>`
@@ -1182,7 +1182,7 @@ function setFilesCard(set) {
     ${files.length ? `<div class="sf-list">${files.map(f => {
       const x = (f.name.includes('.') ? f.name.split('.').pop() : 'file').slice(0, 4).toLowerCase();
       return `<div class="sf-i"><a href="/api/setfiles/${f.id}" target="_blank" rel="noopener"><span class="sf-t"><b style="background:${FTYPE[x] || '#64748b'}">${esc(x.toUpperCase())}</b></span>
-        <span class="sf-n"><span>${esc(f.name)}</span><small>${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
+        <span class="sf-n"><span>${esc(f.name)}</span><small>${f.result ? `<em class="sf-res ${f.result}">${f.result}</em>` : ''}${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
         <button data-act="setDelFile" data-id="${f.id}" title="Remove file" aria-label="Remove ${esc(f.name)}">${IC.x}</button></div>`;
     }).join('')}</div>` : '<div class="muted small">No files yet. Attach the cycle test result (CSV) here, then press SOC chart.</div>'}
     ${serialCheck(set)}

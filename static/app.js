@@ -1915,8 +1915,9 @@ async function showInventory() {
     <div class="page-h inv-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
       <div class="sp"></div><a class="btn inv-card" href="/measure-card" target="_blank" rel="noopener" title="Print the measuring card (once), to measure screws and small parts">${IC.ruler}<span>Measuring card</span></a><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
     <div class="ss-tabs inv-tabs"><button class="${S.invView !== 'bom' ? 'on' : ''}" data-act="invView" data-v="parts">Parts</button><button class="${S.invView === 'bom' ? 'on' : ''}" data-act="invView" data-v="bom">Parts per product</button></div>
-    ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar">
+    ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar ${S.invFiltOpen ? 'f-open' : ''}">
       <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="Search name, part no., location…" value="${esc(f.q)}" autocomplete="off"></div>
+        <button class="btn inv-filt ${S.invFiltOpen ? 'on' : ''}" id="invFilt" aria-label="Filter and sort" title="Filter and sort"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span class="inv-fn" id="invFn"></span></button>
         <div class="inv-tools">
           <button class="btn inv-tool cam-only" data-act="partCam" title="Scan a part number label (QR / barcode)">${IC.cam}<span>Scan label</span></button>
           <button class="btn inv-tool" data-act="partPhotoFind" title="Point the camera at a part to find which one it is">${IC.img}<span>Find by photo</span></button>
@@ -1933,6 +1934,10 @@ async function showInventory() {
   if (S.invView === 'bom') return loadBom();
   $('#invSort').value = f.sort;
   let tm; $('#invQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); loadParts(); }, 250); };
+  // phone: filters fold away behind one button (the list matters most); the button shows how many are set
+  const updFilt = () => { const n = [f.category, f.location, f.low, f.sort && f.sort !== 'name'].filter(Boolean).length, b = $('#invFn'); if (b) { b.textContent = n || ''; b.hidden = !n; } };
+  $('#invFilt').onclick = () => { S.invFiltOpen = !S.invFiltOpen; $('.inv-bar').classList.toggle('f-open', S.invFiltOpen); $('#invFilt').classList.toggle('on', S.invFiltOpen); };
+  updFilt(); S.invUpdFilt = updFilt;
   $('#invCat').onchange = e => { f.category = e.target.value; loadParts(); };
   $('#invLoc').onchange = e => { f.location = e.target.value; loadParts(); };
   $('#invSort').onchange = e => { f.sort = e.target.value; loadParts(); };
@@ -1949,6 +1954,7 @@ async function loadParts() {
   $('#invCat').innerHTML = opts(d.categories, f.category, 'Category: all'); $('#invCat').classList.toggle('on', !!f.category);
   $('#invLoc').innerHTML = opts(d.locations, f.location, 'Location: all'); $('#invLoc').classList.toggle('on', !!f.location);
   $('#invLow .c').textContent = d.low;
+  if (S.invUpdFilt) S.invUpdFilt();
   $('#invSub').textContent = `Parts and components in the store · ${d.total} item${d.total === 1 ? '' : 's'}${d.low ? ` · ${d.low} low on stock` : ''}`;
   const filtered = f.q || f.category || f.location || f.low;
   $('#invList').innerHTML = (f.low ? '' : lowStockAlert(d.low_parts)) + (d.parts.length ? `<div class="inv-grid">${d.parts.map(partCard).join('')}</div>`
@@ -2354,6 +2360,65 @@ async function measureFile(file) {
     });
 }
 async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
+// remove (or bring back) parts of a photo's background by hand: paint over the picture
+async function photoBgEdit(fid) {
+  if (!requireWorker()) return;
+  const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  const m = modal({
+    title: 'Edit background', sub: 'Paint over what is not part of the part. Faded = removed.', wide: true,
+    body: `<div class="be"><div class="be-tools">
+        <div class="seg be-mode"><button class="on" data-m="erase">Remove</button><button data-m="keep">Bring back</button></div>
+        <div class="seg be-size"><button data-s="10">S</button><button class="on" data-s="22">M</button><button data-s="44">L</button></div>
+        <button class="btn sm" id="beUndo" disabled>↶ Undo</button></div>
+      <div class="be-stage"><canvas id="beCv"></canvas><div class="pls-wait" id="beWait">Loading…</div></div></div>`,
+    foot: `<button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn" id="beAll">Keep all</button><button class="btn pri" id="beSave">${IC.check}Save</button>`,
+  });
+  $('#beCancel', m).onclick = () => partDetail();
+  let img, mk;
+  try { [img, mk] = await Promise.all([load(`/api/partphotos/${fid}/edit/photo`), load(`/api/partphotos/${fid}/edit/mask`)]); }
+  catch (e) { toast('Could not open the picture', 'err'); return partDetail(); }
+  const W = img.naturalWidth, H = img.naturalHeight, cv = $('#beCv', m), g = cv.getContext('2d');
+  cv.width = W; cv.height = H; $('#beWait', m).remove();
+  // the mask: opaque = kept, transparent = removed
+  const mask = document.createElement('canvas'); mask.width = W; mask.height = H; const mg = mask.getContext('2d');
+  mg.drawImage(mk, 0, 0, W, H);
+  const d = mg.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; } mg.putImageData(d, 0, 0);
+  const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tg = tmp.getContext('2d');
+  const draw = () => {
+    g.globalCompositeOperation = 'source-over'; g.drawImage(img, 0, 0);
+    tg.globalCompositeOperation = 'source-over'; tg.clearRect(0, 0, W, H); tg.fillStyle = 'rgba(255,255,255,.82)'; tg.fillRect(0, 0, W, H);
+    tg.globalCompositeOperation = 'destination-out'; tg.drawImage(mask, 0, 0);
+    g.drawImage(tmp, 0, 0);
+  };
+  draw();
+  let mode = 'erase', size = 22, last = null;
+  const undo = [], undoBtn = $('#beUndo', m);
+  m.querySelectorAll('.be-mode button').forEach(b => b.onclick = () => { mode = b.dataset.m; m.querySelectorAll('.be-mode button').forEach(x => x.classList.toggle('on', x === b)); });
+  m.querySelectorAll('.be-size button').forEach(b => b.onclick = () => { size = +b.dataset.s; m.querySelectorAll('.be-size button').forEach(x => x.classList.toggle('on', x === b)); });
+  const snap = () => { undo.push(mg.getImageData(0, 0, W, H)); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
+  undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u, 0, 0); draw(); } undoBtn.disabled = !undo.length; };
+  $('#beAll', m).onclick = () => { snap(); mg.globalCompositeOperation = 'source-over'; mg.fillStyle = '#fff'; mg.fillRect(0, 0, W, H); draw(); };
+  const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height, W / r.width]; };
+  const paint = (x, y, k) => {
+    mg.globalCompositeOperation = mode === 'erase' ? 'destination-out' : 'source-over';
+    mg.strokeStyle = mg.fillStyle = '#fff'; mg.lineWidth = size * 2 * k; mg.lineCap = mg.lineJoin = 'round';
+    mg.beginPath(); if (last) { mg.moveTo(last[0], last[1]); mg.lineTo(x, y); mg.stroke(); } else { mg.arc(x, y, size * k, 0, 7); mg.fill(); }
+    last = [x, y]; draw();
+  };
+  cv.onpointerdown = e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); snap(); last = null; const [x, y, k] = at(e); paint(x, y, k); };
+  cv.onpointermove = e => { if (!cv.hasPointerCapture(e.pointerId)) return; const [x, y, k] = at(e); paint(x, y, k); };
+  cv.onpointerup = cv.onpointercancel = () => { last = null; };
+  $('#beSave', m).onclick = once(async function () {
+    const blob = await new Promise(r => mask.toBlob(r, 'image/png'));
+    const fd = new FormData(); fd.append('worker', S.worker); fd.append('mask', blob, 'mask.png');
+    try {
+      const r = await fetch(`/api/partphotos/${fid}/mask`, { method: 'POST', body: fd }); const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      S.part = j; toast('Picture saved', 'ok'); partDetail(); partsChanged();
+    } catch (e) { toast(e.message || 'Could not save', 'err'); }
+  });
+}
+
 function partDetail() {
   const { part: p, photos, moves } = S.part;
   const info = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
@@ -2363,7 +2428,7 @@ function partDetail() {
       <div class="pd-stock ${p.low ? 'low' : ''}"><div><small>In stock</small><div><b>${fmtQ(p.qty)}</b> ${esc(p.unit || '')}</div>
           ${p.min_qty !== null ? `<small>${p.low ? '<b>Low on stock</b> · ' : ''}low-stock level ${fmtQ(p.min_qty)}</small>` : ''}</div>
         <div class="pd-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button><button class="btn" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div>
-      <div class="pd-photos">${photos.map(ph => `<div class="pd-ph"><a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}?thumb=1" alt="${esc(ph.name)}"></a><button data-act="partPhotoDel" data-id="${ph.id}" title="Remove picture" aria-label="Remove picture">${IC.x}</button></div>`).join('')}
+      <div class="pd-photos">${photos.map(ph => `<div class="pd-ph"><a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}?thumb=1" alt="${esc(ph.name)}"></a><button data-act="partPhotoDel" data-id="${ph.id}" title="Remove picture" aria-label="Remove picture">${IC.x}</button><button class="pd-edit" data-act="partPhotoEdit" data-id="${ph.id}" title="Remove the background by hand" aria-label="Edit background">${IC.edit}</button>${ph.cut ? `<button class="pd-orig" data-act="partPhotoOrig" data-id="${ph.id}" title="Background removed - tap to put back the original photo" aria-label="Put back the original photo">↺</button>` : ''}</div>`).join('')}
         <button class="pd-add" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button><button class="pd-add pd-meas" data-act="partMeasureThis" title="Measure this part on the measuring card and keep its size and photo">${IC.ruler}<span>Measure</span></button></div>
       <div class="small pd-used">${S.part.used_in && S.part.used_in.length ? `Used in: ${S.part.used_in.map(x => `<b>${esc(x.name)}</b> ×${fmtQ(x.qty)}`).join(' · ')}` : '<span class="muted">Not in any product\'s parts list</span>'}
         <button class="btn sm ghost" data-act="partUsedIn">${IC.plus}Add to a product</button></div>
@@ -2777,6 +2842,12 @@ const ACT = {
     const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
     inp.onchange = async () => { if (!inp.files.length) return; try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [...inp.files], el); toast('Photo added'); partDetail(); partsChanged(); } catch (e) { } };
     inp.click();
+  },
+  partPhotoEdit: el => photoBgEdit(+el.dataset.id),
+  partPhotoOrig: async el => {
+    if (!requireWorker()) return;
+    if (!await ask({ title: 'Put back the original photo?', message: 'The background was removed from this photo. Use the original photo (with background) instead?', okText: 'Use original' })) return partDetail();
+    S.part = await api('/api/partphotos/' + el.dataset.id + '/original', { method: 'POST', body: {} }); partDetail(); partsChanged();
   },
   partPhotoDel: async el => {
     if (!requireWorker()) return;

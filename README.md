@@ -67,6 +67,12 @@ The first time each phone opens the https address, the browser warns that the co
 - **Export Excel** on the Inventory page downloads the inventory alone (an *Inventory* sheet and a *Stock Moves* sheet). The main Excel file has the same two sheets.
 - **Remove** takes a part off the list; its history stays in the Activity Log. Photos are kept in `data/attachments/parts/`.
 
+### Part photos: background removed
+A photo added to a part (Add photo, a new part, Measure → Save to this part) is cut out automatically: the part on white, cropped around it (AI model `rembg` / isnet-general-use, about 2 s a photo on this PC; the 180 MB model downloads to `%USERPROFILE%\.rembg` the first time). Things lying next to the part (a cable) are left out. The original is kept:
+- **✎** on a photo: paint over what should go (*Remove*) or come back (*Bring back*), small / medium / large brush, Undo, *Keep all*.
+- **↺** on a cut-out photo: put back the original photo with its background.
+Without `rembg` installed photos are kept as taken.
+
 ### Measuring card (screws and other look-alike parts)
 Parts that look alike but differ in size (M3x8 / M3x10 screws, M3 / M4) are told apart by measuring them:
 1. Print the card once: **Measure** → *Card* (or open `/measure-card`). Print at **100% / Actual size**, then check that the 10 cm line really is 10 cm.

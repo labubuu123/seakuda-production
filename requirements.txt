@@ -6,3 +6,4 @@ Pillow>=10.0
 cheroot>=10.0
 cryptography>=42.0
 pillow-heif>=0.16
+rembg[cpu]>=2.0

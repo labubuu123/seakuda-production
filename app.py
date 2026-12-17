@@ -2402,7 +2402,9 @@ def list_parts():
 
 def part_payload(c, pid):
     p = get_part(c, pid)
-    photos = rows(c.execute("SELECT id, name, size, uploaded_by, uploaded_at FROM part_photos WHERE part_id=? AND ref=0 ORDER BY id", (pid,)))
+    photos = rows(c.execute("SELECT id, name, size, uploaded_by, uploaded_at, stored FROM part_photos WHERE part_id=? AND ref=0 ORDER BY id", (pid,)))
+    for ph in photos:
+        ph["cut"] = bool(_orig_of(pid, ph.pop("stored")))
     moves = rows(c.execute("SELECT * FROM part_moves WHERE part_id=? ORDER BY id DESC LIMIT 200", (pid,)))
     for m in moves:
         m["delta"], m["qty_after"] = num_out(m["delta"]), num_out(m["qty_after"])
@@ -3034,8 +3036,20 @@ def measure_photo(data, live=False):
         zoom = cv2.resize(zoom, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
         ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(zoom, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])
         out["zoom"] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None
-        clean_pic = top[max(0, y - pad):min(Hh, y + h + pad), max(0, x - pad):min(W, x + w + pad)]  # no lines: a photo for a new part
-        ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(cv2.resize(clean_pic, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), cv2.COLOR_RGB2BGR),
+        # a photo for a new part (no lines): not a thin strip for a long part - at most 4:3, with paper around it,
+        # so the whole part shows in a square tile
+        x0, y0, x1, y1 = x - pad, y - pad, x + w + pad, y + h + pad
+        cw, ch = x1 - x0, y1 - y0
+        if cw > ch * 4 / 3:
+            grow = (cw * 3 / 4 - ch) / 2; y0, y1 = y0 - grow, y1 + grow
+        elif ch > cw * 4 / 3:
+            grow = (ch * 3 / 4 - cw) / 2; x0, x1 = x0 - grow, x1 + grow
+        x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(W, int(x1)), min(Hh, int(y1))
+        paper = top.copy()
+        paper[area == 0] = np.median(top[card > 0], axis=0).astype("uint8")  # no black corner squares in it
+        clean_pic = paper[y0:y1, x0:x1]
+        kp = min(2.0, 1200 / max(clean_pic.shape[:2]))
+        ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(cv2.resize(clean_pic, None, fx=kp, fy=kp, interpolation=cv2.INTER_CUBIC), cv2.COLOR_RGB2BGR),
                                [cv2.IMWRITE_JPEG_QUALITY, 88])
         out["photo"] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None
     return out
@@ -3131,10 +3145,99 @@ FEAT_VERSION = 5
 _part_feat = {}  # photo id -> features
 
 
+_cut_session = None
+_cut_lock = threading.Lock()
+
+
+def cut_background(path):
+    """A part photo with its background removed (AI model, rembg): the part on white, cropped around it. The
+    original is kept as orig_<name> so it can be put back. Returns the new file name, or None (photo unchanged)
+    when rembg is not installed or the cut does not look right."""
+    global _cut_session
+    try:
+        import numpy as np
+        from PIL import Image
+        from rembg import remove, new_session
+    except ImportError:
+        return None
+    try:
+        im = _open_rgb(path, 2000)
+        with _cut_lock:  # one at a time: the model uses all the processor cores
+            if _cut_session is None:
+                _cut_session = new_session("isnet-general-use")
+            cut = remove(im, session=_cut_session, post_process_mask=True)
+        a = np.asarray(cut.getchannel("A"), "float32") / 255
+        # only the part itself: other things in the picture (a cable lying next to it) are left out - pieces much
+        # smaller than the biggest one, or far from it
+        import cv2
+        n, lab, st, _ = cv2.connectedComponentsWithStats((a > 0.5).astype("uint8"), connectivity=8)
+        if n > 2:
+            areas = st[1:, cv2.CC_STAT_AREA]
+            main = 1 + int(areas.argmax())
+            mx, my, mw, mh = st[main, :4]
+            near = max(mw, mh) * 0.15
+            keep = np.zeros(n, bool)
+            for j in range(1, n):
+                x, y, w2, h2 = st[j, :4]
+                close = x < mx + mw + near and x + w2 > mx - near and y < my + mh + near and y + h2 > my - near
+                keep[j] = j == main or (areas[j - 1] >= 0.15 * areas.max() and close)
+            soft = cv2.dilate(keep[lab].astype("uint8"), np.ones((9, 9), "uint8"))  # keep the soft edge around what stays
+            a = a * soft
+            cut.putalpha(Image.fromarray((a * 255).astype("uint8")))
+        cover = float((a > 0.5).mean())
+        if not 0.005 <= cover <= 0.97:  # nothing found, or everything kept: leave the photo as it is
+            return None
+        folder, old = os.path.split(path)
+        base, ext = os.path.splitext(old)
+        os.replace(path, os.path.join(folder, f"orig_{base}{ext}"))
+        return _save_cut(folder, base, im, a)
+    except Exception:
+        app.logger.exception("cut_background")
+        if not os.path.exists(path):
+            folder, old = os.path.split(path)
+            base, ext = os.path.splitext(old)
+            if os.path.exists(os.path.join(folder, f"orig_{base}{ext}")):
+                os.replace(os.path.join(folder, f"orig_{base}{ext}"), path)
+        return None
+
+
+def _save_cut(folder, base, im, a):
+    """Write <base>.jpg (the part on white, cropped around it) and mask_<base>.png (what is kept, for editing by
+    hand). `im` is the original (RGB, at most 2000 px), `a` 0..1 of the same size. Returns the file name."""
+    import numpy as np
+    from PIL import Image
+    h, w = a.shape
+    mask = Image.fromarray((np.clip(a, 0, 1) * 255).astype("uint8"))
+    mask.save(os.path.join(folder, f"mask_{base}.png"))
+    white = Image.new("RGB", im.size, (255, 255, 255))
+    white.paste(im, mask=mask)
+    ys, xs = np.nonzero(a > 0.5)
+    if len(xs):
+        m = int(0.08 * max(np.ptp(xs), np.ptp(ys))) + 12
+        white = white.crop((max(0, xs.min() - m), max(0, ys.min() - m), min(w, xs.max() + m + 1), min(h, ys.max() + m + 1)))
+    white.save(os.path.join(folder, base + ".jpg"), "JPEG", quality=90)
+    return base + ".jpg"
+
+
+def _orig_of(pid, stored):
+    """The original (with background) of a cut-out part photo, or None."""
+    base = os.path.splitext(stored)[0]
+    folder = part_folder(pid)
+    try:
+        for f in os.listdir(folder):
+            if f.startswith(f"orig_{base}."):
+                return f
+    except OSError:
+        pass
+    return None
+
+
 def _forget_photo(pid, fid, stored):
     _part_feat.pop(fid, None)
     base = os.path.splitext(stored)[0]
-    for name in (stored, f"thumb_{base}.jpg", f"feat_{base}.npz"):
+    for name in (stored, f"thumb_{base}.jpg", f"feat_{base}.npz", f"mask_{base}.png", _orig_of(pid, stored)):
+        if not name:
+            continue
         try:
             os.remove(os.path.join(part_folder(pid), name))
         except OSError:
@@ -3437,8 +3540,14 @@ def add_part_photos(pid):
         if size > MAX_FILE_MB * 1024 * 1024:
             os.remove(path)
             raise ApiError(f"{name} is larger than {MAX_FILE_MB} MB.")
+        mime = f.mimetype
+        if not ref and request.form.get("keep_bg") != "1":  # shown photos: the part on white, without the table around it
+            cut = cut_background(path)
+            if cut:
+                stored, mime = cut, "image/jpeg"
+                size = os.path.getsize(os.path.join(folder, stored))
         cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,?)",
-                        (pid, name, stored, size, f.mimetype, w, now(), ref))
+                        (pid, name, stored, size, mime, w, now(), ref))
         threading.Thread(target=_photo_features, args=(cur.lastrowid, pid, stored), daemon=True).start()  # ready for photo search
         names.append(name)
     if ref:  # keep the 12 newest learned pictures of a part
@@ -3477,6 +3586,101 @@ def part_photo(fid):
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Content-Security-Policy"] = "sandbox"
     return r
+
+
+@app.post("/api/partphotos/<int:fid>/original")
+def part_photo_original(fid):
+    """Put back the original of a cut-out photo (when the cut went wrong). A new picture id, so no old copy is shown."""
+    w = need_worker(body())
+    c = db()
+    f = c.execute("SELECT * FROM part_photos WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("Picture not found.", 404)
+    p = get_part(c, f["part_id"])
+    orig = _orig_of(f["part_id"], f["stored"])
+    if not orig:
+        raise ApiError("The original of this picture is not kept.")
+    folder = part_folder(f["part_id"])
+    stored = os.urandom(12).hex() + os.path.splitext(orig)[1]
+    os.replace(os.path.join(folder, orig), os.path.join(folder, stored))
+    ext = os.path.splitext(stored)[1].lower()
+    mime = {".png": "image/png", ".heic": "image/heic", ".webp": "image/webp"}.get(ext, "image/jpeg")
+    cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,0)",
+                    (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), mime, f["uploaded_by"], f["uploaded_at"]))
+    c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
+    _forget_photo(f["part_id"], fid, f["stored"])
+    threading.Thread(target=_photo_features, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()
+    log(c, w, "Part photo changed", f"{part_label(p)}: {f['name']} - original with background put back")
+    changed()
+    return jsonify(part_payload(c, f["part_id"]))
+
+
+@app.get("/api/partphotos/<int:fid>/edit/<what>")
+def part_photo_edit_src(fid, what):
+    """For removing the background by hand: the original photo (as shown in the editor) and what is kept (mask)."""
+    import io
+    from PIL import Image
+    f = db().execute("SELECT * FROM part_photos WHERE id=?", (fid,)).fetchone()
+    if not f or what not in ("photo", "mask"):
+        raise ApiError("Picture not found.", 404)
+    folder = part_folder(f["part_id"])
+    orig = _orig_of(f["part_id"], f["stored"])
+    im = _open_rgb(os.path.join(folder, orig or f["stored"]), 2000)
+    base = os.path.splitext(f["stored"])[0]
+    buf = io.BytesIO()
+    if what == "photo":
+        im.save(buf, "JPEG", quality=90)
+        mime = "image/jpeg"
+    else:
+        mp = os.path.join(folder, f"mask_{base}.png")
+        m = Image.open(mp).convert("L") if orig and os.path.exists(mp) else Image.new("L", im.size, 255)
+        if m.size != im.size:
+            m = m.resize(im.size)
+        m.save(buf, "PNG")
+        mime = "image/png"
+    r = app.response_class(buf.getvalue(), mimetype=mime)
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@app.post("/api/partphotos/<int:fid>/mask")
+def part_photo_mask(fid):
+    """Save a background removed (or fixed) by hand. A new picture id, so no old copy is shown."""
+    import numpy as np
+    from PIL import Image
+    w = (request.form.get("worker") or "").strip()
+    if not w:
+        raise ApiError("Please select your name (top right) before saving.")
+    got = request.files.get("mask")
+    if not got:
+        raise ApiError("Nothing received.")
+    c = db()
+    f = c.execute("SELECT * FROM part_photos WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("Picture not found.", 404)
+    p = get_part(c, f["part_id"])
+    folder = part_folder(f["part_id"])
+    orig = _orig_of(f["part_id"], f["stored"]) or f["stored"]
+    im = _open_rgb(os.path.join(folder, orig), 2000)
+    m = Image.open(got)
+    m = m.getchannel("A") if m.mode in ("RGBA", "LA") else m.convert("L")
+    if m.size != im.size:
+        m = m.resize(im.size)
+    a = np.asarray(m, "float32") / 255
+    if (a > 0.5).mean() < 0.002:
+        raise ApiError("Nothing of the part is left. Paint back what belongs to the part, or cancel.")
+    new_base = os.urandom(12).hex()
+    ext = os.path.splitext(orig)[1]
+    os.replace(os.path.join(folder, orig), os.path.join(folder, f"orig_{new_base}{ext}"))
+    stored = _save_cut(folder, new_base, im, a)
+    cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,0)",
+                    (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), "image/jpeg", f["uploaded_by"], f["uploaded_at"]))
+    c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
+    _forget_photo(f["part_id"], fid, f["stored"])  # the original was moved away first, so it stays
+    threading.Thread(target=_photo_features, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()
+    log(c, w, "Part photo changed", f"{part_label(p)}: {f['name']} - background removed by hand")
+    changed()
+    return jsonify(part_payload(c, f["part_id"]))
 
 
 @app.delete("/api/partphotos/<int:fid>")

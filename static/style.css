@@ -1685,3 +1685,42 @@ form.busy button{opacity:.6}
 .msl-btns .btn[disabled]{opacity:.45}
 .msl-btns .btn{min-width:0;padding-left:10px;padding-right:10px;white-space:nowrap}
 @media (max-width:360px){.msl-btns .btn{font-size:14px}.msl-size{font-size:23px}.msl .cam-top{font-size:15px}}
+/* "nothing found" inside the measure / find-by-photo results: a small note, not a big empty page */
+.ms .empty,.fp .empty{padding:12px 14px;background:var(--bg);border-radius:12px;margin:2px 0 0;font-size:14px;line-height:1.45}
+.ms .empty b,.fp .empty b{font-size:15px;margin-bottom:2px}
+.ms .fp-tip,.fp .fp-tip{margin-top:10px}
+.pd-ph .pd-orig{top:auto;bottom:4px;font-size:16px;font-weight:700;line-height:1}
+.pd-ph img{background:#fff}
+/* part pictures: the whole part, not only its middle (a long screw in a square tile) */
+.inv-ph{background:#fff}
+.inv-ph img,.pd-ph img{object-fit:contain}
+/* Inventory on the phone: a small tools bar, filters behind one button - more room for the list */
+.inv-filt{display:none}
+@media (max-width:700px){
+  .inv-bar{padding:10px;gap:8px;margin-bottom:12px}
+  .inv-row1{flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px}
+  .inv-row1 .search{flex:1 1 0;min-width:0}
+  .inv-row1 .search .inp{height:44px}
+  .inv-filt{display:inline-flex;position:relative;flex:none;width:44px;height:44px;padding:0;justify-content:center;border-radius:14px}
+  .inv-filt svg{width:20px;height:20px}
+  .inv-filt.on{border-color:var(--blue);color:var(--blue);background:var(--blue-s)}
+  .inv-fn{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--blue);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center}
+  .inv-fn[hidden]{display:none}
+  .inv-tools{width:100%;gap:6px}
+  .inv-tool,body.touch .inv-tool.cam-only{flex-direction:row;gap:6px;height:38px;padding:0 6px;font-size:13px;border-radius:12px}
+  .inv-tool svg{width:17px;height:17px}
+  .inv-row2{display:none}
+  .inv-bar.f-open .inv-row2{display:grid}
+  .inv-row2 select,.inv-row2 .chip{height:42px;font-size:15px}
+}
+@media (max-width:360px){.inv-tool,body.touch .inv-tool.cam-only{font-size:12px;gap:4px;padding:0 4px}.inv-tool svg{width:15px;height:15px}}
+/* remove the background by hand */
+.pd-ph .pd-edit{top:auto;bottom:4px;right:auto;left:4px}
+.pd-ph .pd-edit svg{width:13px;height:13px}
+.be-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.be .seg{display:inline-flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.be .seg button{border:0;background:none;padding:0 12px;height:38px;font:inherit;font-size:14px;font-weight:600;color:var(--ink2);cursor:pointer}
+.be .seg button.on{background:var(--blue);color:#fff}
+.be-stage{background:repeating-conic-gradient(#e5e7eb 0 25%,#fff 0 50%) 0 0/16px 16px;border-radius:12px;overflow:hidden;display:grid;place-items:center;min-height:200px}
+.be-stage canvas{display:block;max-width:100%;max-height:60vh;touch-action:none;cursor:crosshair}
+@media (max-width:700px){.be-stage canvas{max-height:52vh}.be .seg button{padding:0 10px}.be-tools #beUndo{margin-left:auto}}

@@ -212,6 +212,10 @@ def init_db():
         c.execute("ALTER TABLE products ADD COLUMN in_set INTEGER DEFAULT 1")
     if "parallel" not in cols("steps"):  # step runs at the same time as the one above
         c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    if "item_no" not in cols("products"):  # the product's own number (model / product number) in the inventory
+        c.execute("ALTER TABLE products ADD COLUMN item_no TEXT DEFAULT ''")
+    if "item_no" not in cols("bom_groups"):
+        c.execute("ALTER TABLE bom_groups ADD COLUMN item_no TEXT DEFAULT ''")
     if "bom_step" not in cols("products"):  # parts list: take the parts out of stock when this step is done (or never)
         c.execute("ALTER TABLE products ADD COLUMN bom_step INTEGER")
     if "unit_id" not in cols("part_moves"):  # a stock move made for one unit (parts taken for it, or given back)
@@ -917,6 +921,7 @@ def summary():
             "first_pass_yield": round(100 * fp / completed_ever, 1) if completed_ever else None,
             "parts": (lambda b: {"can_build": b["can_build"], "limited_by": b["limited_by"][:2], "lines": len(b["lines"])}
                       if b["lines"] else None)(bom_info(c, code)),
+            "item_no": p["item_no"] if "item_no" in p.keys() else "",
             "steps": steps,
         })
     recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
@@ -1064,6 +1069,10 @@ def lookup():
             pt = c.execute("SELECT id FROM parts WHERE id=? AND active=1", (int(m.group(1)),)).fetchone()
         if pt:  # not a unit or set: the part number of something in the store
             return jsonify({"part_id": pt["id"]})
+        pr = c.execute("SELECT code, name FROM products WHERE item_no=? COLLATE NOCASE AND item_no<>''", (s,)).fetchone() or \
+            c.execute("SELECT code, name FROM bom_groups WHERE item_no=? COLLATE NOCASE AND item_no<>'' AND active=1", (s,)).fetchone()
+        if pr:  # a product number: its parts list
+            return jsonify({"bom": pr["code"], "name": pr["name"]})
     if u and request.args.get("detail"):  # whole unit in one go (saves round trips on slow phone connections)
         return jsonify(unit_payload(c, u))
     return jsonify({"id": u["id"], "product": u["product"], "serial": u["serial"]} if u else None)
@@ -2230,6 +2239,9 @@ def clean_part(c, d, pid=None):
     if f["part_no"] and c.execute("SELECT 1 FROM parts WHERE part_no=? AND active=1 AND id IS NOT ?",
                                   (f["part_no"], pid)).fetchone():
         raise ApiError(f"Part number {f['part_no']} is already in the inventory.")
+    if f["part_no"] and (c.execute("SELECT 1 FROM products WHERE item_no=? COLLATE NOCASE AND item_no<>''", (f["part_no"],)).fetchone()
+                         or c.execute("SELECT 1 FROM bom_groups WHERE item_no=? COLLATE NOCASE AND active=1 AND item_no<>''", (f["part_no"],)).fetchone()):
+        raise ApiError(f"{f['part_no']} is the number of a product, not a part.")
     f["min_qty"] = qty_in(d.get("min_qty"), "Low-stock level", allow_empty=True)
     return f
 
@@ -2390,11 +2402,24 @@ def bom_info(c, product):
         if n is not None:
             can = n if can is None else min(can, n)
     limit = [ln["name"] for ln in lines if ln["enough_for"] is not None and ln["enough_for"] == can]
-    pr = c.execute("SELECT code, name, bom_step FROM products WHERE code=?", (product,)).fetchone()
+    pr = c.execute("SELECT code, name, bom_step, item_no FROM products WHERE code=?", (product,)).fetchone()
     st = c.execute("SELECT id, name FROM steps WHERE id=? AND active=1", (pr["bom_step"],)).fetchone() if pr and pr["bom_step"] else None
     grp = None if pr else c.execute("SELECT * FROM bom_groups WHERE code=?", (product,)).fetchone()
     return {"product": product, "name": pr["name"] if pr else grp["name"] if grp else product, "lines": lines, "can_build": can,
-            "limited_by": limit, "step": dict(st) if st else None, "own": not pr}
+            "limited_by": limit, "step": dict(st) if st else None, "own": not pr,
+            "item_no": (pr or grp)["item_no"] if (pr or grp) else ""}
+
+
+def item_no_taken(c, no, code=None):
+    """A product number must not be used by another product, kit or part (scanning it must find one thing)."""
+    if not no:
+        return
+    hit = c.execute("SELECT name FROM products WHERE item_no=? COLLATE NOCASE AND code<>?", (no, code or "")).fetchone() or \
+        c.execute("SELECT name FROM bom_groups WHERE item_no=? COLLATE NOCASE AND active=1 AND code<>?", (no, code or "")).fetchone()
+    if hit:
+        raise ApiError(f"{no} is already the number of {hit['name']}.")
+    if c.execute("SELECT 1 FROM parts WHERE part_no=? COLLATE NOCASE AND active=1", (no,)).fetchone():
+        raise ApiError(f"{no} is already a part number in the inventory.")
 
 
 def bom_owner(c, code):
@@ -2433,7 +2458,9 @@ def add_bom_group():
     n = c.execute("SELECT COUNT(*) FROM bom_groups").fetchone()[0] + 1
     while c.execute("SELECT 1 FROM bom_groups WHERE code=?", (f"G{n}",)).fetchone():
         n += 1
-    c.execute("INSERT INTO bom_groups(code, name, created_by, created_at) VALUES(?,?,?,?)", (f"G{n}", name, w, now()))
+    no = " ".join(str(d.get("item_no") or "").split())[:60]
+    item_no_taken(c, no)
+    c.execute("INSERT INTO bom_groups(code, name, item_no, created_by, created_at) VALUES(?,?,?,?,?)", (f"G{n}", name, no, w, now()))
     log(c, w, "Parts list added", f"{name} (own product / kit)")
     changed()
     return jsonify(bom_info(c, f"G{n}"))
@@ -2515,6 +2542,14 @@ def save_bom(product):
         if not q:
             raise ApiError(f"Enter how many {p['name']} one {pr['name']} uses.")
         lines[pid] = q
+    if "item_no" in d:
+        no = " ".join(str(d.get("item_no") or "").split())[:60]
+        item_no_taken(c, no, product)
+        old_no = (c.execute("SELECT item_no FROM products WHERE code=?", (product,)).fetchone() if real else
+                  c.execute("SELECT item_no FROM bom_groups WHERE code=?", (product,)).fetchone())["item_no"] or ""
+        if no != old_no:
+            c.execute(f"UPDATE {'products' if real else 'bom_groups'} SET item_no=? WHERE code=?", (no, product))
+            log(c, w, "Product number", f"{pname}: '{old_no}' -> '{no}'", product if real else "")
     step = (d.get("step_id") or None) if real else None
     if step and not c.execute("SELECT 1 FROM steps WHERE id=? AND product=?", (step, product)).fetchone():
         raise ApiError("That step is not a step of this product.")
@@ -2588,6 +2623,13 @@ def labels_page():
     cells = "".join(f"""<div class="lb"><div class="qr">{qr_svg(part_code(p))}</div><div class="tx"><b>{h(p['name'])}</b>
         <span class="pn">{h(part_code(p))}</span>{f'<span>{h(p["location"])}</span>' if p['location'] else ''}</div></div>"""
                     for p in parts for _ in range(copies))
+    for code in [x for x in (request.args.get("prods") or "").split(",") if x][:100]:  # product numbers
+        pr = c.execute("SELECT name, item_no FROM products WHERE code=?", (code,)).fetchone() or \
+            c.execute("SELECT name, item_no FROM bom_groups WHERE code=? AND active=1", (code,)).fetchone()
+        if pr and pr["item_no"]:
+            parts.append(pr)
+            cells += "".join(f"""<div class="lb"><div class="qr">{qr_svg(pr['item_no'])}</div><div class="tx"><b>{h(pr['name'])}</b>
+                <span class="pn">{h(pr['item_no'])}</span><span>Product</span></div></div>""" for _ in range(copies))
     html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Seakuda part labels</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>

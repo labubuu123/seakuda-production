@@ -69,6 +69,7 @@ The first time each phone opens the https address, the browser warns that the co
 
 ### Parts per product (parts lists) and QR labels
 - **Inventory → Parts per product**: for each product write which parts one unit uses (e.g. 1 UPS = 1 fan + 4 screws + 1 main board). The card then shows **how many more units the stock is enough for**, and which part runs out first. The product's page shows the same ("Parts in store: enough for 8 more").
+- **Product number**: every product and kit can have its own number (Edit on its card). It shows on the card and the product page, is in the Excel *Parts Lists* sheet, can be printed as a QR label, and scanning it opens that product's parts list. It cannot be the same as a part number.
 - **New product or kit**: workers can add their own products or kits (a new model, a repair kit…) and give them a parts list. A part's page shows where it is used, with **Add to a product**; the Add part form can put a new part in a product's list straight away.
 - **Take out parts for…**: takes out a whole set of parts for N units at once (refused, with the shortage named, if the stock is not enough).
 - **Automatic take-out (optional)**, for Battery, UPS, LCD, Cradle and BUB: choose a process step (e.g. Assembly). When it is ticked for a unit, one set of parts leaves the stock - once per unit, written in the stock history with the unit's serial - and un-ticking the step puts them back. Production is never stopped by the stock: if the count is too low it goes below 0 and should be counted.

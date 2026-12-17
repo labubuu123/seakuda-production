@@ -238,6 +238,19 @@ def inventory_sheets(wb, conn):
     for i, r in enumerate(data, 2):
         if r[6]:
             sh.cell(row=i, column=7).fill = FAIL
+    if conn.execute("SELECT name FROM sqlite_master WHERE name='bom'").fetchone():
+        owners = [(r["code"], r["name"], r["item_no"] if "item_no" in r.keys() else "") for r in conn.execute("SELECT * FROM products ORDER BY sort")]
+        if conn.execute("SELECT name FROM sqlite_master WHERE name='bom_groups'").fetchone():
+            owners += [(r["code"], r["name"], r["item_no"] if "item_no" in r.keys() else "")
+                       for r in conn.execute("SELECT * FROM bom_groups WHERE active=1 ORDER BY name COLLATE NOCASE")]
+        data = []
+        for code, name, no in owners:
+            lines = conn.execute("""SELECT p.part_no, p.name, b.qty, p.unit, p.qty AS stock FROM bom b JOIN parts p ON p.id=b.part_id
+                                    WHERE b.product=? AND p.active=1 ORDER BY p.name COLLATE NOCASE""", (code,)).fetchall()
+            for ln in lines or [None]:
+                data.append((name, no, *(ln and (ln["part_no"], ln["name"], n(ln["qty"]), ln["unit"], n(ln["stock"])) or ("", "", None, "", None))))
+        sh = wb.create_sheet("Parts Lists")
+        _table(sh, ["Product", "Product No.", "Part No.", "Part", "Per Unit", "Unit", "In Stock"], data, [20, 18, 16, 30, 9, 7, 10])
     sh = wb.create_sheet("Stock Moves")
     data = [(m["at"], m["worker"], m["part_no"], m["name"], n(m["delta"]), n(m["qty_after"]), m["unit"], m["reason"])
             for m in conn.execute("""SELECT m.*, p.part_no, p.name, p.unit FROM part_moves m JOIN parts p ON p.id=m.part_id

@@ -1462,3 +1462,8 @@ form.busy button{opacity:.6}
 .bu-l.bad{background:#fef2f2}.bu-l.bad small{color:#b91c1c;font-weight:600}
 @media (max-width:700px){.bom-top{flex-direction:column}.bom-top .btn{width:100%}}
 @media (max-width:700px){.modal-f:has([data-act=partEdit]){flex-wrap:wrap}.modal-f:has([data-act=partEdit]) .grow{display:none}.modal-f:has([data-act=partEdit]) .btn{flex:1 1 40%}}
+.bom-h .grow{min-width:0}
+.bom-h .grow b{display:block}
+.bom-no{display:block;font-size:12.5px;color:var(--ink3)}
+.bom-no .mono{color:var(--ink2);font-weight:600}
+.prod-no{font-size:14px;font-weight:600;color:var(--ink2);background:var(--bg);border-radius:8px;padding:2px 8px;vertical-align:middle}

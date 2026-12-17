@@ -363,7 +363,7 @@ async function showProduct(code) {
   view().innerHTML = `${batchBar()}
     ${prodSwitch(code)}
     <div class="page-h"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
-      <div><h1>${esc(prodName(code))}</h1><p>${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p>
+      <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p>${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p>
         ${ps.parts ? `<a class="prod-parts ${ps.parts.can_build === 0 ? 'none' : ps.parts.can_build < 5 ? 'few' : ''}" href="#/inventory" data-act="goBom">${IC.box}Parts in store: enough for <b>${ps.parts.can_build ?? '?'}</b> more${ps.parts.can_build !== null && ps.parts.can_build < 5 && ps.parts.limited_by.length ? ` · short of ${ps.parts.limited_by.map(esc).join(', ')}` : ''}</a>` : ''}</div>
       <div class="sp"></div>
       <a class="btn" href="#/sequences/${code}">${IC.seq}Edit process</a>
@@ -930,6 +930,11 @@ async function scan(serial) {
   const d = await api('/api/lookup?detail=1&serial=' + encodeURIComponent(serial));
   const ms = Math.round(performance.now() - t0);
   $('#scanInput').value = '';
+  if (d && d.bom) { // a product number: that product's parts list
+    $('#drawerWrap').classList.remove('open'); S.unitId = null; S.invView = 'bom';
+    if (location.hash !== '#/inventory') location.hash = '#/inventory'; else showInventory();
+    toast(`${d.name} - parts list`); setTimeout(() => bomEdit(d.bom), 600); return;
+  }
   if (d && d.part_id) { // the part number of something in the store
     $('#drawerWrap').classList.remove('open'); S.unitId = null;
     if (location.hash !== '#/inventory') location.hash = '#/inventory';
@@ -1787,7 +1792,8 @@ async function loadBom() {
     <div class="bom-grid">${all.map(b => {
       const pc = prod(b.product);
       return `<div class="card bom-card"><div class="card-b">
-        <div class="bom-h">${b.own ? `<div class="prod-ic sm bom-own">${IC.box}</div>` : `<div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div>`}<b class="grow">${esc(b.name)}${b.own ? ' <span class="pill bt-tag">own</span>' : ''}</b><button class="btn sm" data-act="bomEdit" data-p="${b.product}">${IC.edit}Edit list</button></div>
+        <div class="bom-h">${b.own ? `<div class="prod-ic sm bom-own">${IC.box}</div>` : `<div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div>`}<span class="grow"><b>${esc(b.name)}${b.own ? ' <span class="pill bt-tag">own</span>' : ''}</b><small class="bom-no">${b.item_no ? `No. <span class="mono">${esc(b.item_no)}</span>` : 'No product number yet'}</small></span>
+          ${b.item_no ? `<a class="btn sm ghost" href="/labels?prods=${encodeURIComponent(b.product)}" target="_blank" rel="noopener" title="Print a QR label with the product number">${IC.file}</a>` : ''}<button class="btn sm" data-act="bomEdit" data-p="${b.product}">${IC.edit}Edit</button></div>
         ${b.lines.length ? `<div class="bom-can ${b.can_build === 0 ? 'none' : b.can_build < 5 ? 'few' : ''}"><b>${b.can_build ?? '–'}</b><span>more ${esc(b.name)} can be built with the parts in store${b.limited_by.length ? `<small>Fewest: ${b.limited_by.map(esc).join(', ')}</small>` : ''}</span></div>
           <div class="bom-lines">${b.lines.map(l => `<div class="bom-l" data-act="partOpen" data-id="${l.id}"><span class="inv-ph">${l.photo ? `<img src="/api/partphotos/${l.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</span>
             <span class="grow"><b>${esc(l.name)}</b><small>${l.part_no ? `<span class="mono">${esc(l.part_no)}</span> · ` : ''}${fmtQ(l.per_unit)} ${esc(l.unit || '')} per unit</small></span>
@@ -1805,7 +1811,8 @@ async function bomEdit(code) {
   const pname = id => { const p = inv.parts.find(x => x.id === id); return p ? p.name + (p.part_no ? ' · ' + p.part_no : '') : '?'; };
   const m = modal({
     title: `Parts list · ${esc(b.name)}`, sub: `The parts one ${esc(b.name)} is made of.`, wide: true,
-    body: `<div id="bomRows"></div>
+    body: `<label class="f" for="bomNo">Product number</label><input class="inp mono" id="bomNo" value="${esc(b.item_no || '')}" placeholder="e.g. SK-UPS-1000" autocomplete="off" style="margin-bottom:14px">
+      <label class="f">Parts in one ${esc(b.name)}</label><div id="bomRows"></div>
       <div class="bom-add"><input class="inp" id="bomPick" list="bomParts" placeholder="Add a part: type its name or part number…" autocomplete="off"><datalist id="bomParts">${inv.parts.map(p => `<option value="${esc(p.name + (p.part_no ? ' · ' + p.part_no : ''))}">`).join('')}</datalist></div>
       ${b.own ? '' : `<label class="f" style="margin-top:16px">Take these parts out of stock by themselves</label>
       <select class="inp" id="bomStep"><option value="">No - only count how many units can be built</option>${steps.filter(st => st.active).map(st => `<option value="${st.id}" ${b.step && b.step.id === st.id ? 'selected' : ''}>When “${esc(st.name)}” is ticked</option>`).join('')}</select>
@@ -1831,7 +1838,7 @@ async function bomEdit(code) {
     await api('/api/bomgroups/' + code, { method: 'DELETE', body: {} }); closeModal(); toast(`${b.name} removed`); loadBom();
   };
   $('#bomSave', m).onclick = once(async () => {
-    await api('/api/bom/' + code, { method: 'PUT', body: { lines, step_id: +($('#bomStep', m) || {}).value || null } });
+    await api('/api/bom/' + code, { method: 'PUT', body: { lines, step_id: +($('#bomStep', m) || {}).value || null, item_no: $('#bomNo', m).value } });
     closeModal(); toast('Parts list saved'); loadBom();
   });
 }
@@ -2275,6 +2282,7 @@ const ACT = {
   partCam: () => cameraScan({ title: 'Scan a part number label', onCode: async t => {
     const d = await api('/api/lookup?serial=' + encodeURIComponent(t));
     if (d && d.part_id) return openPart(d.part_id);
+    if (d && d.bom) { S.invView = 'bom'; showInventory(); return setTimeout(() => bomEdit(d.bom), 600); }
     S.inv.q = t; if ($('#invQ')) $('#invQ').value = t; loadParts(); toast(`No part number “${t}” - searching for it instead`, 'err');
   } }),
   partOpen: el => openPart(+el.dataset.id),

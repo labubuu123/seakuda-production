@@ -1624,17 +1624,18 @@ async function showInventory() {
   const f = S.inv;
   view().innerHTML = `
     <div class="page-h inv-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
-      <div class="sp"></div><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button></div>
+      <div class="sp"></div><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
     <div class="ss-tabs inv-tabs"><button class="${S.invView !== 'bom' ? 'on' : ''}" data-act="invView" data-v="parts">Parts</button><button class="${S.invView === 'bom' ? 'on' : ''}" data-act="invView" data-v="bom">Parts per product</button></div>
     ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar">
       <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="Search name, part no., location…" value="${esc(f.q)}" autocomplete="off"></div>
-        <button class="btn cam-only inv-cam" data-act="partCam" title="Scan a part number label (QR / barcode)" aria-label="Scan a part number label">${IC.cam}</button>
-        <button class="btn inv-find" data-act="partPhotoFind" title="Take a picture of a part to find which one it is">${IC.img}<span>Find by photo</span></button>
-        <button class="btn inv-find" data-act="partMeasure" title="Measure a part (e.g. a screw) on the measuring card">${IC.ruler}<span>Measure</span></button></div>
+        <div class="inv-tools">
+          <button class="btn inv-tool cam-only" data-act="partCam" title="Scan a part number label (QR / barcode)">${IC.cam}<span>Scan label</span></button>
+          <button class="btn inv-tool" data-act="partPhotoFind" title="Point the camera at a part to find which one it is">${IC.img}<span>Find by photo</span></button>
+          <button class="btn inv-tool" data-act="partMeasure" title="Measure a part (e.g. a screw) on the measuring card">${IC.ruler}<span>Measure</span></button></div></div>
       <div class="inv-row2">
-        <button class="chip ${f.low ? 'on' : ''}" id="invLow" title="Only parts at or below their low-stock level">Low stock <span class="c">0</span></button>
         <select class="inp" id="invCat" aria-label="Category"></select>
         <select class="inp" id="invLoc" aria-label="Location"></select>
+        <button class="chip ${f.low ? 'on' : ''}" id="invLow" title="Only parts at or below their low-stock level">Low stock <span class="c">0</span></button>
         <select class="inp" id="invSort" aria-label="Sort"><option value="name">Name A–Z</option><option value="part_no">Part number</option><option value="low">Low stock first</option><option value="qty">Fewest first</option><option value="updated">Recently changed</option></select>
       </div></div>
     <div id="invList"><div class="empty">Loading…</div></div>
@@ -2302,7 +2303,14 @@ const ACT = {
   },
   goSets: () => { location.hash = '#/shipping'; },
   partNew: () => partForm(null),
-  invView: el => { S.invView = el.dataset.v; showInventory(); },
+  invMenu: () => modal({
+    title: 'Inventory', body: `<div class="mm">
+      <a class="mm-row" href="/download/inventory" onclick="closeModal()"><i class="mi">${IC.xl}</i><span><b>Export Excel</b><small>Parts, parts lists and stock history</small></span></a>
+      <button class="mm-row" data-act="labelsList"><i class="mi">${IC.file}</i><span><b>Print QR labels</b><small>For the parts in the list now</small></span></button>
+      <a class="mm-row" href="/measure-card" target="_blank" rel="noopener" onclick="closeModal()"><i class="mi">${IC.ruler}</i><span><b>Measuring card</b><small>Print once, to measure screws and small parts</small></span></a>
+      <button class="mm-row" data-act="invView" data-v="bom"><i class="mi">${IC.layers}</i><span><b>Parts per product</b><small>What each product is made of</small></span></button></div>`,
+    foot: '<button class="btn" onclick="closeModal()">Close</button>' }),
+  invView: el => { closeModal(); S.invView = el.dataset.v; showInventory(); },
   goBom: () => { S.invView = 'bom'; if (location.hash === '#/inventory') showInventory(); else location.hash = '#/inventory'; },
   bomEdit: el => bomEdit(el.dataset.p),
   bomNew: () => bomNew(),

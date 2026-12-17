@@ -1480,3 +1480,28 @@ form.busy button{opacity:.6}
 .ms-pics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
 .ms-pics img{width:100%;height:180px;object-fit:contain;border-radius:12px;background:var(--bg);margin:0}
 @media (max-width:700px){.ms-pics{grid-template-columns:1fr}.ms-pics img{height:150px}}
+/* ---- Inventory page, round 3: clear tools row, tidy filters, extra actions in a menu on phones */
+.inv-menu{display:none}
+.inv-tools{display:flex;gap:8px;flex:none}
+.inv-tool svg{width:18px;height:18px}
+@media (max-width:700px){
+  .inv-h{align-items:flex-start}
+  .inv-h .inv-xl,.inv-h .inv-add{display:none}
+  .inv-h .inv-menu{display:inline-flex;width:46px;min-width:0;max-width:46px;height:46px;padding:0;justify-content:center;flex:none;border-radius:14px}
+  .inv-menu svg{width:22px;height:22px}
+  .inv-h p{font-size:13.5px}
+  .inv-bar{padding:12px;gap:10px}
+  .inv-row1{flex-direction:column;align-items:stretch;gap:10px}
+  .inv-row1 .search .inp{height:48px;font-size:16px;border-radius:14px}
+  .inv-tools{width:100%}
+  .inv-tool,body.touch .inv-tool.cam-only{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;height:64px;padding:6px 4px;font-size:12.5px;font-weight:600;border-radius:14px;width:auto}
+  .inv-tool svg{width:22px;height:22px;color:var(--blue)}
+  .inv-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;overflow:visible;margin:0;padding:0}
+  .inv-row2 select{width:100%;max-width:none;min-width:0;height:46px;border-radius:14px;font-size:16px;font-weight:600;padding:0 28px 0 12px}
+  .inv-row2 .chip{height:46px;justify-content:center;border-radius:14px;font-size:15px}
+  .inv-foot{display:none}
+  .inv-card{padding:12px;border-radius:16px}
+  .inv-ph{width:60px;height:60px;border-radius:12px}
+  .inv-name{font-size:16px}
+  .inv-q b{font-size:24px}
+}

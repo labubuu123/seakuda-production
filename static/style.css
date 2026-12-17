@@ -1553,3 +1553,19 @@ form.busy button{opacity:.6}
   .step-done .sd-btns .sd-undo{width:40px;padding:0;border:1px solid var(--line);background:#fff}
   .sf-n span{word-break:break-all;font-size:13px}
 }
+
+/* ---- phone bottom bar, 7 places: 3 + camera + 3, all the same width, camera in the middle */
+@media (max-width:900px){
+  .tabbar{grid-template-columns:repeat(3,1fr) 62px repeat(3,1fr);padding-left:4px;padding-right:4px}
+  .tabbar .tb{gap:4px;padding:6px 0 3px}
+  .tabbar .tb .ic{width:22px;height:22px}
+  .tabbar .tb span{font-size:11px;letter-spacing:-.25px}
+  .tb-scan .fab{width:52px;height:52px}
+  .tb-badge{left:calc(50% + 4px)}
+}
+@media (max-width:350px){
+  .tabbar{grid-template-columns:repeat(3,1fr) 52px repeat(3,1fr);padding-left:0;padding-right:0}
+  .tabbar .tb span{font-size:9.5px;letter-spacing:-.3px}
+  .tabbar .tb .ic{width:20px;height:20px}
+  .tb-scan .fab{width:46px;height:46px}
+}

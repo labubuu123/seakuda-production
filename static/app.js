@@ -154,7 +154,7 @@ function renderNav() {
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
 }
-// Phone bottom tab bar: Summary · Products · [Scan] · Sets · Inventory · More
+// Phone bottom tab bar: Summary · Products · Sets · [Scan] · Inventory · Batches · More (3 each side: camera in the middle)
 function renderTabbar(page) {
   const first = (S.meta?.products || [])[0];
   const prodHref = '#/product/' + (S.lastProduct || (first ? first.code : 'BATTERY'));
@@ -162,10 +162,11 @@ function renderTabbar(page) {
   $('#tabbar').innerHTML =
     t(page === 'dashboard', '#/dashboard', IC.home, 'Summary') +
     t(page === 'product', prodHref, IC.box, 'Products') +
-    `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     t(page === 'shipping', '#/shipping', IC.ship, 'Sets') +
+    `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     `<a class="tb ${page === 'inventory' ? 'on' : ''}" href="#/inventory">${IC.store}<span>Inventory</span>${S.meta?.parts_low ? `<em class="tb-badge" title="Parts low on stock">${S.meta.parts_low}</em>` : ''}</a>` +
-    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'batches'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    t(page === 'batches', '#/batches', IC.layers, 'Batches') +
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};

@@ -176,10 +176,10 @@ table.t{width:100%;border-collapse:collapse}
 .dr-head{background:#fff;border-bottom:1px solid var(--line);padding:18px 22px}
 .dr-top{display:flex;align-items:center;gap:14px}
 .dr-top h2{margin:0;font-size:22px;font-family:"Cascadia Mono",Consolas,monospace;letter-spacing:-.01em}
-.ring{width:58px;height:58px;flex:none;position:relative}
-.ring svg{width:58px;height:58px;transform:rotate(-90deg)}
-.ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--ink)}
-.ring b small{font-size:.6em;font-weight:700;margin-left:1px;color:var(--ink3);align-self:center;transform:translateY(-.25em)}
+.ring{width:62px;height:62px;flex:none;position:relative}
+.ring svg{width:62px;height:62px;transform:rotate(-90deg)}
+.ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--ink)}
+.ring b small{font-size:.55em;font-weight:700;margin-left:1px;color:var(--ink3);align-self:center;transform:translateY(-.25em)}
 .dr-meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;font-size:13px;color:var(--ink2)}
 .dr-meta b{color:var(--ink);font-weight:600}
 .dr-actions{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
@@ -333,8 +333,8 @@ body.touch .cam-only{display:inline-flex}
   .drawer{width:100vw}
   .dr-head{padding:12px 14px}
   .dr-top h2{font-size:18px;word-break:break-all}
-  .ring,.ring svg{width:48px;height:48px}
-  .ring b{font-size:13px}
+  .ring,.ring svg{width:54px;height:54px}
+  .ring b{font-size:16px}
   .tabs{margin-bottom:-12px}
   .dr-body{padding:12px 12px 40px}
   .step{grid-template-columns:28px 1fr;padding:12px;gap:10px}

@@ -2024,7 +2024,7 @@ async function photoMatches(file) {
         <label class="chk fp-learn"><input type="checkbox" id="fpLearn" checked><span>Keep this picture with the part I choose, so it is found better next time</span></label>`
         : `<div class="empty small">${d.parts_with_photos ? 'No part looks like this picture.' : ''} Add photos to parts so they can be found by picture.</div>`}
       <p class="small muted fp-tip">Tip: the part alone, filling most of the picture, on a plain background, in good light. A QR code or barcode label is read exactly.</p></div>`,
-    foot: `<button class="btn" onclick="closeModal()">Close</button><button class="btn" data-act="partPhotoFind">${IC.cam}Take again</button><button class="btn pri" id="fpNew">${IC.plus}Add as new part</button>`,
+    foot: `<button class="btn" onclick="closeModal()">Close</button><button class="btn" data-act="partPhotoFind">${IC.cam}Take again</button><button class="btn" data-act="partMeasure" title="Measure the part on the measuring card (to tell sizes apart)">${IC.ruler}Measure</button><button class="btn pri" id="fpNew">${IC.plus}Add as new part</button>`,
     onOpen: m => { $('#fpNew', m).onclick = () => partForm(null, S.findPhoto); },
   });
 }

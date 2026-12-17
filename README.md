@@ -73,6 +73,7 @@ Each part photo is compared by colours, outline, shared details and a small AI i
 
 ### Part photos: background removed
 A photo added to a part (Add photo, a new part, Measure → Save to this part) is cut out automatically: the part on white, cropped around it (AI model `rembg` / isnet-general-use, about 2 s a photo on this PC; the 180 MB model downloads to `%USERPROFILE%\.rembg` the first time). Things lying next to the part (a cable) are left out. The original is kept:
+- **Add part:** each photo shows with the background already removed (green *No background*); tap it to switch to *Original* and keep the photo as taken.
 - **✎** on a photo: paint over what should go (*Remove*) or come back (*Bring back*), small / medium / large brush, Undo, *Keep all*.
 - **↺** on a cut-out photo: put back the original photo with its background.
 Without `rembg` installed photos are kept as taken.

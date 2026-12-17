@@ -3697,6 +3697,34 @@ def part_photo_original(fid):
     return jsonify(part_payload(c, f["part_id"]))
 
 
+@app.post("/api/photo/cut")
+def photo_cut_preview():
+    """What a photo looks like with its background removed (shown before the part is saved). Nothing is kept."""
+    import base64
+    import io
+    import shutil
+    import tempfile
+    from PIL import Image
+    got = request.files.get("photo")
+    if not got:
+        raise ApiError("No picture received.")
+    tmp = tempfile.mkdtemp(prefix="seakuda_cut_")
+    try:
+        path = os.path.join(tmp, "p" + (os.path.splitext(got.filename or "")[1][:8] or ".jpg"))
+        got.save(path)
+        name = cut_background(path)
+        if not name:
+            return jsonify({"preview": None})
+        with Image.open(os.path.join(tmp, name)) as im:
+            im = im.convert("RGB")
+            im.thumbnail((700, 700))
+            b = io.BytesIO()
+            im.save(b, "JPEG", quality=85)
+        return jsonify({"preview": "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()})
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 @app.get("/api/partphotos/<int:fid>/edit/<what>")
 def part_photo_edit_src(fid, what):
     """For removing the background by hand: the original photo (as shown in the editor) and what is kept (mask)."""

@@ -1477,11 +1477,11 @@ function setFilesCard(set) {
   </div></div>`;
 }
 // upload files with a progress label on the button; resolves with the server's JSON
-function uploadFiles(url, files, btn) {
+function uploadFiles(url, files, btn, extra) {
   return new Promise((resolve, reject) => {
     const big = files.find(f => f.size > 50 * 1048576);
     if (big) { toast(`${big.name} is larger than 50 MB`, 'err'); return reject(new Error('too big')); }
-    const fd = new FormData(); fd.append('worker', S.worker); files.forEach(f => fd.append('files', f, f.name));
+    const fd = new FormData(); fd.append('worker', S.worker); Object.entries(extra || {}).forEach(([k, v]) => fd.append(k, v)); files.forEach(f => fd.append('files', f, f.name));
     const label = btn.innerHTML; btn.disabled = true;
     const x = new XMLHttpRequest(); x.open('POST', url);
     x.upload.onprogress = e => { if (e.lengthComputable) btn.innerHTML = `Uploading ${Math.round(100 * e.loaded / e.total)}%`; };
@@ -2504,11 +2504,40 @@ function partForm(p, photo, pre) {
       <div><label class="f">Diameter / width, mm <span class="muted">(optional)</span></label><input class="inp" id="pfDia" type="number" inputmode="decimal" min="0" step="any" value="${v.size_dia ?? ''}" placeholder="screw: thread, e.g. 3"></div>
       <div class="full small muted" style="margin-top:-6px">The size lets the measuring card tell parts that look alike apart (M3×8 and M3×10 screws).</div>
       <div class="full"><label class="f">Description</label><textarea class="inp" id="pfDesc" rows="3" placeholder="Size, supplier, which product it is for…">${esc(v.description || '')}</textarea></div>
-      ${p ? '' : `<div class="full"><label class="f">Photos <span class="muted">(optional)</span></label>${photo ? '<div class="small muted" style="margin-bottom:6px">The picture you just took is added. Add more here if you like.</div>' : ''}<input class="inp" id="pfPics" type="file" accept="image/*" multiple></div>`}
+      ${p ? '' : `<div class="full"><label class="f">Photos <span class="muted">(optional)</span></label>
+        <div class="pf-pics" id="pfPicList"><button type="button" class="pd-add pf-add" id="pfPicAdd">${IC.cam}<span>Add photo</span></button></div>
+        <div class="small muted pf-pics-tip">The background is removed automatically. Tap <b>Original</b> on a photo to keep it as taken.</div></div>`}
     </div>`,
     foot: `<button class="btn" id="pfBack">Cancel</button><button class="btn pri" id="pfSave">${p ? 'Save' : 'Add part'}</button>`,
   });
   setTimeout(() => $('#pfName', m).focus(), 50);
+  // photos: each one shown with its background removed (worked out on the server), or as taken
+  const pics = [];
+  const picList = $('#pfPicList', m);
+  const showPic = pic => {
+    const t = document.createElement('div'); t.className = 'pf-pic';
+    const url = URL.createObjectURL(pic.file);
+    const paint = () => {
+      t.innerHTML = `<img src="${!pic.keep && pic.cut ? pic.cut : url}" alt="">${pic.busy ? '<span class="pf-busy">Removing background…</span>' : ''}
+        <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>
+        ${pic.busy ? '' : pic.cut ? `<button type="button" class="pf-bg ${pic.keep ? '' : 'on'}">${pic.keep ? 'Original' : 'No background'}</button>` : '<span class="pf-bg off">As taken</span>'}`;
+      t.querySelector('.pf-x').onclick = () => { pics.splice(pics.indexOf(pic), 1); t.remove(); };
+      const b = t.querySelector('button.pf-bg'); if (b) b.onclick = () => { pic.keep = !pic.keep; paint(); };
+    };
+    pic.paint = paint; paint(); picList.insertBefore(t, $('#pfPicAdd', m));
+    const fd = new FormData(); fd.append('photo', pic.file, pic.file.name || 'photo.jpg');
+    pic.busy = true; paint();
+    fetch('/api/photo/cut', { method: 'POST', body: fd }).then(r => r.json()).then(d => { pic.cut = d.preview || null; })
+      .catch(() => { pic.cut = null; }).finally(() => { pic.busy = false; if (t.isConnected) paint(); });
+  };
+  const addPic = f => { if (!f || !/^image\//.test(f.type || 'image/')) return; const pic = { file: f, keep: false }; pics.push(pic); showPic(pic); };
+  if (picList) {
+    if (photo) addPic(photo);
+    $('#pfPicAdd', m).onclick = () => {
+      const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+      inp.onchange = () => [...inp.files].forEach(addPic); inp.click();
+    };
+  }
   if (!p) api('/api/bom').then(all => { S.bomAll = all; const sel = $('#pfUse', m); if (sel) sel.innerHTML = '<option value="">Not now</option>' + all.map(b => `<option value="${b.product}">${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join(''); }).catch(() => { });
   $('#pfBack', m).onclick = () => p ? partDetail() : closeModal();
   $('#pfSave', m).onclick = once(async function () {
@@ -2518,8 +2547,7 @@ function partForm(p, photo, pre) {
     if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); toast('Part saved'); }
     else {
       S.part = await api('/api/parts', { method: 'POST', body: { ...body, qty: $('#pfQty', m).value } });
-      const pics = [...(photo ? [photo] : []), ...($('#pfPics', m).files || [])];
-      if (pics.length) { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, pics, this); } catch (e) { } }
+      for (const pic of pics) { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [pic.file], this, pic.keep ? { keep_bg: '1' } : {}); } catch (e) { } }
       const use = $('#pfUse', m)?.value;
       if (use) { try { S.part = await api(`/api/parts/${S.part.part.id}/usedin`, { method: 'POST', body: { product: use, qty: $('#pfUseQ', m).value } }); } catch (e) { } }
       toast(`${S.part.part.name} added`);

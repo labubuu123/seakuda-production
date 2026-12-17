@@ -141,7 +141,7 @@ function ask({ title, message = '', input = null, okText = 'Confirm', cancelText
 function renderNav() {
   const r = location.hash.slice(2) || 'dashboard';
   const cnt = c => { const p = S.summary?.products.find(x => x.code === c); return p ? p.total : ''; };
-  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches') ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
+  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches' || href === 'sequences') ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
   $('#nav').innerHTML =
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
@@ -218,8 +218,10 @@ async function loadMeta() {
 // ------------------------------------------------------------------ router
 async function route() {
   const [page, arg] = (location.hash.slice(2) || 'dashboard').split('/');
+  const seq = S.navSeq = (S.navSeq || 0) + 1;
   S.pageAt = Date.now(); S.dirty = false; // the page is drawn from fresh data
   if (!S.summary && page !== 'dashboard' && page !== 'product') S.summary = await api('/api/summary?' + bq());
+  if (seq !== S.navSeq) return; // the user went to another page while this one was loading
   renderNav();
   if (page === 'product') return showProduct(arg);
   if (page === 'sequences') return showSequences(arg);
@@ -238,7 +240,9 @@ function goList(code, extra) {
 
 // ------------------------------------------------------------------ dashboard
 async function showDashboard() {
-  S.summary = await api('/api/summary?' + bq());
+  const seq = S.navSeq, sm = await api('/api/summary?' + bq());
+  if (seq !== S.navSeq) return;
+  S.summary = sm;
   renderNav(); renderExcel(S.summary.excel);
   const P = S.summary.products;
   const sum = f => P.reduce((a, p) => a + f(p), 0);
@@ -322,6 +326,7 @@ async function stepUnits(id, tab = 'now') {
     foot: `<button class="btn" onclick="closeModal()">Close</button><button class="btn pri" id="suGo" data-act="anQueue">Go through them</button>`,
     onOpen: m => { $('#suTabs', m).onclick = e => { const b = e.target.closest('button'); if (b) draw(b.dataset.k); }; },
   });
+  if (tab === 'now' && !d.now.length) tab = ['fail', 'todo', 'done'].find(k => d[k].length) || 'now';
   draw(tab);
 }
 // older "Serial mismatch checked" entries were saved as "SET-x: UPS:<tested>><packed>" - show them as a sentence
@@ -346,7 +351,9 @@ async function showProduct(code) {
   S.lastProduct = code;
   const pUnits = fetchUnits(code), pBurn = api('/api/burnin?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' }));
   pUnits.catch(() => { }); pBurn.catch(() => { });
-  S.summary = await api('/api/summary?' + bq()); // always fresh, so the status counts match the list
+  const seq = S.navSeq, sm = await api('/api/summary?' + bq()); // always fresh, so the status counts match the list
+  if (seq !== S.navSeq) return;
+  S.summary = sm;
   renderNav();
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
   view().innerHTML = `${batchBar()}
@@ -361,10 +368,10 @@ async function showProduct(code) {
       <div class="toolbar">
         <div class="chips">${['', ...STATUSES].map(s => `<button class="chip ${S.list.status === s ? 'on' : ''}" data-act="filterStatus" data-s="${s}">${s || 'All'} <span class="c">${s ? (ps.counts[s] || 0) : ps.total}</span></button>`).join('')}</div>
         <span class="grow"></span>
-        <div class="search">${IC.search}<input class="inp" id="listQ" placeholder="Search serial or remark…" value="${esc(S.list.q)}"></div>
-        <select class="inp ${S.list.step ? 'on' : ''}" id="listStep" title="Show only units at this process step">
+        <div class="search">${IC.search}<input class="inp" id="listQ" aria-label="Search serial or remark" placeholder="Search serial or remark…" value="${esc(S.list.q)}"></div>
+        <select class="inp ${S.list.step ? 'on' : ''}" id="listStep" aria-label="Process step" title="Show only units at this process step">
           <option value="">All processes</option>${(nos => ps.steps.map((st, i) => `<option value="${st.id}">At ${nos[i]}. ${esc(st.name)}</option>`).join(''))(stepNos(ps.steps))}</select>
-        <select class="inp" id="listSort">
+        <select class="inp" id="listSort" aria-label="Sort">
           <option value="updated">Recently updated</option><option value="created">Newest first</option><option value="serial">Serial A–Z</option></select>
       </div>
       <div class="tbl-wrap" id="unitTable"><div class="empty">Loading…</div></div>
@@ -383,10 +390,11 @@ async function loadBurnIn(code, st, pre) {
   const el = $('#biList'); if (!el) return;
   const typing = document.activeElement && document.activeElement.id === 'biScan';
   el.innerHTML = `<div class="bi-h"><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit below when it goes into burn in'}</span></div></div>
-    ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" placeholder="Scan serial no." enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn pri" type="submit">Add</button></form>` : ''}
+    ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" aria-label="Scan a serial number into the Burn In list" placeholder="Scan serial no." enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn pri" type="submit">Add</button></form>` : ''}
     ${units.length ? `<div class="bi-list">${units.map(u => {
       const other = (u.next_step || '').split(' / ').filter(n => n.trim() && n.trim().toLowerCase() !== 'burn in');
-      return `<div class="bi-row" data-act="openUnit" data-id="${u.id}"><span class="mono bi-sn">${serTail(u.serial)}</span>
+      const sn = u.serial, cut = Math.max(0, sn.length - 10);
+      return `<div class="bi-row" data-act="openUnit" data-id="${u.id}"><span class="mono bi-sn">${sn.length > 10 ? `<span class="sn"><span class="sn-h">${esc(sn.slice(0, cut))}</span><span class="sn-m">${esc(sn.slice(cut, -6))}</span><b>${esc(sn.slice(-6))}</b></span>` : serTail(sn)}</span>
         <span class="bi-note small muted">Since ${esc(fmtT(u.added_at))} · ${esc(u.added_by || '')}${u.status === 'Failed' ? ' · <b style="color:var(--red)">Failed</b>' : other.length ? ' · ' + esc(other.join(', ')) + ' also not done' : ''}</span>
         ${isCurView() ? `<button class="btn sm ok" data-act="burnDone" data-id="${u.id}" data-s="${st.id}">${IC.check}Burn In done</button><button class="btn sm ghost" data-act="burnOff" data-id="${u.id}" title="Take off the list (scanned by mistake)">${IC.x}</button>` : ''}</div>`;
     }).join('')}</div>` : ''}`;
@@ -411,7 +419,9 @@ function fetchUnits(code) {
   return api('/api/units?' + qs).then(units => ({ units, limit }));
 }
 async function loadUnits(code, pre) {
+  const my = S.unitsSeq = (S.unitsSeq || 0) + 1;
   const { units, limit } = await (pre || fetchUnits(code));
+  if (my !== S.unitsSeq) return; // a newer list (other product, filter or search) is on its way
   const el = $('#unitTable'); if (!el) return;
   if (!units.length) {
     el.innerHTML = S.list.q ? `<div class="empty"><b>No unit matches “${esc(S.list.q)}”</b><p>The search looks in every batch.</p></div>`
@@ -458,7 +468,7 @@ function newUnits(code, presetSerial) {
     $('#npMode', m).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === mode));
     const box = $('#npIn', m);
     if (mode === 'scan') {
-      box.innerHTML = `<div class="row"><input class="inp mono" id="npScan" placeholder="Scan serial number…" autocomplete="off"><button class="btn" id="npAdd">Add</button><button class="btn cam-only" id="npCam" title="Scan with the camera">${IC.cam}Camera</button></div>`;
+      box.innerHTML = `<div class="row"><input class="inp mono" id="npScan" aria-label="Serial number" placeholder="Scan serial number…" autocomplete="off"><button class="btn" id="npAdd">Add</button><button class="btn cam-only" id="npCam" title="Scan with the camera">${IC.cam}Camera</button></div>`;
       const i = $('#npScan', m);
       const go = () => { addSerial(i.value); i.value = ''; drawChips(); i.focus(); };
       i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
@@ -575,9 +585,9 @@ function renderDrawer() {
         ${u.state !== 'shipped' && u.state !== 'scrapped' && !u.set_id ? `<button class="btn sm" data-act="moveUnitBatch">Move to current batch</button>` : ''}</div>` : ''}
       ${drDischarge(u, uset)}
       <div class="dr-actions">
-        <button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
+        ${ub && ub.status === 'Closed' ? '<span class="small muted">Closed batch · read-only</span>' : `<button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
         ${u.state !== 'active' ? `<button class="btn sm" data-act="setState" data-state="active">${u.state === 'hold' ? 'Resume' : 'Reactivate'}</button>` : ''}
-        ${u.state !== 'scrapped' && u.state !== 'shipped' ? `<button class="btn sm ghost" style="color:var(--red)" data-act="setState" data-state="scrapped">Scrap</button>` : ''}
+        ${u.state !== 'scrapped' && u.state !== 'shipped' ? `<button class="btn sm ghost" style="color:var(--red)" data-act="setState" data-state="scrapped">Scrap</button>` : ''}`}
       </div>
       <div class="tabs"><button class="tab ${S.drawerTab === 'steps' ? 'on' : ''}" data-act="drTab" data-t="steps">Process checklist</button>
         <button class="tab ${S.drawerTab === 'hist' ? 'on' : ''}" data-act="drTab" data-t="hist">History (${history.length})</button></div>
@@ -589,8 +599,9 @@ function renderDrawer() {
         : `<div class="card"><div class="card-b hist">${history.map(h => `<div class="hist-i"><div class="t">${esc(h.ts)}<br><b style="color:var(--ink)">${esc(h.worker)}</b></div><div><b>${esc(h.action)}</b><div class="muted">${esc(h.detail)}</div></div></div>`).join('') || '<div class="empty">No history</div>'}</div></div>`}
     </div>`;
   bindStepForms();
-  const nx = $('.step.next .step-form input[name=value]') || $('.step.next .step-form button');
-  if (nx && S.drawerTab === 'steps') setTimeout(() => nx.focus(), 260);
+  // PC: the cursor goes back to the scan box, so the next label scanned opens that unit and is never typed into
+  // a step by accident (click a step's box first to type or scan a value into it). Phones: no keyboard pops up.
+  if (!isTouch()) setTimeout(() => { const a = document.activeElement; if (!a || !a.closest('.step-form, .modal, #camWrap')) $('#scanInput').focus(); }, 60);
 }
 function limitText(s) {
   const lo = num(s.min), hi = num(s.max), u = s.unit ? ' ' + esc(s.unit) : '';
@@ -689,7 +700,7 @@ async function editUnit() {
   });
   $('#euSave', m).onclick = once(async () => {
     await api('/api/units/' + u.id, { method: 'PATCH', body: { serial: $('#euSerial', m).value, remark: $('#euRemark', m).value } });
-    closeModal(); toast('Unit updated'); openUnit(u.id);
+    closeModal(); toast('Unit updated'); openUnit(u.id, true);
   });
 }
 async function setState(state) {
@@ -697,11 +708,11 @@ async function setState(state) {
   const u = S.unit.unit;
   const body = { state };
   if (state === 'scrapped') {
-    const r = await ask({ title: `Scrap ${u.serial}?`, message: 'The unit will be locked. You can reactivate it later if needed.', input: { label: 'Reason', placeholder: 'e.g. cell damaged' }, okText: 'Scrap unit', danger: true, required: true });
+    const r = await ask({ title: `Scrap ${esc(u.serial)}?`, message: 'The unit will be locked. You can reactivate it later if needed.', input: { label: 'Reason', placeholder: 'e.g. cell damaged' }, okText: 'Scrap unit', danger: true, required: true });
     if (!r) return; body.reason = r;
   }
   await api('/api/units/' + u.id, { method: 'PATCH', body });
-  toast('Status updated'); openUnit(u.id);
+  toast('Status updated'); openUnit(u.id, true);
 }
 
 // ------------------------------------------------------------------ camera scanner (live QR, phones / tablets)
@@ -936,7 +947,8 @@ $('#scanInput').addEventListener('keydown', e => { if (e.key === 'Enter') scan(e
 const PERIODS = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['', 'All time']];
 async function showAnalysis() {
   const days = S.anDays ?? '';
-  const [d, sm] = await Promise.all([api('/api/analysis?days=' + days + '&' + bq()), api('/api/summary?' + bq())]);
+  const seq = S.navSeq, [d, sm] = await Promise.all([api('/api/analysis?days=' + days + '&' + bq()), api('/api/summary?' + bq())]);
+  if (seq !== S.navSeq) return;
   const fpy = Object.fromEntries(sm.products.map(p => [p.code, p]));
   d.products.forEach(p => { const x = fpy[p.code] || {}; p.fpy = x.first_pass_yield ?? null; p.done_today = x.completed_today || 0; p.new_today = x.created_today || 0; });
   const period = PERIODS.find(p => p[0] === days)[1].toLowerCase();
@@ -1017,7 +1029,8 @@ function ssCard(set, nP) {
     <div class="ss-foot">${shipped ? `Shipped ${fmtT(set.shipped_at)} · ${esc(set.ship_ref || '')}` : `${fmtT(set.created_at)} · ${esc(set.created_by)}`}${(set.files || []).length ? ` · ${IC.clip}${set.files.length}` : ''}${set.remark ? ' · ' + esc(set.remark) : ''}</div></a>`;
 }
 async function showShipping() {
-  const sets = await api('/api/sets?' + bq());
+  const seq = S.navSeq, sets = await api('/api/sets?' + bq());
+  if (seq !== S.navSeq) return;
   const packing = sets.filter(x => x.status === 'Packing'), shipped = sets.filter(x => x.status === 'Shipped');
   const nP = setProducts().length, vb = viewBatch(), canAdd = isCurView() && vb.status !== 'Closed';
   const ssv = S.ssView || 'cards';
@@ -1027,7 +1040,7 @@ async function showShipping() {
     <div class="ss-tabs">${[['cards', 'Sets', sets.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length], ['soc', 'SOC Chart', sets.filter(x => (x.files || []).some(isCsv)).length]].map(([v, l, n]) => `<button class="${ssv === v ? 'on' : ''}" data-act="ssView" data-v="${v}">${l}<span class="c">${n}</span></button>`).join('')}</div>
     ${ssv === 'soc' ? '<div id="socTab"></div>' : ssv === 'dis' ? dischargeList(sets) : `<div class="ss-top"><h3 class="sec-h">Packing <span class="c">${packing.length}</span>
         <span class="ss-sum"><b>${packing.filter(x => setStateOf(x, nP)[0] === 'ok').length}</b> ready to ship · <b>${packing.filter(x => setStateOf(x, nP)[0] !== 'ok').length}</b> not ready yet</span></h3>
-      ${sets.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
+      ${sets.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" aria-label="Find a set" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
     <div class="ss-grid">${packing.map(x => ssCard(x, nP)).join('')
       || `<div class="card empty" style="grid-column:1/-1"><div class="big">📦</div><b>No sets being packed</b><p>${canAdd ? 'Press “New set”, then scan or choose one serial number of each product.' : `Nothing is still packing in ${esc(vb.name || 'this batch')}.`}</p></div>`}</div>
     ${shipped.length ? `<h3 class="sec-h ss-shipped-h">Shipped <span class="c">${shipped.length}</span></h3><div class="ss-grid">${shipped.map(x => ssCard(x, nP)).join('')}</div>` : ''}
@@ -1053,7 +1066,7 @@ function dischargeList(sets) {
       <div class="dl-big"><b>${nDone}</b><span>of ${all.length} batteries discharged to ${max}%</span></div>
       <div class="dl-bar"><i style="width:${pct}%"></i></div>
       <div class="dl-tools"><div class="seg">${[['done', 'Discharged', nDone], ['todo', 'Not yet', nTodo], ['all', 'All', all.length]].map(([v, l, n]) => `<button class="${f === v ? 'on' : ''}" data-act="disF" data-v="${v}">${l} <span class="muted">${n}</span></button>`).join('')}</div>
-        <div class="search dl-find">${IC.search}<input class="inp" id="dlQ" placeholder="Find battery or set…" autocomplete="off"></div></div>
+        <div class="search dl-find">${IC.search}<input class="inp" id="dlQ" aria-label="Find battery or set" placeholder="Find battery or set…" autocomplete="off"></div></div>
     </div></div>
     ${shown.length ? `<div class="card dl-list">${shown.map(row).join('')}</div><div class="empty small" id="dlNone" hidden>No battery or set matches.</div>`
       : `<div class="card empty"><div class="big">${f === 'todo' ? '✅' : '🔋'}</div><b>${f === 'todo' ? (all.length ? 'All packed batteries are discharged' : 'No batteries are packed in sets yet') : 'No battery has been discharged yet'}</b></div>`}`;
@@ -1063,13 +1076,16 @@ function bindDischargeList() {
   if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); let k = 0; document.querySelectorAll('.dl-row').forEach(r => { r.hidden = !!v && !r.dataset.s.includes(v); k += !r.hidden; }); $('#dlNone').hidden = k > 0; };
 }
 async function showSet(id) {
-  const set = S.set = await api('/api/sets/' + id);
+  const seq = S.navSeq;
+  const set = await api('/api/sets/' + id);
+  if (seq !== S.navSeq) return; // the user went to another page meanwhile
+  S.set = set;
   const P = setProducts();
   const closedB = set.batch && set.batch.status === 'Closed';
   const open = set.status === 'Packing' && !closedB, full = set.units.length === P.length;
   view().innerHTML = `
     <div class="page-h"><div><a class="small" href="#/shipping" ${set.batch && set.batch.id !== viewBatchId() ? `data-act="viewBatchSets" data-id="${set.batch.id}"` : ''}>← All sets</a>${set.batch ? ` <span class="small muted">· ${esc(set.batch.name)}</span>` : ''}<h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
-      <p>${open ? (full ? `All ${P.length} products packed · ${(w => w ? `<b style="color:var(--blue)">${w} still in progress</b>` : '<b style="color:var(--green)">all steps done</b>')(set.units.filter(u => !unitDone(u)).length)}` : `${set.units.length} of ${P.length} products packed`) : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
+      <p>${set.status !== 'Shipped' ? (full ? `All ${P.length} products packed · ${(w => w ? `<b style="color:var(--blue)">${w} still in progress</b>` : '<b style="color:var(--green)">all steps done</b>')(set.units.filter(u => !unitDone(u)).length)}` : `${set.units.length} of ${P.length} products packed`) : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
       <div class="sp"></div>
       ${open ? `<button class="btn ghost" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
       <button class="btn" data-act="setRemark">${IC.edit}Remark</button>
@@ -1092,6 +1108,7 @@ async function showSet(id) {
           : open ? `<div class="row slot-btns"><button class="btn sm" data-act="setPick" data-p="${p.code}">${IC.seq}Choose from list</button><button class="btn sm" data-act="setCamOne" data-p="${p.code}">${IC.cam}Scan QR</button></div>` : '<div class="muted small">—</div>'}
       </div>`;
     }).join('')}</div>`;
+  if (closedB) view().querySelectorAll('[data-act=setAttach],[data-act=setDelFile],[data-act=setSerialCam],[data-act=setSerialType],[data-act=setRemark],[data-act=renameSet],[data-act=dischargeUndo],[data-act=serialChecked],.dc-row').forEach(e => e.remove());
 }
 // Before shipping: the battery must be discharged to 30% (ticked, optionally confirmed by scanning the battery QR)
 function dischargeCard(set) {
@@ -1117,7 +1134,7 @@ function drDischarge(u, uset) {
   const scanned = S.scannedId === u.id;
   return `<div class="dr-dis">${IC.alert}<div class="grow"><b>Before shipping: discharge to ${max}%</b>
       <div class="small">${scanned ? 'Battery QR scanned ✓ - enter the % and confirm.' : 'Enter the battery % and confirm.'}</div>
-      <div class="dr-dis-row"><input class="inp" id="drSoc" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Battery % (e.g. ${max})">
+      <div class="dr-dis-row"><input class="inp" id="drSoc" aria-label="Battery %" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="Battery % (e.g. ${max})">
       <button class="btn pri sm" data-act="dischargeUnit">${IC.check}Confirm</button></div></div></div>`;
 }
 function dischargeSoc() {
@@ -1220,7 +1237,7 @@ async function socChart(ids) {
       ? data.map((d, k) => `<span><b class="soc-k">${k + 1}</b><b>${esc(d.name)}</b><small>${esc(d.start.slice(5, 16))} → ${esc(d.end.slice(5, 16))} · ${d.readings.toLocaleString()} readings</small></span>`).join('')
         + `<span class="soc-tot">${total.toLocaleString()} readings${skipped ? ` · ${skipped} without battery left out` : ''}</span>`
       : data.map(d => `<span><i style="background:${color(d.id)}"></i><b>${esc(d.name)}</b><small>${esc(d.start.slice(5, 16))} → ${esc(d.end.slice(5, 16))} · ${d.readings.toLocaleString()} readings${d.skipped ? ` · ${d.skipped} without battery left out` : ''}</small></span>`).join('')}</div>
-    <div class="soc-wrap"><svg class="soc-svg" viewBox="0 0 900 380" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>`;
+    <div class="soc-wrap"><svg class="soc-svg" viewBox="${matchMedia('(max-width:700px)').matches ? '0 0 400 300' : '0 0 900 380'}" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>`;
   m.querySelectorAll('.soc-bar .seg button').forEach(b => b.onclick = () => { if (b.parentElement.dataset.k === 'view') S.socView = b.dataset.v; else S.socX = b.dataset.v; socChart(ids); });
   m.querySelectorAll('.soc-pick input').forEach(c => c.onchange = () => {
     const sel = [...m.querySelectorAll('.soc-pick input:checked')].map(x => +x.value);
@@ -1385,9 +1402,9 @@ async function setAdd(body) {
 async function setPick(code, replace = 0) {
   const all = await api('/api/sets/available?product=' + code);
   const list = all.filter(u => u.in_set_id !== S.set.id); // not the ones already in this set
-  const free = list.filter(u => !u.in_set_id).length;
+  const ready = list.filter(u => !u.in_set_id && u.status !== 'Failed').length, failed = list.filter(u => !u.in_set_id && u.status === 'Failed').length, taken = list.filter(u => u.in_set_id).length;
   modal({
-    title: replace ? `Replace failed ${esc(prodName(code))} ${esc(serTailText((S.set.units.find(x => x.id === replace) || {}).serial || ''))}` : `Choose ${esc(prodName(code))}`, sub: `${free} not in any set yet (Completed first). Units already in another set are marked in orange, failed units in red.`,
+    title: replace ? `Replace failed ${esc(prodName(code))} ${esc(serTailText((S.set.units.find(x => x.id === replace) || {}).serial || ''))}` : `Choose ${esc(prodName(code))}`, sub: `${ready} ready to pack (Completed first)${failed ? ` · ${failed} failed, in red` : ''}${taken ? ` · ${taken} already in another set, in orange` : ''}.`,
     body: list.length ? `<div class="search" style="margin-bottom:10px">${IC.search}<input class="inp" id="pkQ" placeholder="Filter serial…"></div>
       <div class="pick-list">${list.map(u => `<button class="pick-i ${u.in_set_id ? 'taken' : ''} ${u.status === 'Failed' ? 'failed' : ''}" data-act="setPickUnit" data-f="${esc(u.status === 'Failed' ? (u.fail_step || 'a step') : '')}" data-sn="${esc(u.serial)}" data-id="${u.id}" data-r="${replace}" data-s="${esc(u.serial.toLowerCase())}"><b class="ser">${esc(u.serial)}</b>
         <span class="row" style="gap:6px">${u.batch_id !== (S.set.batch || {}).id ? `<span class="pill bt-tag" title="Left over from another batch">${esc(u.batch_name || '')}${u.batch_status === 'Closed' ? ' (closed)' : ''}</span>` : ''}${u.in_set_id ? `<span class="pill in-set">In ${esc(u.in_set_no)}</span>` : ''}<span class="pill st-${u.status.replace(/ /g, '')}">${u.status === 'Failed' ? `${IC.alert}Failed${u.fail_step ? ' at ' + esc(u.fail_step) : ''}` : esc(u.status)}</span></span></button>`).join('')}</div>`
@@ -1416,7 +1433,8 @@ function pickBatch() {
   });
 }
 async function showBatches() {
-  const bs = await api('/api/batches');
+  const seq = S.navSeq, bs = await api('/api/batches');
+  if (seq !== S.navSeq) return;
   S.meta.batches = bs; S.meta.current_batch = (bs.find(b => b.current) || {}).id;
   view().innerHTML = `
     <div class="page-h"><div><h1>Batches</h1><p>Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.</p></div>
@@ -1480,7 +1498,8 @@ function batchForm(b) { // b = null: start a new batch
   setTimeout(() => $('#btName', m).focus(), 50);
 }
 async function showBatchReport(id) {
-  const r = await api(`/api/batches/${id}/report`), b = r.batch, sc = r.set_counts;
+  const seq = S.navSeq, r = await api(`/api/batches/${id}/report`), b = r.batch, sc = r.set_counts;
+  if (seq !== S.navSeq) return;
   const P = r.products.filter(p => p.total || p.target);
   const fails = r.products.reduce((a, p) => a + p.fails, 0), maxF = Math.max(1, ...r.top_fails.map(f => f.n));
   const c = (p, k) => p.counts[k] || 0;
@@ -1513,7 +1532,8 @@ async function showBatchReport(id) {
 // ------------------------------------------------------------------ sequences
 async function showSequences(code) {
   code = code || S.seqProduct || S.meta.products[0].code; S.seqProduct = code;
-  const steps = await api('/api/steps?product=' + code);
+  const seq = S.navSeq, steps = await api('/api/steps?product=' + code);
+  if (seq !== S.navSeq) return;
   const pc = prod(code);
   view().innerHTML = `
     <div class="page-h"><div><h1>Process & Test Sequences</h1><p>The steps every unit must go through. Changes apply to units still in production; completed units keep their own record.</p></div></div>
@@ -1568,8 +1588,12 @@ async function moveStep(id, d) {
   if (!requireWorker()) return;
   const ids = S.seqSteps.map(s => s.id), i = ids.indexOf(+id), j = i + d;
   [ids[i], ids[j]] = [ids[j], ids[i]];
-  await api('/api/steps/reorder', { method: 'POST', body: { product: S.seqProduct, ids } });
-  S.summary = null; showSequences(S.seqProduct);
+  const r = await api('/api/steps/reorder', { method: 'POST', body: { product: S.seqProduct, ids } });
+  unpairedNote(r); S.summary = null; showSequences(S.seqProduct);
+}
+// a "same time as the step above" step whose neighbour changed now runs after it: say so
+function unpairedNote(r) {
+  if (r && r.unpaired && r.unpaired.length) toast(`${r.unpaired.join(', ')} now run${r.unpaired.length > 1 ? '' : 's'} after the step above, because the step above changed. Edit it to run at the same time again.`, 'err');
 }
 
 // ------------------------------------------------------------------ log
@@ -1580,12 +1604,13 @@ async function showLog() {
     <div class="card"><div class="toolbar">
       <label class="lg-f"><span>Product</span><select class="inp" id="lgP"><option value="">All products</option>${S.meta.products.map(p => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select></label>
       <label class="lg-f"><span>Date</span><input class="inp" id="lgD" type="date" value="${q.date}"></label>
-      <div class="search">${IC.search}<input class="inp" id="lgQ" placeholder="Serial, action, detail…" value="${esc(q.q)}"></div>
+      <div class="search">${IC.search}<input class="inp" id="lgQ" aria-label="Search the log" placeholder="Serial, action, detail…" value="${esc(q.q)}"></div>
       <span class="grow"></span>${q.product || q.date || q.q ? '<button class="btn sm ghost" id="lgClear">Clear filters</button>' : ''}</div>
       <div class="tbl-wrap" id="logTable"></div></div>`;
   $('#lgP').value = q.product;
   const load = async () => {
-    const rowsL = await api('/api/log?' + new URLSearchParams(q));
+    const my = S.logSeq = (S.logSeq || 0) + 1, rowsL = await api('/api/log?' + new URLSearchParams(q));
+    if (my !== S.logSeq || !$('#logTable')) return; // a newer search is on its way, or the page was left
     let day = '';
     const dayName = d => d === today() ? 'Today' : (() => { const y = new Date(); y.setDate(y.getDate() - 1); return d === `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`; })() ? 'Yesterday'
       : new Date(d + 'T00:00').toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -1611,11 +1636,13 @@ async function showLog() {
 
 // ------------------------------------------------------------------ settings
 async function showSettings() {
+  const seq = S.navSeq;
   await loadMeta();
+  if (seq !== S.navSeq) return;
   const st = S.meta.excel, bk = S.meta.backup || {};
   view().innerHTML = `
     <div class="page-h"><div><h1>Workers & Excel</h1><p>Manage who can record work, and the Excel record file.</p></div></div>
-    <div class="dash-cols" style="grid-template-columns:1fr 1fr">
+    <div class="dash-cols two-cols">
       <div class="card"><div class="card-h"><h3>Workers</h3></div><div class="card-b">
         <div class="row" style="margin-bottom:14px"><input class="inp" id="swName" placeholder="New worker name"><button class="btn pri" data-act="addWorker">${IC.plus}Add</button></div>
         ${S.meta.workers.map(w => `<div class="row" style="padding:9px 0;border-bottom:1px solid var(--line2);${w.active ? '' : 'opacity:.5'}">${avatar(w.name)}<b class="grow">${esc(w.name)}</b>
@@ -1629,6 +1656,7 @@ async function showSettings() {
       </div></div>
       <div class="card"><div class="card-h"><h3>Backup</h3></div><div class="card-b">
         <div class="banner ${bk.ok ? 'green' : bk.ok === false ? 'amber' : 'gray'}">${bk.ok ? IC.check : IC.alert}<span>${esc(bk.message || '')}${bk.last ? ' · ' + esc(fmtT(bk.last)) : ''}</span></div>
+        ${bk.local_error ? `<div class="banner amber">${IC.alert}<span>${esc(bk.local_error)}</span></div>` : ''}
         <label class="f">Backup folder</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(bk.folder || '')}</div>
         <p class="small muted">Once a day the app saves a copy of all records (and the Excel file) in this folder, and copies every attached file. The last 30 days are kept. When the folder is in OneDrive, the copy also goes to the cloud, so nothing is lost if this PC breaks.</p>
         <div class="row"><button class="btn pri" data-act="backupNow">${IC.check}Back up now</button></div>
@@ -1837,7 +1865,7 @@ const ACT = {
     await api('/api/sets/' + S.set.id, { method: 'PATCH', body: { remark: r } }); showSet(S.set.id);
   },
   deleteSet: async () => {
-    if (!requireWorker() || !await ask({ title: `Delete ${S.set.set_no}?`, message: 'Its units go back to “Ready”. Nothing else is deleted.', okText: 'Delete set', danger: true })) return;
+    if (!requireWorker() || !await ask({ title: `Delete ${esc(S.set.set_no)}?`, message: 'Its units go back to “Ready”. Nothing else is deleted.', okText: 'Delete set', danger: true })) return;
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
   goSets: () => { location.hash = '#/shipping'; },
@@ -1956,7 +1984,7 @@ const ACT = {
   undoStep: async el => {
     if (!requireWorker()) return;
     const s = S.unit.steps.find(x => x.step_id === +el.dataset.id);
-    const r = await ask({ title: `Un-tick “${s.name}”?`, message: 'The record is removed (it stays in the history log).', input: { label: 'Reason (optional)', placeholder: 'e.g. ticked by mistake' }, okText: 'Un-tick', danger: true });
+    const r = await ask({ title: `Un-tick “${esc(s.name)}”?`, message: 'The record is removed (it stays in the history log).', input: { label: 'Reason (optional)', placeholder: 'e.g. ticked by mistake' }, okText: 'Un-tick', danger: true });
     if (r === null) return; // cancelled; an empty reason is fine
     S.unit = await api(`/api/units/${S.unitId}/steps/${s.step_id}`, { method: 'POST', body: { done: false, remark: r } });
     renderDrawer(); toast('Step un-ticked');
@@ -1965,8 +1993,10 @@ const ACT = {
   moveStep: el => moveStep(el.dataset.id, +el.dataset.d),
   toggleStep: async el => {
     if (!requireWorker()) return;
-    await api('/api/steps/' + el.dataset.id, { method: 'PATCH', body: { active: el.dataset.on === '1' } });
-    S.summary = null; showSequences(S.seqProduct);
+    const on = el.dataset.on === '1', st = (S.seqSteps || []).find(x => x.id === +el.dataset.id);
+    if (!on && !await ask({ title: `Disable “${esc(st ? st.name : 'this step')}”?`, message: 'Units still in production will no longer need this step. Records already made are kept, and you can enable it again later.', okText: 'Disable', danger: true })) return;
+    const r = await api('/api/steps/' + el.dataset.id, { method: 'PATCH', body: { active: on } });
+    unpairedNote(r); S.summary = null; showSequences(S.seqProduct);
   },
 };
 document.addEventListener('click', e => {
@@ -1982,6 +2012,32 @@ document.addEventListener('click', e => {
     }
   }
 });
+// Phone Back button / gesture: closes the open unit panel, pop-up or camera instead of leaving the page.
+// When one opens, an extra history entry with the same address is added. Back from it closes the top-most thing.
+// Closing with X leaves the entry; a later Back simply steps over it.
+const OV = { cur: !!(history.state && history.state.ov), href: location.href };
+const overlayOpen = () => !!$('#camWrap') || $('#modalWrap').classList.contains('open') || $('#drawerWrap').classList.contains('open');
+function overlayOpened() {
+  if (!overlayOpen()) return;
+  if (!(history.state && history.state.ov)) history.pushState({ ov: 1 }, '');
+  OV.cur = true; OV.href = location.href;
+}
+window.addEventListener('popstate', () => {
+  const leftOv = OV.cur, same = location.href === OV.href;
+  OV.cur = !!(history.state && history.state.ov); OV.href = location.href;
+  if (!leftOv || !same) return; // a change of page: the page code takes care of it
+  if (overlayOpen()) { // Back pressed while something is open: close the top-most thing
+    if ($('#camWrap')) stopCamera(); else if ($('#modalWrap').classList.contains('open')) closeModal(); else closeDrawer();
+    overlayOpened(); // something is still open under it: keep an entry for it
+  } else history.back(); // the entry of a panel that was already closed: step over it
+});
+window.addEventListener('hashchange', () => { OV.cur = !!(history.state && history.state.ov); OV.href = location.href; });
+{
+  const ob = new MutationObserver(overlayOpened);
+  ob.observe($('#modalWrap'), { attributes: true, attributeFilter: ['class'] });
+  ob.observe($('#drawerWrap'), { attributes: true, attributeFilter: ['class'] });
+  ob.observe(document.body, { childList: true }); // the camera
+}
 document.addEventListener('keydown', e => {
   if (e.key === 'F2') { e.preventDefault(); $('#scanInput').focus(); }
   if (e.key === 'Escape') { if ($('#camWrap')) stopCamera(); else if ($('#modalWrap').classList.contains('open')) closeModal(); else if (S.unitId) closeDrawer(); }
@@ -1999,6 +2055,7 @@ document.addEventListener('keydown', e => {
   setInterval(async () => {
     try {
       const m = await api('/api/meta'); renderExcel(m.excel); S.meta.workers = m.workers; S.meta.batches = m.batches; S.meta.current_batch = m.current_batch;
+      if (S.worker && !m.workers.some(w => w.name === S.worker && w.active)) { S.worker = ''; localStorage.removeItem('seakuda.worker'); renderWorker(); pickWorker(); }
       if ((location.hash || '#/dashboard').startsWith('#/dashboard') && !S.unitId && !$('#modalWrap').classList.contains('open')) showDashboard();
     } catch (e) { /* toast already shown */ }
   }, 20000);

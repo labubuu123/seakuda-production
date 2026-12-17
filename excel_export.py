@@ -5,6 +5,7 @@ import os
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 NAVY = "1F3A5F"
 HEAD = PatternFill("solid", fgColor=NAVY)
@@ -35,10 +36,15 @@ def _widths(ws, widths):
         ws.column_dimensions[get_column_letter(i)].width = w
 
 
+def _clean(v):
+    """Text with control characters (e.g. the separator inside some QR codes) cannot go into Excel: drop them."""
+    return ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v
+
+
 def _table(ws, header, data, widths):
     _header(ws, 1, header)
     for r in data:
-        ws.append(list(r))
+        ws.append([_clean(v) for v in r])
     _widths(ws, widths)
     ws.freeze_panes = "A2"
     if data:
@@ -114,13 +120,13 @@ def build(conn, path, ts, batch_id=None):
                     ("FAILED at: " + u["fail_step"]) if u["fail_step"] else u["next_step"], u["created_by"], u["created_at"], u["completed_at"], u["ship_ref"],
                     u["shipped_at"], u["remark"]]
             for c, v in enumerate(vals, 1):
-                sh.cell(row=r, column=c, value=v)
+                sh.cell(row=r, column=c, value=_clean(v))
             sh.cell(row=r, column=3).fill = STATUS_FILL.get(u["status"], PatternFill())
             if u["fail_step"]:
                 sh.cell(row=r, column=5).fill = FAIL
             for k, s in enumerate(steps):
                 rec = recs.get(s["id"])
-                cell = sh.cell(row=r, column=len(base) + 1 + k, value=_val(s, rec))
+                cell = sh.cell(row=r, column=len(base) + 1 + k, value=_clean(_val(s, rec)))
                 cell.alignment = Alignment(horizontal="center")
                 if rec:
                     cell.fill = FAIL if rec["result"] == "FAIL" else PASS if rec["result"] == "PASS" else NA if rec["result"] == "N/A" else DONE

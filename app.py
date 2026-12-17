@@ -213,6 +213,9 @@ def init_db():
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
         backfill_fail_events(c)
     migrate_batches(c)
+    if not get_setting(c, "progress_counts_v2"):  # once: failed steps no longer count as done in "Steps 7/8"
+        refresh_all = True
+        c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('progress_counts_v2', ?)", (now(),))
     if refresh_all:  # fill in the new columns
         for r in c.execute("SELECT id FROM units").fetchall():
             refresh_unit(c, r["id"])
@@ -325,7 +328,7 @@ def refresh_unit(conn, unit_id):
     u = conn.execute("SELECT * FROM units WHERE id=?", (unit_id,)).fetchone()
     items = checklist(conn, u)
     req = [i for i in items if i["applies"]]
-    done = sum(1 for i in req if i["done"])
+    done = sum(1 for i in req if i["done"] and i["result"] != "FAIL")  # a failed step still has to be done
     failed = any(i["done"] and i["result"] == "FAIL" for i in req)
     # steps marked "parallel" run at the same time as the step above: together they form one stage, and a
     # unit is at every step of its current stage that is not done yet
@@ -414,12 +417,18 @@ class ExcelWriter(threading.Thread):
         self.dirty_at = time.time()
         self.lock = threading.Lock()
         self.status = {"ok": None, "message": "Waiting for first export", "last_export": None}
+        self.export_lock = threading.Lock()
+        self.backup_error = None
 
     def mark(self):
         with self.lock:
             self.dirty_at = time.time()
 
     def export_now(self):
+        with self.export_lock:
+            self._export()
+
+    def _export(self):
         with self.lock:
             self.dirty_at = None
         conn = connect()
@@ -454,8 +463,11 @@ class ExcelWriter(threading.Thread):
             time.sleep(2)
             try:
                 self.backup()
-            except Exception:
-                pass
+                self.backup_error = None
+            except Exception as e:
+                if not self.backup_error:
+                    print(f"Daily database copy in data/backups failed: {e}")
+                self.backup_error = f"Daily copy in data\\backups failed: {e}"
             with self.lock:
                 due = self.dirty_at is not None and time.time() - self.dirty_at >= 1.5
             if due:
@@ -787,7 +799,7 @@ def meta():
         "workers": rows(c.execute("SELECT * FROM workers ORDER BY active DESC, name")),
         "excel": excel.status,
         "excel_path": EXCEL_PATH,
-        "backup": offsite.status,
+        "backup": {**offsite.status, "local_error": excel.backup_error},
         "batches": batch_list(c),
         "current_batch": current_batch(c)["id"],
         "server_time": now(),
@@ -1219,6 +1231,9 @@ def burnin_remove(uid):
     w = need_worker(d)
     c = db()
     u = get_unit(c, uid)
+    ub = c.execute("SELECT name, status FROM batches WHERE id=?", (u["batch_id"],)).fetchone()
+    if ub and ub["status"] == "Closed":
+        raise ApiError(f"{u['serial']} belongs to {ub['name']}, which is closed.")
     if c.execute("DELETE FROM burnin WHERE unit_id=?", (uid,)).rowcount:
         log(c, w, "Burn In list", "Taken off the list (not recorded)", u["product"], u["serial"])
         changed()
@@ -1276,6 +1291,23 @@ def add_step():
     return jsonify({"ok": True})
 
 
+def step_neighbours(c, product):
+    """Each active step -> the active step just above it (what a 'same time as the step above' step runs with)."""
+    ids = [r[0] for r in c.execute("SELECT id FROM steps WHERE product=? AND active=1 ORDER BY sort, id", (product,))]
+    return dict(zip(ids, [None] + ids[:-1]))
+
+
+def keep_parallel_partners(c, product, before):
+    """After steps were moved, disabled or enabled: a step that ran at the same time as the step above, but now has
+    a different step above it, goes back to running after it (the worker can set it again). Returns their names."""
+    after, names = step_neighbours(c, product), []
+    for r in c.execute("SELECT id, name FROM steps WHERE product=? AND active=1 AND parallel=1", (product,)).fetchall():
+        if r["id"] in before and after.get(r["id"]) != before.get(r["id"]):
+            c.execute("UPDATE steps SET parallel=0 WHERE id=?", (r["id"],))
+            names.append(r["name"])
+    return names
+
+
 @app.patch("/api/steps/<int:sid>")
 def edit_step(sid):
     d = body()
@@ -1284,9 +1316,12 @@ def edit_step(sid):
     old = c.execute("SELECT * FROM steps WHERE id=?", (sid,)).fetchone()
     if not old:
         raise ApiError("Step not found.", 404)
+    unpaired = []
     if "active" in d and len(d) <= 2:
+        before = step_neighbours(c, old["product"])
         c.execute("UPDATE steps SET active=? WHERE id=?", (1 if d["active"] else 0, sid))
         log(c, w, "Sequence: step " + ("enabled" if d["active"] else "disabled"), old["name"], old["product"])
+        unpaired = keep_parallel_partners(c, old["product"], before)
     else:
         s = clean_step({**dict(old), **d})
         c.execute("UPDATE steps SET name=?, kind=?, unit=?, min=?, max=?, instructions=?, parallel=? WHERE id=?",
@@ -1295,10 +1330,13 @@ def edit_step(sid):
             f"{old['name']} -> {s['name']} ({s['kind']} {s['min']}..{s['max']} {s['unit']})"
             + (f"; {'runs at the same time as the step above' if s['parallel'] else 'runs after the step above'}"
                if s["parallel"] != (old["parallel"] or 0) else ""), old["product"])
+    if unpaired:
+        log(c, w, "Sequence: step edited", "; ".join(f"{n} now runs after the step above (its neighbour changed)" for n in unpaired),
+            old["product"])
     refresh_product(c, old["product"])
     auto_tick_new_cycle_steps(c, w, {sid})  # e.g. renamed to "Cycle Test" or enabled again
     changed()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "unpaired": unpaired})
 
 
 @app.post("/api/steps/reorder")
@@ -1306,12 +1344,14 @@ def reorder_steps():
     d = body()
     w = need_worker(d)
     c = db()
+    before = step_neighbours(c, d.get("product"))
     for i, sid in enumerate(d.get("ids") or []):
         c.execute("UPDATE steps SET sort=? WHERE id=? AND product=?", ((i + 1) * 10, sid, d.get("product")))
-    log(c, w, "Sequence: reordered", "", d.get("product", ""))
+    unpaired = keep_parallel_partners(c, d.get("product"), before)
+    log(c, w, "Sequence: reordered", "; ".join(f"{n} now runs after the step above" for n in unpaired), d.get("product", ""))
     refresh_product(c, d.get("product"))
     changed()
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "unpaired": unpaired})
 
 
 # ---------------------------------------------------------------- set files (e.g. cycle test results) + SOC chart
@@ -1378,6 +1418,14 @@ def delete_set_file(fid):
         except OSError:
             pass
     log(c, w, "Set file removed", f"{ss['set_no']}: {f['name']}")
+    if not set_test_report(c, f["set_id"]):  # no test file left: the automatic Cycle Test ticks have nothing behind them
+        for r in c.execute("""SELECT r.unit_id, r.step_id, s.name, u.product, u.serial FROM records r
+                              JOIN steps s ON s.id=r.step_id JOIN units u ON u.id=r.unit_id
+                              WHERE r.remark LIKE ? AND r.remark LIKE ?""",
+                           ("Auto-ticked: cycle test report %", f"% in set {ss['set_no']}")).fetchall():
+            c.execute("DELETE FROM records WHERE unit_id=? AND step_id=?", (r["unit_id"], r["step_id"]))
+            log(c, w, "Step un-ticked (auto)", f"{r['name']}: the test file was removed from {ss['set_no']}", r["product"], r["serial"])
+            refresh_unit(c, r["unit_id"])
     changed()
     return jsonify(set_detail(c, f["set_id"]))
 
@@ -1618,7 +1666,7 @@ def set_serial_check(c, sid, units, files):
         checks = []
         for code, found in serials.items():
             packed = in_set.get(code)
-            state = "ok" if packed in found else ("missing" if not packed else "mismatch")
+            state = "ok" if packed and packed.upper() in {x.upper() for x in found} else ("missing" if not packed else "mismatch")
             where = None
             if state != "ok":
                 hit = c.execute("""SELECT u.product, ss.id AS set_id, ss.set_no FROM units u LEFT JOIN ship_sets ss ON ss.id=u.set_id
@@ -1913,7 +1961,7 @@ def clean_set_serial(c, serial, sid=None):
     u = c.execute("SELECT p.name FROM units u JOIN products p ON p.code=u.product WHERE u.serial=?", (serial,)).fetchone()
     if u:
         raise ApiError(f"{serial} is the serial number of a {u['name']} unit, not a set. "
-                       "To pack the unit, use 'Scan QR codes' above.")
+                       "To pack the unit, use 'Scan QR' or 'Choose from list' in its product box.")
     return serial
 
 

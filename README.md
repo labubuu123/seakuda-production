@@ -15,7 +15,7 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
 ## Daily workflow
 1. **Choose your name** (top right). Every tick and test result is stamped with your name and the time.
 2. **Register units**: use the *New units* button, or scan a serial that isn't registered yet and the app offers to register it. You can scan one by one, paste a list from Excel, or generate a range (e.g. `BT2412-0001 … 0050`).
-3. **Work on a unit**: scan its serial number (or press **F2** and type it). Its checklist opens with the **next step highlighted**.
+3. **Work on a unit**: scan its serial number (or press **F2** and type it). Its checklist opens with the **next step highlighted**. On a PC the cursor stays in the scan box, so the next label you scan opens the next unit; to type or scan a value into a measurement or text step, click its box first.
    - *Checkbox* steps → **Mark as done**
    - *Measurement* steps → type the value. If limits are set, it is judged PASS/FAIL automatically.
    - *Pass/Fail* steps → press **PASS** or **FAIL**
@@ -32,7 +32,7 @@ On the Summary page, tap any process step (or its "in progress" / "fail" label).
 ## Process & Tests page
 A step can be set to **run at the same time as the step above** (tick the box when editing it, e.g. UPS Cycle Test next to Burn In). Both steps then get the same number on the Summary page, and a unit counts as "in progress" at each of them until it is done.
 
-Add, rename, reorder, disable steps and set measurement limits for each product. Units already completed keep the steps they were completed with. Units still in production pick up new steps.
+Add, rename, reorder, disable steps and set measurement limits for each product. **Disable** asks first. If a step that runs at the same time as the step above gets a different step above it (it was moved, or a neighbour was disabled or enabled), it goes back to running after it; edit it to set it again. Units already completed keep the steps they were completed with. Units still in production pick up new steps.
 
 ## Files (`data` folder)
 | File | What it is |
@@ -89,7 +89,7 @@ On the Sets page each packed product shows how far its own process steps are (Do
 Each set page has a *Before shipping* box: measure the battery %, then **Scan battery QR & confirm** (the QR must be the battery packed in that set) or **Confirm without scanning**. Above 30% is refused (change with `ship_soc_max` in config.json). The last SOC in the set's cycle test file is shown as a hint. A set counts as finished only when all products are packed and this is ticked. The Excel *Sets* sheet has Discharged To / By / At columns. Scanning a packed battery on the main page shows the same check on the battery's page, already counted as scanned: enter the % and confirm.
 
 ## Cycle test auto-tick
-When a cycle test report (CSV) is attached to a set, every product in that set gets its *cycle test* step ticked automatically (any step whose name contains 'cycle test'; remark: 'Auto-ticked: cycle test report ...'). Units packed later into such a set are ticked too. Steps already recorded, or un-ticked by a worker, are left alone. Existing sets are caught up once when the app starts.
+When a cycle test report (CSV) is attached to a set, every product in that set gets its *cycle test* step ticked automatically (any step whose name contains 'cycle test'; remark: 'Auto-ticked: cycle test report ...'). Units packed later into such a set are ticked too. Steps already recorded, or un-ticked by a worker, are left alone. Existing sets are caught up once when the app starts. Removing a set's last test file takes those automatic ticks back.
 
 A cycle test step added later (e.g. "Cycle Test" for LCD or Cradle) is ticked automatically for every unit in a set that already has a test report - right away when the step is added, or at the next start for steps added while the program was older. Steps that already have records are left alone, so a worker's un-tick is kept.
 

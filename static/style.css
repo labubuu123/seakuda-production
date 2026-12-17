@@ -1358,6 +1358,8 @@ form.busy button{opacity:.6}
   .inv-h .inv-add{display:none}
   .inv-h .inv-xl{width:44px;height:44px;padding:0;justify-content:center;flex:none}
   .inv-h .inv-xl span{display:none}
+  .inv-h .inv-card{width:44px;height:44px;padding:0;justify-content:center;flex:none}
+  .inv-h .inv-card span{display:none}
   .inv-fab{display:grid;place-items:center;position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));width:58px;height:58px;border-radius:50%;border:0;background:var(--blue);color:#fff;box-shadow:0 10px 24px rgba(37,99,235,.38);z-index:25;cursor:pointer}
   .inv-fab svg{width:26px;height:26px}
   #invList{padding-bottom:70px}
@@ -1491,7 +1493,7 @@ form.busy button{opacity:.6}
 .inv-tool svg{width:18px;height:18px}
 @media (max-width:700px){
   .inv-h{align-items:flex-start}
-  .inv-h .inv-xl,.inv-h .inv-add{display:none}
+  .inv-h .inv-xl,.inv-h .inv-add,.inv-h .inv-card{display:none}
   .inv-h .inv-menu{display:inline-flex;width:46px;min-width:0;max-width:46px;height:46px;padding:0;justify-content:center;flex:none;border-radius:14px}
   .inv-menu svg{width:22px;height:22px}
   .inv-h p{font-size:13.5px}

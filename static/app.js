@@ -1913,7 +1913,7 @@ async function showInventory() {
   const f = S.inv;
   view().innerHTML = `
     <div class="page-h inv-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
-      <div class="sp"></div><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
+      <div class="sp"></div><a class="btn inv-card" href="/measure-card" target="_blank" rel="noopener" title="Print the measuring card (once), to measure screws and small parts">${IC.ruler}<span>Measuring card</span></a><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
     <div class="ss-tabs inv-tabs"><button class="${S.invView !== 'bom' ? 'on' : ''}" data-act="invView" data-v="parts">Parts</button><button class="${S.invView === 'bom' ? 'on' : ''}" data-act="invView" data-v="bom">Parts per product</button></div>
     ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar">
       <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="Search name, part no., location…" value="${esc(f.q)}" autocomplete="off"></div>

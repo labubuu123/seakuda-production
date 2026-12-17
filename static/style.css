@@ -1521,9 +1521,10 @@ form.busy button{opacity:.6}
 }
 /* ---- phone bottom bar with 6 places: Summary · Products · [camera] · Sets · Inventory · More */
 @media (max-width:900px){
-  .tabbar{grid-template-columns:1fr 1fr 64px 1fr 1fr 1fr;padding-left:2px;padding-right:2px}
+  /* 2 places left, 3 right: both sides the same total width, so the camera sits exactly in the middle */
+  .tabbar{grid-template-columns:3fr 3fr 64px 2fr 2fr 2fr;padding-left:2px;padding-right:2px}
   .tb{position:relative;min-width:0;letter-spacing:-.1px}
-  .tabbar .tb span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;letter-spacing:-.2px}
+  .tabbar .tb span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;letter-spacing:-.2px}
   .tb-scan .fab{width:52px;height:52px}
 }
-@media (max-width:350px){.tabbar .tb span{font-size:11px}.tb .ic{width:21px;height:21px}.tabbar{grid-template-columns:1fr 1fr 56px 1fr 1fr 1fr}.tb-scan .fab{width:48px;height:48px}}
+@media (max-width:350px){.tabbar .tb span{font-size:10.5px;letter-spacing:-.3px}.tb .ic{width:21px;height:21px}.tabbar{grid-template-columns:3fr 3fr 52px 2fr 2fr 2fr;padding-left:0;padding-right:0}.tb-scan .fab{width:48px;height:48px}}

@@ -2196,7 +2196,18 @@ async function partUsedIn(pid, back) {
 }
 
 // ---- measuring card: lay the part on the printed card, take a photo, get its size in mm and the parts of that size
-function measurePart() {
+function measurePart(skipHelp) {
+  // until the first good measurement on this phone, explain the printed card before the camera opens
+  if (!skipHelp && !localStorage.getItem('seakuda.measured')) {
+    return modal({
+      title: 'Measure a part', sub: 'You need the printed Seakuda measuring card.',
+      body: `<ol class="ms-how"><li><b>Print the measuring card</b> on A4 at 100% size (not "fit to page").</li>
+        <li><b>Lay the part flat</b> in the white area of the card.</li>
+        <li><b>Take the photo straight from above</b>, so all 4 black corner squares are in the picture, in good light.</li></ol>`,
+      foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Print card</a><button class="btn pri" id="msGo">${IC.cam}Take photo</button>`,
+      onOpen: m => { $('#msGo', m).onclick = () => { closeModal(); measurePart(true); }; },
+    });
+  }
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
   inp.onchange = async () => {
     const file = inp.files[0]; if (!file) return;
@@ -2206,9 +2217,10 @@ function measurePart() {
     try { const r = await fetch('/api/parts/measure', { method: 'POST', body: fd }); d = await r.json(); if (!r.ok) throw new Error(d.error); }
     catch (e) {
       return modal({ title: 'Could not measure', body: `<div class="banner amber">${IC.alert}<span>${esc(e.message || 'Please try again')}</span></div>
-        <p class="small muted">Lay the part flat in the white area of the printed measuring card, hold the phone straight above it so all 4 black corner squares are in the picture, in good light.</p>`,
-        foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Print measuring card</a><span class="grow"></span><button class="btn" onclick="closeModal()">Close</button><button class="btn pri" data-act="partMeasure">${IC.cam}Take again</button>` });
+        <ol class="ms-how"><li>Lay the part flat in the white area of the <b>printed measuring card</b>.</li><li>Hold the phone <b>straight above</b> it, so all 4 black corner squares are in the picture.</li><li>Good light, no shadow or glare on the card.</li></ol>`,
+        foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Print card</a><span class="grow"></span><button class="btn" onclick="closeModal()">Close</button><button class="btn pri" data-act="partMeasureNow">${IC.cam}Take again</button>` });
     }
+    localStorage.setItem('seakuda.measured', '1');
     const L = d.screw ? d.shank : d.length, D = d.screw ? d.dia : d.width;
     modal({
       title: d.screw ? `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm` : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`,
@@ -2625,6 +2637,7 @@ const ACT = {
   },
   partPhotoFind: () => partLiveScan(),
   partMeasure: () => measurePart(),
+  partMeasureNow: () => { closeModal(); measurePart(true); },
   fpPick: el => { const id = +el.dataset.id; if ($('#fpLearn')?.checked) learnPhoto(id, S.findPhoto); openPart(id); },
   partCam: () => cameraScan({ title: 'Scan a part number label', onCode: async t => {
     const d = await api('/api/lookup?serial=' + encodeURIComponent(t));

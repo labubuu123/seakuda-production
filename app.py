@@ -2795,12 +2795,33 @@ def measure_photo(data):
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     params = cv2.aruco.DetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    corners, ids, _ = cv2.aruco.ArucoDetector(_aruco(), params).detectMarkers(gray)
-    found = {int(i): c.reshape(4, 2) for c, i in zip(corners, ids.ravel())} if ids is not None else {}
-    found = {k: v for k, v in found.items() if k in CARD_POS}
+
+    def find(img, scale=1.0):
+        corners, ids, _ = cv2.aruco.ArucoDetector(_aruco(), params).detectMarkers(img)
+        f = {int(i): c.reshape(4, 2) / scale for c, i in zip(corners, ids.ravel())} if ids is not None else {}
+        return {k: v for k, v in f.items() if k in CARD_POS}
+
+    found = find(gray)
     if len(found) < 3:
-        raise ApiError("The measuring card was not found. Put the part on the card so that all 4 black corner squares "
-                       "are in the photo, then take it again (straight from above, in good light).")
+        # harder photos (dim, uneven light, glare, card small in the picture): even out the light, try a smaller copy
+        even = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gray)
+        for img, sc in ((even, 1.0),):
+            f = find(img, sc)
+            if len(f) > len(found):
+                found = f
+        h, w = gray.shape
+        if len(found) < 3 and max(h, w) > 1800:
+            sc = 1600 / max(h, w)
+            small = cv2.resize(even, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
+            f = find(small, sc)
+            if len(f) > len(found):
+                found = f
+    if not found:
+        raise ApiError("No measuring card in the photo. Measuring needs the printed Seakuda measuring card: lay the part "
+                       "on the card and take the photo so that all 4 black corner squares are in the picture.")
+    if len(found) < 3:
+        raise ApiError(f"Only {len(found)} of the 4 black corner squares could be seen. Hold the phone higher and straight "
+                       "above the card so all 4 corners are in the picture, in good light without glare.")
     src, dst = [], []
     for k, pts in found.items():
         x, y = CARD_POS[k]

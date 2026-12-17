@@ -199,6 +199,10 @@ def build(conn, path, ts, batch_id=None):
                 "Created By", "Created At"], [tuple(x) for x in data], [10, 7, 32, 9, 7, 8, 8, 40, 7, 13, 19])
 
     # ---- Activity log
+    # ---- Inventory (parts in the store) and every stock change: only in the main file
+    if not batch_id:
+        inventory_sheets(wb, conn)
+
     sh = wb.create_sheet("Activity Log")
     data = conn.execute("SELECT ts, worker, product, serial, action, detail FROM log ORDER BY id DESC").fetchall()
     if batch_id:  # only what happened to this batch's units and sets (and the batch itself)
@@ -217,3 +221,34 @@ def build(conn, path, ts, batch_id=None):
     except PermissionError:
         os.remove(tmp)
         raise
+
+
+def inventory_sheets(wb, conn):
+    """Inventory (parts in the store) and Stock Moves (every stock change) sheets."""
+    if not conn.execute("SELECT name FROM sqlite_master WHERE name='parts'").fetchone():
+        return
+    n = lambda v: None if v is None else int(v) if float(v).is_integer() else v
+    sh = wb.create_sheet("Inventory")
+    data = [(p["part_no"], p["name"], p["category"], n(p["qty"]), p["unit"], n(p["min_qty"]),
+             "LOW" if p["min_qty"] is not None and p["qty"] <= p["min_qty"] else "", p["location"], p["description"],
+             p["updated_by"], p["updated_at"])
+            for p in conn.execute("SELECT * FROM parts WHERE active=1 ORDER BY name COLLATE NOCASE")]
+    _table(sh, ["Part No.", "Name", "Category", "Quantity", "Unit", "Low-stock Level", "Low", "Location",
+                "Description", "Last Change By", "Last Change At"], data, [16, 30, 14, 10, 7, 14, 6, 18, 40, 14, 19])
+    for i, r in enumerate(data, 2):
+        if r[6]:
+            sh.cell(row=i, column=7).fill = FAIL
+    sh = wb.create_sheet("Stock Moves")
+    data = [(m["at"], m["worker"], m["part_no"], m["name"], n(m["delta"]), n(m["qty_after"]), m["unit"], m["reason"])
+            for m in conn.execute("""SELECT m.*, p.part_no, p.name, p.unit FROM part_moves m JOIN parts p ON p.id=m.part_id
+                                     ORDER BY m.id DESC""")]
+    _table(sh, ["Time", "Worker", "Part No.", "Name", "Change", "Stock After", "Unit", "Reason / Used For"], data,
+           [19, 14, 16, 30, 10, 12, 7, 40])
+
+
+def build_inventory(conn, path, ts):
+    """Only the inventory, for the Export button on the Inventory page."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    inventory_sheets(wb, conn)
+    wb.save(path)

@@ -176,6 +176,18 @@ CREATE TABLE IF NOT EXISTS batches(
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE, target_sets INTEGER,
   customer TEXT DEFAULT '', due TEXT DEFAULT '', remark TEXT DEFAULT '', status TEXT DEFAULT 'Open',
   created_by TEXT, created_at TEXT NOT NULL, closed_by TEXT, closed_at TEXT, targets TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS parts(
+  id INTEGER PRIMARY KEY, part_no TEXT DEFAULT '' COLLATE NOCASE, name TEXT NOT NULL, category TEXT DEFAULT '',
+  qty REAL DEFAULT 0, unit TEXT DEFAULT 'pcs', min_qty REAL, location TEXT DEFAULT '', description TEXT DEFAULT '',
+  active INTEGER DEFAULT 1, created_by TEXT, created_at TEXT, updated_by TEXT, updated_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_part_no ON parts(part_no) WHERE active=1 AND part_no<>'';
+CREATE TABLE IF NOT EXISTS part_photos(
+  id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL, name TEXT, stored TEXT NOT NULL, size INTEGER, mime TEXT,
+  uploaded_by TEXT, uploaded_at TEXT);
+CREATE TABLE IF NOT EXISTS part_moves(
+  id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL, delta REAL NOT NULL, qty_after REAL NOT NULL, reason TEXT DEFAULT '',
+  worker TEXT, at TEXT);
+CREATE INDEX IF NOT EXISTS ix_part_moves ON part_moves(part_id, id);
 """
 
 
@@ -802,6 +814,7 @@ def meta():
         "backup": {**offsite.status, "local_error": excel.backup_error},
         "batches": batch_list(c),
         "current_batch": current_batch(c)["id"],
+        "parts_low": c.execute("SELECT COUNT(*) FROM parts WHERE active=1 AND min_qty IS NOT NULL AND qty<=min_qty").fetchone()[0],
         "server_time": now(),
     })
 
@@ -1032,6 +1045,9 @@ def lookup():
         ss = c.execute("SELECT id, set_no FROM ship_sets WHERE serial=?", (s,)).fetchone()
         if ss:
             return jsonify({"set_id": ss["id"], "set_no": ss["set_no"]})
+        pt = c.execute("SELECT id FROM parts WHERE part_no=? AND active=1 AND part_no<>''", (s,)).fetchone()
+        if pt:  # not a unit or set: the part number of something in the store
+            return jsonify({"part_id": pt["id"]})
     if u and request.args.get("detail"):  # whole unit in one go (saves round trips on slow phone connections)
         return jsonify(unit_payload(c, u))
     return jsonify({"id": u["id"], "product": u["product"], "serial": u["serial"]} if u else None)
@@ -2146,6 +2162,287 @@ def ship_set(sid):
     log(c, w, "Set shipped", f"{ss['set_no']}, ref {ref}")
     changed()
     return jsonify(set_detail(c, sid))
+
+
+# ---------------------------------------------------------------- inventory: parts and components in the store
+PART_FIELDS = ("part_no", "name", "category", "unit", "location", "description")
+PART_SORTS = {"name": "name COLLATE NOCASE", "part_no": "part_no COLLATE NOCASE, name COLLATE NOCASE",
+              "low": "(min_qty IS NOT NULL AND qty<=min_qty) DESC, name COLLATE NOCASE",
+              "qty": "qty, name COLLATE NOCASE", "updated": "COALESCE(updated_at, created_at) DESC"}
+
+
+def num_out(v):
+    return None if v is None else int(v) if float(v).is_integer() else round(v, 3)
+
+
+def qty_in(v, what, allow_empty=False):
+    v = str(v if v is not None else "").strip().replace(",", ".")
+    if v == "" and allow_empty:
+        return None
+    try:
+        x = float(v)
+    except ValueError:
+        raise ApiError(f"{what} must be a number.")
+    if x < 0 or x > 1e9:
+        raise ApiError(f"{what} cannot be below 0.")
+    return round(x, 3)
+
+
+def part_row(r, photo=None):
+    d = dict(r)
+    d["qty"], d["min_qty"] = num_out(d["qty"]), num_out(d["min_qty"])
+    d["low"] = d["min_qty"] is not None and d["qty"] <= d["min_qty"]
+    d["photo"] = photo
+    return d
+
+
+def get_part(c, pid):
+    p = c.execute("SELECT * FROM parts WHERE id=? AND active=1", (pid,)).fetchone()
+    if not p:
+        raise ApiError("Part not found (it may have been removed).", 404)
+    return p
+
+
+def clean_part(c, d, pid=None):
+    f = {k: " ".join(str(d.get(k) or "").split()) for k in PART_FIELDS if k != "description"}
+    f["description"] = str(d.get("description") or "").strip()[:2000]
+    f["name"], f["part_no"] = f["name"][:120], f["part_no"][:60]
+    f["category"], f["location"], f["unit"] = f["category"][:60], f["location"][:80], (f["unit"] or "pcs")[:20]
+    if not f["name"]:
+        raise ApiError("Please enter the part name.")
+    if f["part_no"] and c.execute("SELECT 1 FROM parts WHERE part_no=? AND active=1 AND id IS NOT ?",
+                                  (f["part_no"], pid)).fetchone():
+        raise ApiError(f"Part number {f['part_no']} is already in the inventory.")
+    f["min_qty"] = qty_in(d.get("min_qty"), "Low-stock level", allow_empty=True)
+    return f
+
+
+def part_label(p):
+    return f"{p['part_no']} {p['name']}".strip() if p["part_no"] else p["name"]
+
+
+def part_move(c, w, p, delta, reason, action):
+    new = round((p["qty"] or 0) + delta, 3)
+    if new < 0:
+        raise ApiError(f"Only {num_out(p['qty'])} {p['unit']} in stock - cannot take out {num_out(-delta)}.")
+    c.execute("UPDATE parts SET qty=?, updated_by=?, updated_at=? WHERE id=?", (new, w, now(), p["id"]))
+    c.execute("INSERT INTO part_moves(part_id, delta, qty_after, reason, worker, at) VALUES(?,?,?,?,?,?)",
+              (p["id"], delta, new, reason, w, now()))
+    sign = "+" if delta >= 0 else ""
+    log(c, w, action, f"{part_label(p)}: {sign}{num_out(delta)} {p['unit']} -> {num_out(new)}" + (f" ({reason})" if reason else ""))
+    return new
+
+
+@app.get("/api/parts")
+def list_parts():
+    """Parts in the store, with what the filters can choose from."""
+    c = db()
+    where, args = ["active=1"], []
+    if request.args.get("q"):
+        q = f"%{request.args['q'].strip()}%"
+        where.append("(name LIKE ? OR part_no LIKE ? OR location LIKE ? OR description LIKE ? OR category LIKE ?)")
+        args += [q] * 5
+    for k in ("category", "location"):
+        if request.args.get(k):
+            where.append(f"{k}=?"); args.append(request.args[k])
+    if request.args.get("low"):
+        where.append("min_qty IS NOT NULL AND qty<=min_qty")
+    order = PART_SORTS.get(request.args.get("sort"), PART_SORTS["name"])
+    photos = {r[0]: r[1] for r in c.execute("SELECT part_id, MIN(id) FROM part_photos GROUP BY part_id")}
+    parts = [part_row(r, photos.get(r["id"])) for r in
+             c.execute(f"SELECT * FROM parts WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 5000", args)]
+    facet = lambda k: [r[0] for r in c.execute(f"SELECT DISTINCT {k} FROM parts WHERE active=1 AND {k}<>'' ORDER BY {k} COLLATE NOCASE")]
+    return jsonify({"parts": parts, "categories": facet("category"), "locations": facet("location"),
+                    "units": sorted({"pcs", "m", "kg", "box", "roll", "set", *facet("unit")}),
+                    "total": c.execute("SELECT COUNT(*) FROM parts WHERE active=1").fetchone()[0],
+                    "low": c.execute("SELECT COUNT(*) FROM parts WHERE active=1 AND min_qty IS NOT NULL AND qty<=min_qty").fetchone()[0]})
+
+
+def part_payload(c, pid):
+    p = get_part(c, pid)
+    photos = rows(c.execute("SELECT id, name, size, uploaded_by, uploaded_at FROM part_photos WHERE part_id=? ORDER BY id", (pid,)))
+    moves = rows(c.execute("SELECT * FROM part_moves WHERE part_id=? ORDER BY id DESC LIMIT 200", (pid,)))
+    for m in moves:
+        m["delta"], m["qty_after"] = num_out(m["delta"]), num_out(m["qty_after"])
+    return {"part": part_row(p, photos[0]["id"] if photos else None), "photos": photos, "moves": moves}
+
+
+@app.get("/api/parts/<int:pid>")
+def part_detail(pid):
+    return jsonify(part_payload(db(), pid))
+
+
+@app.post("/api/parts")
+def add_part():
+    d = body()
+    w = need_worker(d)
+    c = db()
+    f = clean_part(c, d)
+    qty = qty_in(d.get("qty") or 0, "Quantity")
+    cur = c.execute(f"""INSERT INTO parts({', '.join(f)}, qty, created_by, created_at, updated_by, updated_at)
+                        VALUES({', '.join('?' * len(f))}, 0, ?, ?, ?, ?)""", (*f.values(), w, now(), w, now()))
+    p = get_part(c, cur.lastrowid)
+    log(c, w, "Part added", part_label(p) + (f" @ {p['location']}" if p["location"] else ""))
+    if qty:
+        part_move(c, w, p, qty, "starting stock", "Stock in")
+    changed()
+    return jsonify(part_payload(c, cur.lastrowid))
+
+
+@app.patch("/api/parts/<int:pid>")
+def edit_part(pid):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    old = get_part(c, pid)
+    f = clean_part(c, {**dict(old), **d}, pid)
+    show = lambda k, v: "" if v is None else num_out(v) if k == "min_qty" else v
+    diff = [f"{k}: '{show(k, old[k])}' -> '{show(k, v)}'" for k, v in f.items()
+            if (old[k] if k != "min_qty" else num_out(old[k])) != (v if k != "min_qty" else num_out(v))]
+    if diff:
+        c.execute(f"UPDATE parts SET {', '.join(k + '=?' for k in f)}, updated_by=?, updated_at=? WHERE id=?",
+                  (*f.values(), w, now(), pid))
+        log(c, w, "Part edited", f"{part_label(old)}: " + "; ".join(diff)[:500])
+        changed()
+    return jsonify(part_payload(c, pid))
+
+
+@app.post("/api/parts/<int:pid>/stock")
+def part_stock(pid):
+    """Stock in (+), stock out (-) or a count (set the exact number found on the shelf)."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    p = get_part(c, pid)
+    reason = str(d.get("reason") or "").strip()[:200]
+    kind = d.get("kind")
+    if kind == "count":
+        n = qty_in(d.get("qty"), "Quantity counted")
+        if n == round(p["qty"] or 0, 3):
+            raise ApiError(f"The stock is already {num_out(n)} {p['unit']}.")
+        part_move(c, w, p, round(n - (p["qty"] or 0), 3), reason or "counted", "Stock counted")
+    else:
+        n = qty_in(d.get("qty"), "Quantity")
+        if not n:
+            raise ApiError("Enter how many.")
+        if kind == "out" and not reason:
+            raise ApiError("Please write what it is used for (e.g. a unit serial, a set, or 'scrap').")
+        part_move(c, w, p, n if kind == "in" else -n, reason, "Stock in" if kind == "in" else "Stock out")
+    changed()
+    return jsonify(part_payload(c, pid))
+
+
+@app.delete("/api/parts/<int:pid>")
+def remove_part(pid):
+    """Taken out of the inventory list. Its history stays in the Activity Log."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    p = get_part(c, pid)
+    c.execute("UPDATE parts SET active=0, updated_by=?, updated_at=? WHERE id=?", (w, now(), pid))
+    log(c, w, "Part removed", f"{part_label(p)} ({num_out(p['qty'])} {p['unit']} in stock)" + (f": {d['reason']}" if d.get("reason") else ""))
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.get("/download/inventory")
+def download_inventory():
+    """The inventory alone as an Excel file: every part in the store, and the stock history."""
+    import io, tempfile
+    path = os.path.join(tempfile.gettempdir(), f"seakuda_inventory_{os.urandom(4).hex()}.xlsx")
+    conn = connect()
+    try:
+        excel_export.build_inventory(conn, path, now())
+    finally:
+        conn.close()
+    with open(path, "rb") as fh:
+        data = fh.read()
+    os.remove(path)
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=f"Seakuda_Inventory_{today()}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def part_folder(pid):
+    return os.path.join(FILES, "parts", str(int(pid)))
+
+
+@app.post("/api/parts/<int:pid>/photos")
+def add_part_photos(pid):
+    w = (request.form.get("worker") or "").strip()
+    if not w:
+        raise ApiError("Please select your name (top right) before saving.")
+    c = db()
+    p = get_part(c, pid)
+    got = request.files.getlist("files")
+    if not got:
+        raise ApiError("No picture received.")
+    folder = part_folder(pid)
+    os.makedirs(folder, exist_ok=True)
+    names = []
+    for f in got:
+        name = os.path.basename((f.filename or "photo").replace("\\", "/")).strip() or "photo"
+        if not (f.mimetype or "").lower().startswith("image/"):
+            raise ApiError(f"{name} is not a picture.")
+        ext = os.path.splitext(name)[1][:12]
+        stored = os.urandom(12).hex() + "".join(ch for ch in ext if ch.isalnum() or ch == ".")
+        path = os.path.join(folder, stored)
+        f.save(path)
+        size = os.path.getsize(path)
+        if size > MAX_FILE_MB * 1024 * 1024:
+            os.remove(path)
+            raise ApiError(f"{name} is larger than {MAX_FILE_MB} MB.")
+        c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at) VALUES(?,?,?,?,?,?,?)",
+                  (pid, name, stored, size, f.mimetype, w, now()))
+        names.append(name)
+    log(c, w, "Part photo added", f"{part_label(p)}: " + ", ".join(names))
+    changed()
+    return jsonify(part_payload(c, pid))
+
+
+@app.get("/api/partphotos/<int:fid>")
+def part_photo(fid):
+    f = db().execute("SELECT * FROM part_photos WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("Picture not found.", 404)
+    folder = part_folder(f["part_id"])
+    if request.args.get("thumb"):  # small copy for the list (about 15 KB instead of a 3 MB phone photo)
+        tname = "thumb_" + os.path.splitext(f["stored"])[0] + ".jpg"
+        if not os.path.exists(os.path.join(folder, tname)):
+            try:
+                from PIL import Image, ImageOps
+                with Image.open(os.path.join(folder, f["stored"])) as im:
+                    im = ImageOps.exif_transpose(im).convert("RGB")
+                    im.thumbnail((360, 360))
+                    im.save(os.path.join(folder, tname), "JPEG", quality=80)
+            except Exception:
+                tname = None
+        if tname:
+            r = send_from_directory(folder, tname, mimetype="image/jpeg", max_age=86400)
+            r.headers["X-Content-Type-Options"] = "nosniff"
+            return r
+    r = send_from_directory(folder, f["stored"], mimetype=f["mime"] or None, max_age=86400)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Content-Security-Policy"] = "sandbox"
+    return r
+
+
+@app.delete("/api/partphotos/<int:fid>")
+def delete_part_photo(fid):
+    w = need_worker(body())
+    c = db()
+    f = c.execute("SELECT * FROM part_photos WHERE id=?", (fid,)).fetchone()
+    if not f:
+        raise ApiError("Picture not found.", 404)
+    p = get_part(c, f["part_id"])
+    c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
+    for name in (f["stored"], "thumb_" + os.path.splitext(f["stored"])[0] + ".jpg"):
+        try:
+            os.remove(os.path.join(part_folder(f["part_id"]), name))
+        except OSError:
+            pass
+    log(c, w, "Part photo removed", f"{part_label(p)}: {f['name']}")
+    changed()
+    return jsonify(part_payload(c, p["id"]))
 
 
 # ---------------------------------------------------------------- production batches

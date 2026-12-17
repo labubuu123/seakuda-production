@@ -54,6 +54,15 @@ Allow Python through Windows Firewall when asked.
 
 The first time each phone opens the https address, the browser warns that the connection is "not private". That's expected, because the app uses its own certificate. Tap **Advanced → Proceed** (Chrome) or **Show details → visit this website** (iPhone). Then allow the camera when asked.
 
+## Inventory (parts in the store)
+**Inventory** (left menu under *Store*, or **More** on a phone) lists the components and parts kept in the store.
+- **Add part**: name, part number, category, location, unit (pcs, m, kg…), quantity in stock, a low-stock level, description and photos (on a phone, Add photo can use the camera).
+- Search by name, part number, location or description; filter by category or location; **Low stock** shows the parts at or below their low-stock level (the menu shows how many).
+- Tap a part to see its photos, details and stock history. **Take out** (say what it is used for), **Add stock** (from which supplier / delivery), or **Count** (set the number really on the shelf). Every change keeps who, when and why.
+- Scanning or typing a part number in the main scan box opens that part.
+- **Export Excel** on the Inventory page downloads the inventory alone (an *Inventory* sheet and a *Stock Moves* sheet). The main Excel file has the same two sheets.
+- **Remove** takes a part off the list; its history stays in the Activity Log. Photos are kept in `data/attachments/parts/`.
+
 ## Sets (final stage)
 At the end, one Battery + one UPS + one LCD + one Cradle are packed together and shipped as a **set**.
 **BUB** (the backup battery that sits inside the UPS) is a record only: it has its own process steps and Excel sheet, but it is not part of sets.

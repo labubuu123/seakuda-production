@@ -146,6 +146,7 @@ function renderNav() {
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
+    `<div class="nav-h">Store</div>` + a('inventory', IC.box, 'Inventory', S.meta?.parts_low ? `<em class="cnt low" title="Parts low on stock">${S.meta.parts_low} low</em>` : '') +
     `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
@@ -172,6 +173,7 @@ function moreMenu() {
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
+      ${row('', IC.box, 'Inventory', 'Parts in the store' + (S.meta?.parts_low ? ` · ${S.meta.parts_low} low on stock` : ''), '#/inventory')}
       ${row('', IC.layers, 'Batches', 'Production runs: start, close, old batches', '#/batches')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
@@ -229,6 +231,7 @@ async function route() {
   if (page === 'shipping') return arg ? showSet(+arg) : showShipping();
   if (page === 'settings') return showSettings();
   if (page === 'analysis') return showAnalysis();
+  if (page === 'inventory') return showInventory();
   if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
   return showDashboard();
 }
@@ -925,6 +928,11 @@ async function scan(serial) {
   const d = await api('/api/lookup?detail=1&serial=' + encodeURIComponent(serial));
   const ms = Math.round(performance.now() - t0);
   $('#scanInput').value = '';
+  if (d && d.part_id) { // the part number of something in the store
+    $('#drawerWrap').classList.remove('open'); S.unitId = null;
+    if (location.hash !== '#/inventory') location.hash = '#/inventory';
+    return openPart(d.part_id);
+  }
   if (d && d.set_id) { // the serial number of a set
     $('#drawerWrap').classList.remove('open'); S.unitId = null;
     location.hash = '#/shipping/' + d.set_id; toast('Set ' + d.set_no); return;
@@ -1596,6 +1604,132 @@ function unpairedNote(r) {
   if (r && r.unpaired && r.unpaired.length) toast(`${r.unpaired.join(', ')} now run${r.unpaired.length > 1 ? '' : 's'} after the step above, because the step above changed. Edit it to run at the same time again.`, 'err');
 }
 
+// ------------------------------------------------------------------ inventory (parts and components in the store)
+const fmtQ = v => v === null || v === undefined ? '' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
+async function showInventory() {
+  S.inv = S.inv || { q: '', category: '', location: '', low: '', sort: 'name' };
+  const f = S.inv;
+  view().innerHTML = `
+    <div class="page-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
+      <div class="sp"></div><a class="btn" href="/download/inventory">${IC.xl}Export Excel</a><button class="btn pri lg" data-act="partNew">${IC.plus}Add part</button></div>
+    <div class="card inv-bar"><div class="toolbar">
+      <div class="search grow">${IC.search}<input class="inp" id="invQ" aria-label="Search parts" placeholder="Search name, part number, location, description…" value="${esc(f.q)}" autocomplete="off"></div>
+      <select class="inp" id="invCat" aria-label="Category"></select>
+      <select class="inp" id="invLoc" aria-label="Location"></select>
+      <button class="chip ${f.low ? 'on' : ''}" id="invLow" title="Only parts at or below their low-stock level">Low stock <span class="c">0</span></button>
+      <select class="inp" id="invSort" aria-label="Sort"><option value="name">Name A–Z</option><option value="part_no">Part number</option><option value="low">Low stock first</option><option value="qty">Fewest first</option><option value="updated">Recently changed</option></select>
+    </div></div>
+    <div id="invList"><div class="empty">Loading…</div></div>`;
+  $('#invSort').value = f.sort;
+  let tm; $('#invQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); loadParts(); }, 250); };
+  $('#invCat').onchange = e => { f.category = e.target.value; loadParts(); };
+  $('#invLoc').onchange = e => { f.location = e.target.value; loadParts(); };
+  $('#invSort').onchange = e => { f.sort = e.target.value; loadParts(); };
+  $('#invLow').onclick = () => { f.low = f.low ? '' : '1'; $('#invLow').classList.toggle('on', !!f.low); loadParts(); };
+  await loadParts();
+}
+async function loadParts() {
+  const my = S.invSeq = (S.invSeq || 0) + 1, f = S.inv;
+  const d = await api('/api/parts?' + new URLSearchParams(f));
+  if (my !== S.invSeq || !$('#invList')) return;
+  S.invData = d;
+  if (S.meta && S.meta.parts_low !== d.low) { S.meta.parts_low = d.low; renderNav(); }
+  const opts = (list, cur, all) => `<option value="">${all}</option>` + [...new Set([...list, ...(cur ? [cur] : [])])].map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  $('#invCat').innerHTML = opts(d.categories, f.category, 'All categories'); $('#invCat').classList.toggle('on', !!f.category);
+  $('#invLoc').innerHTML = opts(d.locations, f.location, 'All locations'); $('#invLoc').classList.toggle('on', !!f.location);
+  $('#invLow .c').textContent = d.low;
+  $('#invSub').textContent = `Parts and components in the store · ${d.total} item${d.total === 1 ? '' : 's'}${d.low ? ` · ${d.low} low on stock` : ''}`;
+  const filtered = f.q || f.category || f.location || f.low;
+  $('#invList').innerHTML = d.parts.length ? `<div class="inv-grid">${d.parts.map(partCard).join('')}</div>`
+    : `<div class="card empty"><div class="big">📦</div><b>${filtered ? 'Nothing matches' : 'No parts yet'}</b><p>${filtered ? 'Try another search, or clear the filters.' : 'Press “Add part” to add the first component or part in the store.'}</p></div>`;
+}
+function partCard(p) {
+  return `<div class="card inv-card ${p.low ? 'low' : ''}" data-act="partOpen" data-id="${p.id}" tabindex="0">
+    <div class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</div>
+    <div class="inv-b"><b class="inv-name">${esc(p.name)}</b>${p.part_no ? `<span class="mono inv-pn">${esc(p.part_no)}</span>` : ''}
+      <span class="inv-loc">${[p.location && '📍 ' + esc(p.location), p.category && esc(p.category)].filter(Boolean).join(' · ') || '<span class="faint">No location</span>'}</span></div>
+    <div class="inv-q"><b>${fmtQ(p.qty)}</b><small>${esc(p.unit || '')}</small>${p.low ? '<span class="inv-lowtag">Low</span>' : ''}</div>
+  </div>`;
+}
+async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
+function partDetail() {
+  const { part: p, photos, moves } = S.part;
+  const info = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+  modal({
+    title: esc(p.name), sub: [p.part_no && `<span class="mono">${esc(p.part_no)}</span>`, p.category && esc(p.category)].filter(Boolean).join(' · '), wide: true,
+    body: `<div class="pd">
+      <div class="pd-photos">${photos.map(ph => `<div class="pd-ph"><a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}?thumb=1" alt="${esc(ph.name)}"></a><button data-act="partPhotoDel" data-id="${ph.id}" title="Remove picture" aria-label="Remove picture">${IC.x}</button></div>`).join('')}
+        <button class="pd-add" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button></div>
+      <div class="pd-stock ${p.low ? 'low' : ''}"><div><small>In stock</small><div><b>${fmtQ(p.qty)}</b> ${esc(p.unit || '')}</div>
+          ${p.min_qty !== null ? `<small>${p.low ? '<b>Low on stock</b> · ' : ''}low-stock level ${fmtQ(p.min_qty)}</small>` : ''}</div>
+        <div class="pd-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button><button class="btn" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div>
+      <dl class="pd-info">${info('Part number', p.part_no && `<span class="mono">${esc(p.part_no)}</span>`)}${info('Category', esc(p.category))}${info('Location', esc(p.location))}
+        ${info('Description', esc(p.description))}${info('Added', `${esc(p.created_by || '')} · ${fmtT(p.created_at)}`)}${info('Last change', `${esc(p.updated_by || '')} · ${fmtT(p.updated_at)}`)}</dl>
+      <h4 class="pd-h">Stock history</h4>
+      ${moves.length ? `<div class="pd-hist">${moves.map(m => `<div class="pd-mv"><span class="pd-d ${m.delta < 0 ? 'out' : 'in'}">${m.delta > 0 ? '+' : ''}${fmtQ(m.delta)}</span>
+        <span class="grow">${esc(m.reason || '')}<small>${esc(m.worker || '')} · ${fmtT(m.at)}</small></span><span class="pd-after">→ ${fmtQ(m.qty_after)}</span></div>`).join('')}</div>` : '<div class="muted small">No stock changes yet.</div>'}
+    </div>`,
+    foot: `<button class="btn ghost" style="color:var(--red)" data-act="partRemove">Remove</button><span class="grow"></span><button class="btn" data-act="partEdit">${IC.edit}Edit</button><button class="btn" onclick="closeModal()">Close</button>`,
+  });
+}
+// take out / add stock / count
+function partMove(kind) {
+  if (!requireWorker()) return;
+  const p = S.part.part, u = esc(p.unit || '');
+  const t = { out: ['Take out', 'How many are taken out', 'Used for (unit serial, set, repair, scrap…)', 'Take out'], in: ['Add stock', 'How many came in', 'From (supplier, PO / delivery no.) - optional', 'Add'],
+    count: ['Count', 'How many are on the shelf now', 'Note - optional', 'Save count'] }[kind];
+  const m = modal({
+    title: `${t[0]} · ${esc(p.name)}`, sub: `Now in stock: <b>${fmtQ(p.qty)}</b> ${u}`,
+    body: `<label class="f">${t[1]} (${u || 'pcs'})</label><input class="inp" id="pmQty" type="number" inputmode="decimal" min="0" step="any" ${kind === 'count' ? `value="${p.qty}"` : ''}>
+      <label class="f" style="margin-top:12px">${t[2]}</label><input class="inp" id="pmWhy" autocomplete="off">`,
+    foot: `<button class="btn" id="pmBack">Cancel</button><button class="btn pri" id="pmSave">${t[3]}</button>`,
+  });
+  setTimeout(() => { $('#pmQty', m).focus(); $('#pmQty', m).select(); }, 50);
+  $('#pmBack', m).onclick = partDetail;
+  $('#pmSave', m).onclick = once(async () => {
+    S.part = await api(`/api/parts/${p.id}/stock`, { method: 'POST', body: { kind, qty: $('#pmQty', m).value, reason: $('#pmWhy', m).value } });
+    toast(kind === 'count' ? 'Count saved' : kind === 'in' ? 'Stock added' : 'Taken out'); partDetail(); partsChanged();
+  });
+  m.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') $('#pmSave', m).click(); });
+}
+const partsChanged = () => { if ($('#invList')) loadParts(); };
+// add / edit a part
+function partForm(p) {
+  if (!requireWorker()) return;
+  const d = S.invData || { categories: [], locations: [], units: ['pcs', 'm', 'kg', 'box', 'roll', 'set'] }, v = p || { unit: 'pcs' };
+  const list = (id, xs) => `<datalist id="${id}">${xs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+  const m = modal({
+    title: p ? `Edit ${esc(p.name)}` : 'Add part', sub: p ? 'Changes are written in the Activity Log.' : 'A component or part kept in the store.', wide: true,
+    body: `<div class="fgrid">
+      <div class="full"><label class="f">Name *</label><input class="inp" id="pfName" value="${esc(v.name || '')}" placeholder="e.g. M3 x 8 screw, 12V fan, LCD cable"></div>
+      <div><label class="f">Part number</label><input class="inp mono" id="pfNo" value="${esc(v.part_no || '')}" placeholder="e.g. SK-FAN-1225" autocomplete="off"></div>
+      <div><label class="f">Category</label><input class="inp" id="pfCat" list="pfCats" value="${esc(v.category || '')}" placeholder="e.g. Screws, Cables, PCB">${list('pfCats', d.categories)}</div>
+      <div><label class="f">Location</label><input class="inp" id="pfLoc" list="pfLocs" value="${esc(v.location || '')}" placeholder="e.g. Rack A-02, Drawer 5">${list('pfLocs', d.locations)}</div>
+      <div><label class="f">Unit</label><input class="inp" id="pfUnit" list="pfUnits" value="${esc(v.unit || 'pcs')}">${list('pfUnits', d.units)}</div>
+      ${p ? '' : `<div><label class="f">Quantity in stock now</label><input class="inp" id="pfQty" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>`}
+      <div><label class="f">Low-stock level <span class="muted">(optional)</span></label><input class="inp" id="pfMin" type="number" inputmode="decimal" min="0" step="any" value="${v.min_qty ?? ''}" placeholder="warn at or below"></div>
+      <div class="full"><label class="f">Description</label><textarea class="inp" id="pfDesc" rows="3" placeholder="Size, supplier, which product it is for…">${esc(v.description || '')}</textarea></div>
+      ${p ? '' : `<div class="full"><label class="f">Photos <span class="muted">(optional)</span></label><input class="inp" id="pfPics" type="file" accept="image/*" multiple></div>`}
+    </div>`,
+    foot: `<button class="btn" id="pfBack">Cancel</button><button class="btn pri" id="pfSave">${p ? 'Save' : 'Add part'}</button>`,
+  });
+  setTimeout(() => $('#pfName', m).focus(), 50);
+  $('#pfBack', m).onclick = () => p ? partDetail() : closeModal();
+  $('#pfSave', m).onclick = once(async function () {
+    const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: $('#pfCat', m).value, location: $('#pfLoc', m).value,
+      unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value };
+    if (!body.name.trim()) { $('#pfName', m).focus(); return toast('Please enter the part name', 'err'); }
+    if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); toast('Part saved'); }
+    else {
+      S.part = await api('/api/parts', { method: 'POST', body: { ...body, qty: $('#pfQty', m).value } });
+      const pics = [...($('#pfPics', m).files || [])];
+      if (pics.length) { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, pics, this); } catch (e) { } }
+      toast(`${S.part.part.name} added`);
+    }
+    partDetail(); partsChanged();
+  });
+}
+
 // ------------------------------------------------------------------ log
 async function showLog() {
   const q = S.logQ;
@@ -1869,6 +2003,28 @@ const ACT = {
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
   goSets: () => { location.hash = '#/shipping'; },
+  partNew: () => partForm(null),
+  partOpen: el => openPart(+el.dataset.id),
+  partEdit: () => partForm(S.part.part),
+  partMove: el => partMove(el.dataset.k),
+  partRemove: async () => {
+    if (!requireWorker()) return;
+    const p = S.part.part;
+    const r = await ask({ title: `Remove ${esc(p.name)} from the inventory?`, message: `It disappears from the list (${fmtQ(p.qty)} ${esc(p.unit || '')} in stock now). Its history stays in the Activity Log.`, input: { label: 'Reason (optional)', placeholder: 'e.g. no longer used' }, okText: 'Remove', danger: true });
+    if (r === null) return partDetail();
+    await api('/api/parts/' + p.id, { method: 'DELETE', body: { reason: r } }); closeModal(); toast(`${p.name} removed`); partsChanged();
+  },
+  partPhotoAdd: el => {
+    if (!requireWorker()) return;
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+    inp.onchange = async () => { if (!inp.files.length) return; try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [...inp.files], el); toast('Photo added'); partDetail(); partsChanged(); } catch (e) { } };
+    inp.click();
+  },
+  partPhotoDel: async el => {
+    if (!requireWorker()) return;
+    if (!await ask({ title: 'Remove this picture?', okText: 'Remove', danger: true })) return partDetail();
+    S.part = await api('/api/partphotos/' + el.dataset.id, { method: 'DELETE', body: {} }); partDetail(); partsChanged();
+  },
   listMore: () => { S.listLimit = (S.listLimit || 500) + 500; loadUnits(S.lastProduct); },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },
   pickBatch,
@@ -2055,6 +2211,7 @@ document.addEventListener('keydown', e => {
   setInterval(async () => {
     try {
       const m = await api('/api/meta'); renderExcel(m.excel); S.meta.workers = m.workers; S.meta.batches = m.batches; S.meta.current_batch = m.current_batch;
+      if (m.parts_low !== S.meta.parts_low) { S.meta.parts_low = m.parts_low; renderNav(); }
       if (S.worker && !m.workers.some(w => w.name === S.worker && w.active)) { S.worker = ''; localStorage.removeItem('seakuda.worker'); renderWorker(); pickWorker(); }
       if ((location.hash || '#/dashboard').startsWith('#/dashboard') && !S.unitId && !$('#modalWrap').classList.contains('open')) showDashboard();
     } catch (e) { /* toast already shown */ }

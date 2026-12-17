@@ -1991,7 +1991,8 @@ async function smallPhoto(file, max = 1280) {
   } catch (e) { return file; } // a format the browser cannot open (e.g. HEIC on a PC): the server copes
 }
 // a sure match: a label was read, or the best part is clearly ahead of the next one (tested: never wrong on 90 hard test photos)
-const sureMatch = (x, i = 0) => !i && x && (x.label || (x.match >= 45 && (x.gap ?? 99) >= 12) || (x.match >= 25 && (x.gap ?? 99) >= 18));
+// a different part scores up to about 35% (similar colours), a photo of the same part 55-90%: below 45 it is not taken as a match
+const sureMatch = (x, i = 0) => !i && x && (x.label || (x.match >= 45 && (x.gap == null || x.gap >= 12)) || (x.match >= 40 && x.gap != null && x.gap >= 25));
 async function identifyPhoto(blob, signal) {
   const fd = new FormData(); fd.append('photo', blob, blob.name || 'photo.jpg');
   const r = await fetch('/api/parts/identify', { method: 'POST', body: fd, signal });
@@ -2010,11 +2011,11 @@ async function photoMatches(file) {
   let d;
   try { d = await identifyPhoto(file); } catch (e) { closeModal(); return toast(e.message, 'err'); }
   S.findPhoto = file;
-  const good = d.matches.filter(x => x.match >= 15);
-  const lbl = (x, i) => x.label ? ['good', 'Label read'] : sureMatch(x, i) ? ['good', 'Best match'] : x.match >= 25 ? ['ok', 'Possible'] : ['weak', 'Unlikely'];
+  const good = d.matches.filter(x => x.label || x.match >= 35);
+  const lbl = (x, i) => x.label ? ['good', 'Label read'] : sureMatch(x, i) ? ['good', 'Best match'] : ['ok', 'Possible'];
   const warn = { blurry: 'The picture is blurry - hold the phone still, or tap the part on the screen to focus.', dark: 'The picture is dark - turn on more light.' };
   modal({
-    title: 'Which part is it?', sub: d.parts_with_photos ? 'Closest parts - tap the right one.' : 'No part has a photo yet, so there is nothing to compare with.',
+    title: 'Which part is it?', sub: d.parts_with_photos ? (good.length ? 'Closest parts - tap the right one.' : 'Compared with the photos of the parts.') : 'No part has a photo yet, so there is nothing to compare with.',
     body: `<div class="fp"><img class="fp-q" src="${url}" alt="Your picture">
       ${(d.warn || []).map(w => `<div class="banner amber">${IC.alert}<span>${warn[w] || w}</span></div>`).join('')}
       ${good.length ? `<div class="fp-list">${good.map((x, i) => `<button class="fp-i ${sureMatch(x, i) ? 'first' : ''}" data-act="fpPick" data-id="${x.id}">
@@ -2022,7 +2023,7 @@ async function photoMatches(file) {
           <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${x.location ? '📍 ' + esc(x.location) + ' · ' : ''}<b class="fp-q2 ${x.low ? 'low' : ''}">${fmtQ(x.qty)} ${esc(x.unit || '')}</b> in stock</small></span>
           <span class="fp-m ${lbl(x, i)[0]}">${lbl(x, i)[1]}<small>${x.label ? '' : x.match + '%'}</small></span></button>`).join('')}</div>
         <label class="chk fp-learn"><input type="checkbox" id="fpLearn" checked><span>Keep this picture with the part I choose, so it is found better next time</span></label>`
-        : `<div class="empty small">${d.parts_with_photos ? 'No part looks like this picture.' : ''} Add photos to parts so they can be found by picture.</div>`}
+        : `<div class="empty small">${d.parts_with_photos ? `<b>No saved part looks like this.</b> If it is a new part, add it - or measure it to find it by size.` : 'Add photos to parts so they can be found by picture.'}</div>`}
       <p class="small muted fp-tip">Tip: the part alone, filling most of the picture, on a plain background, in good light. A QR code or barcode label is read exactly.</p></div>`,
     foot: `<button class="btn" onclick="closeModal()">Close</button><button class="btn" data-act="partPhotoFind">${IC.cam}Take again</button><button class="btn" data-act="partMeasure" title="Measure the part on the measuring card (to tell sizes apart)">${IC.ruler}Measure</button><button class="btn pri" id="fpNew">${IC.plus}Add as new part</button>`,
     onOpen: m => { $('#fpNew', m).onclick = () => partForm(null, S.findPhoto); },
@@ -2214,13 +2215,95 @@ function measurePart(skipHelp) {
       body: `<ol class="ms-how"><li><b>Print the measuring card</b> on A4 at 100% size (not "fit to page").</li>
         <li><b>Lay the part flat</b> in the white area of the card.</li>
         <li><b>Take the photo straight from above</b>, so all 4 black corner squares are in the picture, in good light.</li></ol>`,
-      foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Print card</a><button class="btn pri" id="msGo">${IC.cam}Take photo</button>`,
+      foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Print card</a><button class="btn pri" id="msGo">${IC.cam}Start</button>`,
       onOpen: m => { $('#msGo', m).onclick = () => { closeModal(); measurePart(true); }; },
     });
   }
+  if (liveCamOK() && !S.measurePhotoOnly) return measureLive();
+  S.measurePhotoOnly = false;
   const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
-  inp.onchange = async () => {
-    const file = inp.files[0]; if (!file) return;
+  inp.onchange = () => { const file = inp.files[0]; if (file) measureFile(file); };
+  inp.click();
+}
+
+// live: the camera stays open, the size shows about once a second; when it reads the same a few times in a row
+// a sharp picture is taken and measured, and the usual result opens
+async function measureLive() {
+  stopCamera();
+  const w = document.createElement('div');
+  w.id = 'camWrap'; w.className = 'cam-wrap msl';
+  w.innerHTML = `<div class="cam-top"><b>Measure: lay the part on the card</b><span class="grow"></span><button class="cam-x" id="camClose" title="Close">✕</button></div>
+    <div class="cam-view" id="camView"><video id="camVid" playsinline muted autoplay></video><svg class="msl-ov" id="mslOv" preserveAspectRatio="xMidYMid slice"></svg></div>
+    <div class="msl-res" id="mslRes"><div class="pls-wait">Starting camera…</div></div>
+    <div class="pls-btns msl-btns"><button class="btn" id="mslPhoto">${IC.cam}Take photo instead</button><button class="btn pri" id="mslUse" disabled>${IC.check}Use this</button></div>`;
+  document.body.appendChild(w);
+  $('#camClose', w).onclick = stopCamera;
+  $('#mslPhoto', w).onclick = () => { stopCamera(); S.measurePhotoOnly = true; measurePart(true); };
+  const vid = $('#camVid', w), res = $('#mslRes', w), ov = $('#mslOv', w), use = $('#mslUse', w);
+  try { CAM.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+  catch (e) {
+    stopCamera(); toast(e.name === 'NotAllowedError' ? 'Camera permission was blocked. Allow the camera for this site in the browser settings.' : 'Cannot open the camera - taking a picture instead.', 'err');
+    S.measurePhotoOnly = true; return measurePart(true);
+  }
+  if (!document.body.contains(w)) { CAM.stream.getTracks().forEach(t => t.stop()); CAM.stream = null; return; }
+  vid.srcObject = CAM.stream; CAM.on = true; vid.play().catch(() => { });
+  const track = CAM.stream.getVideoTracks()[0], caps = track.getCapabilities ? track.getCapabilities() : {};
+  try { if ((caps.focusMode || []).includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { }
+  res.innerHTML = '<div class="pls-wait">Hold the phone straight above the card, all 4 black corner squares in view</div>';
+  const cv = document.createElement('canvas');
+  const grab = (max, q) => new Promise(r => {
+    const W = vid.videoWidth, H = vid.videoHeight; if (!W) return r(null);
+    const k = Math.min(1, max / Math.max(W, H)); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+    cv.getContext('2d').drawImage(vid, 0, 0, cv.width, cv.height);
+    cv.toBlob(b => r(b ? new File([b], 'measure.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', q);
+  });
+  const hist = [];
+  let last = null, done = false;
+  const same = (a, b) => Math.abs(a.L - b.L) <= 0.6 && Math.abs(a.D - b.D) <= 0.25;
+  const finish = async () => {
+    if (done) return; done = true; CAM.on = false;
+    const f = await grab(3000, 0.92); stopCamera();
+    if (f) measureFile(f);
+  };
+  use.onclick = finish;
+  const draw = d => {
+    const W = vid.videoWidth, H = vid.videoHeight;
+    ov.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const pts = a => a.map(([x, y]) => `${(x * W).toFixed(1)},${(y * H).toFixed(1)}`).join(' ');
+    ov.innerHTML = d ? `<polygon class="msl-card" points="${pts(d.card)}"/><polygon class="msl-box" points="${pts(d.box)}"/>` : '';
+  };
+  const loop = async () => {
+    if (!CAM.on || done || !document.body.contains(w)) return;
+    const f = await grab(1280, 0.8);
+    if (f) {
+      const fd = new FormData(); fd.append('photo', f, 'live.jpg');
+      CAM.ctl = new AbortController();
+      try {
+        const r = await fetch('/api/parts/measure?live=1', { method: 'POST', body: fd, signal: CAM.ctl.signal }); const d = await r.json();
+        if (done || !CAM.on) return;
+        if (!r.ok) throw new Error(d.error);
+        const L = d.screw ? d.shank : d.length, D = d.screw ? d.dia : d.width;
+        last = { L, D }; hist.push(last); if (hist.length > 3) hist.shift();
+        draw(d); use.disabled = false;
+        const steady = hist.length === 3 && same(hist[0], hist[1]) && same(hist[1], hist[2]);
+        res.innerHTML = `<div class="msl-size">${d.screw ? (d.thread && d.std_len ? `${d.thread} × ${fmtQ(d.std_len)}` : `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm`) : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`}</div>
+          <div class="msl-sub">${d.screw ? `length ${fmtQ(L)} mm · Ø ${fmtQ(D)} mm` : 'length × width'} · ${steady ? '<b>Steady - measuring…</b>' : `hold still${'.'.repeat(hist.length)}`}</div>`;
+        if (steady) return finish();
+      } catch (e) {
+        if (e.name === 'AbortError' || done) return;
+        hist.length = 0; draw(null); use.disabled = true;
+        const msg = String(e.message || '');
+        res.innerHTML = `<div class="msl-hint">${IC.alert}<span>${esc(/No measuring card/.test(msg) ? 'Point the camera at the measuring card - all 4 black corner squares in view.'
+          : /corner squares could be seen/.test(msg) ? msg.replace(/ Hold the phone[^.]*\./, '') + ' Hold the phone higher.'
+          : /No part was found/.test(msg) ? 'Card found. Lay the part flat in the white middle of the card.' : msg || 'Looking…')}</span></div>`;
+      }
+    }
+    CAM.timer = setTimeout(loop, 120);
+  };
+  loop();
+}
+
+async function measureFile(file) {
     modal({ title: 'Measuring…', sub: 'Finding the card and the part', body: '<div class="loading-steps"><i></i><i></i><i></i></div>' });
     const fd = new FormData(); fd.append('photo', file, file.name || 'photo.jpg');
     let d;
@@ -2269,8 +2352,6 @@ function measurePart(skipHelp) {
       } catch (e) { /* the size is saved even if the photo is not */ }
       S.measureFor = null; toast('Size and photo saved', 'ok'); partDetail(); partsChanged();
     });
-  };
-  inp.click();
 }
 async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
 function partDetail() {

@@ -2787,7 +2787,7 @@ def _aruco():
     return cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
 
 
-def measure_photo(data):
+def measure_photo(data, live=False):
     """Size of the part on the measuring card: overall length and width; for a screw-like part also the length
     without the head and the thread diameter. Returns a dict, or raises ApiError with what to do."""
     import base64
@@ -3010,6 +3010,15 @@ def measure_photo(data):
         std = min(SCREW_LENGTHS, key=lambda v: abs(v - shank))
         if abs(std - shank) <= max(1.2, std * 0.02):
             out["std_len"] = std
+    if live:
+        # the live camera: only the numbers and where the card and the part are in the picture (0..1), drawn on the screen
+        back = np.linalg.inv(H)
+        ih, iw = rgb.shape[:2]
+        to_photo = lambda pts: [[round(float(x) / iw, 4), round(float(y) / ih, 4)]
+                                for x, y in cv2.perspectiveTransform(np.float32(pts)[None], back)[0]]
+        out["box"] = to_photo(cv2.boxPoints(((cx, cy), (rw, rh), ang)))
+        out["card"] = to_photo([(o, o), (o + CARD_W * MPX, o), (o + CARD_W * MPX, o + CARD_H * MPX), (o, o + CARD_H * MPX)])
+        return out
     # a picture of what was measured, for the worker to check
     show = top.copy()
     cv2.drawContours(show, [cnt], -1, (220, 30, 30), 3)
@@ -3037,7 +3046,10 @@ def measure_part():
     got = request.files.get("photo")
     if not got:
         raise ApiError("No picture received.")
-    m = measure_photo(got.read())
+    live = request.args.get("live") == "1"
+    m = measure_photo(got.read(), live)
+    if live:
+        return jsonify(m)
     c = db()
     L = m.get("shank", m["length"]) if m.get("screw") else m["length"]
     D = m.get("dia", m["width"]) if m.get("screw") else m["width"]
@@ -3309,7 +3321,11 @@ def _part_score(q, feat, detailed=True):
         detail = max(_detail_similarity(q, feat), _orb_similarity(q, feat)) if detailed else 0.0
     except Exception:
         detail = 0.0
-    return min(1.0, (quick + 0.4 * detail * colour * colour) / 1.15)
+    sc = (quick + 0.4 * detail * colour * colour) / 1.15
+    if detailed and detail < 0.15:
+        # no shared details at all (only a similar colour or rough outline): another part, however close the colours
+        sc *= 0.8
+    return min(1.0, sc)
 
 
 def warm_part_features():
@@ -3387,7 +3403,8 @@ def identify_part():
         photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (pid,)).fetchone()[0]
         out.append({**part_row(p, photo), "match": round(100 * sc)})
     if out:  # how far the best one is ahead of the next: a clear lead means a sure match
-        out[0]["gap"] = out[0]["match"] - (out[1]["match"] if len(out) > 1 else 0)
+        # with no other part to compare, there is no lead: only the match itself counts
+        out[0]["gap"] = out[0]["match"] - out[1]["match"] if len(out) > 1 else None
     return jsonify({"matches": out, "parts_with_photos": len(quick), "warn": warn})
 
 def part_folder(pid):

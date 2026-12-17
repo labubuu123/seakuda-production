@@ -182,32 +182,39 @@ def init_db():
     c = connect()
     c.execute("PRAGMA journal_mode=WAL")
     c.executescript(SCHEMA)
-    cols = [r[1] for r in c.execute("PRAGMA table_info(units)")]
-    if "fail_step" not in cols:  # added later: name of the step a failed unit failed at
-        c.execute("ALTER TABLE units ADD COLUMN fail_step TEXT DEFAULT ''")
-        for r in c.execute("SELECT id FROM units").fetchall():
-            refresh_unit(c, r["id"])
-    if "set_id" not in cols:  # added later: shipping set the unit is packed in
-        c.execute("ALTER TABLE units ADD COLUMN set_id INTEGER")
-    if not c.execute("SELECT 1 FROM products").fetchone():
-        seed.seed(c, now())
-    if "in_set" not in [r[1] for r in c.execute("PRAGMA table_info(products)")]:  # added later
+    # Columns added after the first version. They are all added first, before anything reads or writes
+    # them, so an older backup can be restored and still starts.
+    cols = lambda t: {r[1] for r in c.execute(f"PRAGMA table_info({t})")}
+    ucols, refresh_all = cols("units"), False
+    for col, ddl in (("fail_step", "TEXT DEFAULT ''"),  # name of the step a failed unit failed at
+                     ("set_id", "INTEGER"),  # shipping set the unit is packed in
+                     ("next_steps", "TEXT DEFAULT ''")):  # every step a unit is now at: ",13,16,"
+        if col not in ucols:
+            c.execute(f"ALTER TABLE units ADD COLUMN {col} {ddl}")
+            refresh_all = refresh_all or col != "set_id"
+    if "in_set" not in cols("products"):
         c.execute("ALTER TABLE products ADD COLUMN in_set INTEGER DEFAULT 1")
-    # BUB = backup battery that sits inside the UPS: its own records only, not part of shipping sets
-    c.execute("INSERT OR IGNORE INTO products(code, name, sort, in_set) VALUES('BUB', 'BUB', 4, 0)")
-    if "serial" not in [r[1] for r in c.execute("PRAGMA table_info(ship_sets)")]:  # added later: the set's own serial no.
-        c.execute("ALTER TABLE ship_sets ADD COLUMN serial TEXT DEFAULT ''")
-    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_set_serial ON ship_sets(serial) WHERE serial <> ''")
-    set_cols = {r[1] for r in c.execute("PRAGMA table_info(ship_sets)")}
-    for col in ("serial_ack", "serial_ack_by", "serial_ack_at",  # serial mismatch marked as checked
+    if "parallel" not in cols("steps"):  # step runs at the same time as the one above
+        c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    if "targets" not in cols("batches"):  # units to make per product: {"UPS": 10}
+        c.execute("ALTER TABLE batches ADD COLUMN targets TEXT DEFAULT ''")
+    set_cols = cols("ship_sets")
+    for col in ("serial",  # the set's own serial no.
+                "serial_ack", "serial_ack_by", "serial_ack_at",  # serial mismatch marked as checked
                 "dis_soc", "dis_by", "dis_at", "dis_scanned"):  # battery discharged before shipping
         if col not in set_cols:
             c.execute(f"ALTER TABLE ship_sets ADD COLUMN {col} TEXT DEFAULT ''")
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_set_serial ON ship_sets(serial) WHERE serial <> ''")
+    if not c.execute("SELECT 1 FROM products").fetchone():
+        seed.seed(c, now())
+    # BUB = backup battery that sits inside the UPS: its own records only, not part of shipping sets
+    c.execute("INSERT OR IGNORE INTO products(code, name, sort, in_set) VALUES('BUB', 'BUB', 4, 0)")
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
         backfill_fail_events(c)
     migrate_batches(c)
-    if "parallel" not in [r[1] for r in c.execute("PRAGMA table_info(steps)")]:  # step runs at the same time as the one above
-        c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    if refresh_all:  # fill in the new columns
+        for r in c.execute("SELECT id FROM units").fetchall():
+            refresh_unit(c, r["id"])
     if not get_setting(c, "ups_cycle_parallel"):  # once: UPS Burn In and Cycle Test are done together (asked 2026-12-15)
         ups = c.execute("SELECT id, name FROM steps WHERE product='UPS' AND active=1 ORDER BY sort, id").fetchall()
         for a, b in zip(ups, ups[1:]):
@@ -216,12 +223,6 @@ def init_db():
                 log(c, "JJ", "Sequence: step edited", "Cycle Test runs at the same time as Burn In", "UPS")
                 refresh_product(c, "UPS")
         c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('ups_cycle_parallel', ?)", (now(),))
-    if "next_steps" not in [r[1] for r in c.execute("PRAGMA table_info(units)")]:  # every step a unit is now at: ",13,16,"
-        c.execute("ALTER TABLE units ADD COLUMN next_steps TEXT DEFAULT ''")
-        for r in c.execute("SELECT id FROM units").fetchall():
-            refresh_unit(c, r["id"])
-    if "targets" not in [r[1] for r in c.execute("PRAGMA table_info(batches)")]:  # units to make per product: {"UPS": 10}
-        c.execute("ALTER TABLE batches ADD COLUMN targets TEXT DEFAULT ''")
     c.commit()
     c.close()
 
@@ -848,12 +849,8 @@ def set_counts(c, bid=None):
     """Sets of a batch: created, finished (one of every set product packed, every unit's steps all done and
     the battery discharged for shipping - or shipped), still packing, shipped."""
     sb, sa = ("AND ss.batch_id=?", (bid,)) if bid else ("", ())
-    n_set_products = c.execute("SELECT COUNT(*) FROM products WHERE in_set=1").fetchone()[0]
     created = c.execute(f"SELECT COUNT(*) FROM ship_sets ss WHERE 1=1 {sb}", sa).fetchone()[0]
-    finished = c.execute(f"""SELECT COUNT(*) FROM ship_sets ss WHERE (ss.status='Shipped' OR
-                            ((SELECT COUNT(*) FROM units u JOIN products p ON p.code=u.product
-                             WHERE u.set_id=ss.id AND p.in_set=1 AND u.status='Completed') >= ? AND COALESCE(ss.dis_at,'') <> '')) {sb}""",
-                         (n_set_products, *sa)).fetchone()[0]
+    finished = c.execute(f"SELECT COUNT(*) FROM ship_sets ss WHERE {excel_export.SET_FINISHED} {sb}", sa).fetchone()[0]
     shipped = c.execute(f"SELECT COUNT(*) FROM ship_sets ss WHERE ss.status='Shipped' {sb}", sa).fetchone()[0]
     return {"created": created, "finished": finished, "packing": created - finished, "shipped": shipped}
 
@@ -912,7 +909,10 @@ def list_units():
     if bid:
         where.append("batch_id=?"); args.append(bid)
     order = UNIT_SORTS.get(request.args.get("sort"), UNIT_SORTS["updated"])
-    limit = min(int(request.args.get("limit", 500)), 5000)
+    try:
+        limit = max(1, min(int(request.args.get("limit") or 500), 20000))
+    except ValueError:
+        limit = 500
     # for failed units: the remark (and measured value) written when the step failed
     fail_cols = """, (SELECT r.remark FROM records r JOIN steps s ON s.id=r.step_id WHERE r.unit_id=units.id
                      AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_remark,
@@ -921,6 +921,13 @@ def list_units():
     fail_cols += ", (SELECT name FROM batches b WHERE b.id=units.batch_id) AS batch_name"
     sql = f"SELECT *{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
     return jsonify(rows(c.execute(sql, args)))
+
+
+def set_serial_taken(c, serial):
+    """A unit cannot get a serial number that a set already has (scanning it would no longer find the set)."""
+    ss = c.execute("SELECT set_no FROM ship_sets WHERE serial=? COLLATE NOCASE AND serial<>''", (serial,)).fetchone()
+    if ss:
+        raise ApiError(f"{serial} is the serial number of set {ss['set_no']}, not a unit.")
 
 
 @app.post("/api/units")
@@ -941,15 +948,17 @@ def create_units():
         seen.add(s.lower())
     if dupes:
         raise ApiError("Serial number already exists: " + ", ".join(dupes[:10]))
+    for s in serials:
+        set_serial_taken(c, s)
+    remark = str(d.get("remark") or "").strip()
     created, bid = [], current_batch(c)["id"]
     for s in serials:
         cur = c.execute(
             """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by, batch_id)
                VALUES (?,?,?,?,?,?,?,?)""",
-            (product, s, d.get("remark", "").strip(),
-             w, now(), now(), w, bid))
+            (product, s, remark, w, now(), now(), w, bid))
         refresh_unit(c, cur.lastrowid)
-        log(c, w, "Unit created", d.get("remark", "").strip(), product, s)
+        log(c, w, "Unit created", remark, product, s)
         created.append(cur.lastrowid)
     changed()
     return jsonify({"ok": True, "ids": created})
@@ -1010,6 +1019,8 @@ def edit_unit(uid):
                     raise ApiError("Serial number cannot be empty.")
                 if c.execute("SELECT 1 FROM units WHERE serial=? AND id!=?", (v, uid)).fetchone():
                     raise ApiError("That serial number already exists.")
+                set_serial_taken(c, v)
+                c.execute("UPDATE log SET serial=? WHERE serial=?", (v, u["serial"]))  # the history follows the unit
             c.execute(f"UPDATE units SET {f}=? WHERE id=?", (v, uid))
             changes.append(f"{f}: '{u[f] or ''}' -> '{v}'")
     if "state" in d and d["state"] != u["state"]:
@@ -1023,7 +1034,7 @@ def edit_unit(uid):
         if u["set_id"]:
             ss = c.execute("SELECT set_no, status FROM ship_sets WHERE id=?", (u["set_id"],)).fetchone()
             if ss and ss["status"] == "Packing":
-                raise ApiError(f"This unit is packed in set {ss['set_no']}. Ship or change the set instead.")
+                raise ApiError(f"This unit is packed in set {ss['set_no']}. Take it out of the set (or replace it there) first.")
         c.execute("UPDATE units SET state=?, shipped_at=? WHERE id=?",
                   (st, now() if st == "shipped" else None, uid))
         changes.append(f"state: {u['state']} -> {st}" + (f" ({d.get('reason')})" if d.get("reason") else ""))
@@ -2016,12 +2027,14 @@ def batch_list(c):
 
 
 def batch_leftovers(c, bid):
-    """What is not finished in a batch: sets still packing, and units not shipped or scrapped
-    (loose, or inside one of those sets)."""
-    sets = [r[0] for r in c.execute("SELECT id FROM ship_sets WHERE batch_id=? AND status='Packing'", (bid,))]
+    """What is not finished in a batch: sets that are not finished (a product missing, steps left or the
+    battery not discharged), and units not scrapped that are not in a finished set (loose, or inside one of
+    those sets). Finished sets and their units stay in the batch when it closes."""
+    fin = excel_export.SET_FINISHED
+    sets = [r[0] for r in c.execute(f"SELECT ss.id FROM ship_sets ss WHERE ss.batch_id=? AND NOT {fin}", (bid,))]
     units = [r[0] for r in c.execute(
-        """SELECT id FROM units WHERE batch_id=? AND state IN ('active', 'hold')
-           AND (set_id IS NULL OR set_id IN (SELECT id FROM ship_sets WHERE status='Packing'))""", (bid,))]
+        f"""SELECT id FROM units WHERE batch_id=? AND state IN ('active', 'hold')
+            AND (set_id IS NULL OR set_id IN (SELECT ss.id FROM ship_sets ss WHERE NOT {fin}))""", (bid,))]
     return {"sets": sets, "units": units}
 
 
@@ -2173,7 +2186,8 @@ def batch_report(bid):
     top = rows(c.execute("""SELECT s.id, s.name step, s.product, COUNT(*) n, COUNT(DISTINCT f.unit_id) units
                             FROM fail_events f JOIN units u ON u.id=f.unit_id JOIN steps s ON s.id=f.step_id
                             WHERE u.batch_id=? GROUP BY s.id ORDER BY n DESC, s.name LIMIT 6""", (bid,)))
-    sets = rows(c.execute("""SELECT ss.id, ss.set_no, ss.serial, ss.status, ss.ship_ref, ss.shipped_at, ss.dis_soc, ss.dis_at,
+    sets = rows(c.execute(f"""SELECT ss.id, ss.set_no, ss.serial, ss.status, ss.ship_ref, ss.shipped_at, ss.dis_soc, ss.dis_at,
+                               {excel_export.SET_FINISHED} AS finished,
                                (SELECT COUNT(*) FROM set_files f WHERE f.set_id=ss.id AND LOWER(f.name) LIKE '%.csv') AS csv
                              FROM ship_sets ss WHERE ss.batch_id=? ORDER BY ss.set_no""", (bid,)))
     span = c.execute("SELECT MIN(created_at), MAX(completed_at) FROM units WHERE batch_id=?", (bid,)).fetchone()

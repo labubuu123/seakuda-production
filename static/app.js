@@ -331,6 +331,7 @@ function prodSwitch(code) {
 }
 async function showProduct(code) {
   const pc = prod(code);
+  if (S.lastProduct !== code) S.listLimit = 500;
   S.lastProduct = code;
   S.summary = await api('/api/summary?' + bq()); // always fresh, so the status counts match the list
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
@@ -392,7 +393,8 @@ async function loadBurnIn(code, st) {
   }
 }
 async function loadUnits(code) {
-  const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '', batch: viewBatchId() || '' });
+  const limit = S.listLimit || 500;
+  const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '', batch: viewBatchId() || '', limit });
   const units = await api('/api/units?' + qs);
   const el = $('#unitTable'); if (!el) return;
   if (!units.length) {
@@ -408,7 +410,7 @@ async function loadUnits(code) {
         <td class="c-st">${pill(u.status)}</td><td class="c-prog"><div class="prog"><div class="bar"><i style="width:${pct}%;background:${col}"></i></div><span>${u.done_count}/${u.total_count}</span></div></td>
         <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>${u.fail_remark || u.fail_value ? `<div class="fail-rmk">${u.fail_value ? `<b>${esc(u.fail_value)}</b>${u.fail_remark ? ' · ' : ''}` : ''}${u.fail_remark ? '“' + esc(u.fail_remark) + '”' : ''}</div>` : ''}` : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
         <td class="small c-upd"><div>${esc(u.updated_by || u.created_by)}</div><div class="faint">${fmtT(u.updated_at || u.created_at)}</div></td></tr>`;
-    }).join('')}</tbody></table>`;
+    }).join('')}</tbody></table>${units.length >= limit ? `<div class="list-more"><span>Showing the first ${limit} units.</span><button class="btn sm" data-act="listMore">Show 500 more</button></div>` : ''}`;
 }
 
 // ------------------------------------------------------------------ new units
@@ -1364,7 +1366,7 @@ function pickBatch() {
   modal({
     title: 'Which batch do you want to see?', sub: 'New units and sets always go into the current batch. Searching a serial number looks in every batch.',
     body: `<div class="bt-list">${bs.map(b => `<button class="bt-row ${b.id === viewBatchId() ? 'on' : ''}" data-act="viewBatch" data-id="${b.current ? '' : b.id}">
-        <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.shipped} shipped · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small></span>${batchPill(b)}</button>`).join('')}</div>`,
+        <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.finished} finished · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small></span>${batchPill(b)}</button>`).join('')}</div>`,
     foot: `<a class="btn" href="#/batches" onclick="closeModal()">${IC.layers}Manage batches</a><button class="btn" onclick="closeModal()">Close</button>`,
   });
 }
@@ -1378,13 +1380,13 @@ async function showBatches() {
 }
 function batchCard(b) {
   const st = b.sets, tgt = b.target_sets, left = b.leftovers || {};
-  const pct = tgt ? Math.min(100, Math.round(100 * st.shipped / tgt)) : 0;
+  const pct = tgt ? Math.min(100, Math.round(100 * st.finished / tgt)) : 0;
   return `<div class="card bt-card ${b.current ? 'cur' : ''} ${b.status === 'Closed' ? 'closed' : ''}"><div class="card-b">
     <div class="bt-h"><div class="grow"><b class="bt-name">${esc(b.name)}</b><div class="small muted">${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due)].filter(Boolean).join(' · ') || 'No customer or delivery date'}</div></div>${batchPill(b)}</div>
-    <div class="bt-stats"><div><b>${st.created}${tgt ? `<small> / ${tgt}</small>` : ''}</b><span>Sets</span></div><div><b>${st.shipped}</b><span>Shipped</span></div><div><b>${b.units}</b><span>Units</span></div></div>
-    ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.shipped} of ${tgt} planned sets shipped</div>` : ''}
+    <div class="bt-stats"><div><b>${st.created}${tgt ? `<small> / ${tgt}</small>` : ''}</b><span>Sets</span></div><div><b>${st.finished}</b><span>Finished</span></div><div><b>${b.units}</b><span>Units</span></div></div>
+    ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.finished} of ${tgt} planned sets finished</div>` : ''}
     <div class="small muted bt-dates">Started ${fmtT(b.created_at)}${b.closed_at ? ` · closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}` : ''}</div>
-    ${b.status === 'Open' && (left.sets || left.units) ? `<div class="small bt-left">${left.sets} set${left.sets === 1 ? '' : 's'} still packing · ${left.units} unit${left.units === 1 ? '' : 's'} not shipped yet</div>` : ''}
+    ${b.status === 'Open' && (left.sets || left.units) ? `<div class="small bt-left">${left.sets} set${left.sets === 1 ? '' : 's'} not finished · ${left.units} unit${left.units === 1 ? '' : 's'} not in a finished set</div>` : ''}
     ${(t => Object.keys(t).length ? `<div class="small muted">Target: ${Object.entries(t).map(([c, n]) => `${n} ${esc(prodName(c))}`).join(' · ')}</div>` : '')((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })())}
     ${b.remark ? `<div class="small bt-rmk">${esc(b.remark)}</div>` : ''}
     <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a>
@@ -1412,7 +1414,7 @@ function batchForm(b) { // b = null: start a new batch
         <div class="small muted">Shown on the Summary page as “N more needed”.</div></div>
       ${askClose ? `<div class="bt-close">
         <label class="chk"><input type="checkbox" id="btClose" checked><span>Close <b>${esc(cur.name)}</b> now. It becomes read-only, but everything in it can still be viewed.</span></label>
-        ${left.sets || left.units ? `<label class="chk" id="btMoveL"><input type="checkbox" id="btMove" checked><span>Move what is unfinished in ${esc(cur.name)} into the new batch: <b>${left.sets}</b> set${left.sets === 1 ? '' : 's'} still packing and <b>${left.units}</b> unit${left.units === 1 ? '' : 's'} not shipped.</span></label>` : ''}</div>` : ''}`,
+        ${left.sets || left.units ? `<label class="chk" id="btMoveL"><input type="checkbox" id="btMove" checked><span>Move what is unfinished in ${esc(cur.name)} into the new batch: <b>${left.sets}</b> set${left.sets === 1 ? '' : 's'} not finished and <b>${left.units}</b> unit${left.units === 1 ? '' : 's'} not in a finished set. Finished sets stay in ${esc(cur.name)}.</span></label>` : ''}</div>` : ''}`,
     foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="btSave">${b ? 'Save' : 'Start batch'}</button>`,
   });
   const c = $('#btClose', m), ml = $('#btMoveL', m);
@@ -1443,8 +1445,8 @@ async function showBatchReport(id) {
       <p>${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due), 'Started ' + fmtT(b.created_at), b.closed_at && 'Closed ' + fmtT(b.closed_at) + ' by ' + esc(b.closed_by)].filter(Boolean).join(' · ')}</p></div>
       <div class="sp"></div><button class="btn" data-act="viewBatch" data-id="${b.current ? '' : b.id}">${IC.layers}View this batch</button><a class="btn" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a><button class="btn hide-m" onclick="print()">Print</button></div>
     <div class="kpis bt-kpis">
-      ${kpi('Sets shipped', sc.shipped + (b.target_sets ? `<small> / ${b.target_sets}</small>` : ''), b.target_sets ? 'of the planned sets' : `${sc.created} sets made`)}
-      ${kpi('Sets made', sc.created, `${sc.finished} finished · ${sc.packing} still packing`)}
+      ${kpi('Sets finished', sc.finished + (b.target_sets ? `<small> / ${b.target_sets}</small>` : ''), b.target_sets ? 'of the planned sets' : `${sc.created} sets made`)}
+      ${kpi('Sets made', sc.created, `${sc.finished} finished · ${sc.packing} not finished`)}
       ${kpi('Units', P.reduce((a, p) => a + p.total, 0), P.map(p => `${p.total} ${esc(p.name)}`).join(' · ') || 'none')}
       ${kpi('Failures', fails, fails ? 'test results that failed (incl. retested)' : 'no test failed')}
     </div>
@@ -1457,10 +1459,10 @@ async function showBatchReport(id) {
           <span class="an-track"><i style="width:${Math.max(2, 100 * f.n / maxF)}%;background:${prod(f.product).color}"></i></span><span class="an-n">${f.n}</span></div>`).join('')}</div>
           <div class="small muted" style="margin-top:8px">Number of failed test results per process step.</div>` : '<div class="empty small">No failures in this batch 🎉</div>'}</div></div>
       <div class="card"><div class="card-h"><h3>Sets</h3></div><div class="tbl-wrap"><table class="t"><thead><tr><th>Set</th><th>Status</th><th>DO / invoice</th><th>Battery</th><th>Test file</th></tr></thead><tbody>
-        ${r.sets.map(x => `<tr data-go="#/shipping/${x.id}" data-act="goHref"><td><b>${esc(x.set_no)}</b></td><td>${pill(x.status === 'Shipped' ? 'Shipped' : 'In Progress').replace('In Progress', 'Packing')}</td><td>${esc(x.ship_ref || '')}${x.shipped_at ? `<div class="faint small">${fmtT(x.shipped_at)}</div>` : ''}</td>
+        ${r.sets.map(x => `<tr data-go="#/shipping/${x.id}" data-act="goHref"><td><b>${esc(x.set_no)}</b></td><td>${x.status === 'Shipped' ? pill('Shipped') : x.finished ? pill('Completed').replace(/Completed(?=<)/, 'Finished') : pill('In Progress').replace('In Progress', 'Packing')}</td><td>${esc(x.ship_ref || '')}${x.shipped_at ? `<div class="faint small">${fmtT(x.shipped_at)}</div>` : ''}</td>
           <td>${x.dis_at ? `${esc(x.dis_soc)}%` : '<span class="faint">not discharged</span>'}</td><td>${x.csv ? IC.check : '<span class="faint">none</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sets</td></tr>'}</tbody></table></div></div>
     </div>
-    ${b.status === 'Open' && (r.leftovers.sets || r.leftovers.units) ? `<div class="banner amber">${IC.alert}<span>Not finished yet: ${r.leftovers.sets} set(s) still packing, ${r.leftovers.units} unit(s) not shipped.</span></div>` : ''}`;
+    ${b.status === 'Open' && (r.leftovers.sets || r.leftovers.units) ? `<div class="banner amber">${IC.alert}<span>Not finished yet: ${r.leftovers.sets} set(s) not finished, ${r.leftovers.units} unit(s) not in a finished set.</span></div>` : ''}`;
 }
 
 // ------------------------------------------------------------------ sequences
@@ -1795,6 +1797,7 @@ const ACT = {
     await api('/api/sets/' + S.set.id, { method: 'DELETE', body: {} }); toast('Set deleted'); location.hash = '#/shipping';
   },
   goSets: () => { location.hash = '#/shipping'; },
+  listMore: () => { S.listLimit = (S.listLimit || 500) + 500; loadUnits(S.lastProduct); },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },
   pickBatch,
   queueIds: el => openQueue(el.dataset.title, el.dataset.ids.split(',').map(id => ({ id: +id }))),
@@ -1814,7 +1817,7 @@ const ACT = {
     const b = S.meta.batches.find(x => x.id === +el.dataset.id), cur = S.meta.batches.find(x => x.current), left = b.leftovers || {};
     if (!requireWorker()) return;
     const n = (left.sets || 0) + (left.units || 0);
-    if (!await ask({ title: `Close ${esc(b.name)}?`, message: `It becomes read-only, but everything in it can still be viewed.${n ? ` Its unfinished work (${left.sets} set(s) still packing, ${left.units} unit(s) not shipped) will be moved into ${esc(cur.name)}.` : ''}`, okText: 'Close batch' })) return;
+    if (!await ask({ title: `Close ${esc(b.name)}?`, message: `It becomes read-only, but everything in it can still be viewed.${n ? ` Its unfinished work (${left.sets} set(s) not finished, ${left.units} unit(s) not in a finished set) will be moved into ${esc(cur.name)}. Finished sets stay in ${esc(b.name)}.` : ''}`, okText: 'Close batch' })) return;
     await api(`/api/batches/${b.id}/close`, { method: 'POST', body: { move_leftovers: true } }); toast(`${b.name} closed`); await loadMeta(); showBatches();
   },
   reopenBatch: async el => {

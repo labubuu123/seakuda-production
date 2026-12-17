@@ -21,7 +21,7 @@ Forgot it? Close the app and run `python app.py --reset-password` in this folder
    - *Pass/Fail* steps → press **PASS** or **FAIL**
    - *Text* steps → enter or scan a value (e.g. battery serial fitted inside a UPS, firmware version)
 4. **Failed?** The unit turns red. Fix the problem and press **Retest**. The attempt count is kept, and first-pass yield is calculated from it.
-5. Units are shipped by packing them into a **set** (Sets page) and shipping the set with a DO/invoice number. A unit can also be **Scrapped**, with a reason.
+5. At the end, units are packed into a **set** (Sets page). A unit can also be **Scrapped**, with a reason.
 
 ## Burn In list
 A product with a step called "Burn In" (e.g. UPS, Battery) has a **Burn In list** at the top of its page. It starts empty: a unit goes on the list only when a worker **scans it** into the list's scan box (or presses "Start burn in" on the unit page). Press **Burn In done** on a row (or tick Burn In on the unit) and the unit leaves the list. The ✕ takes a unit off without recording Burn In (scanned by mistake).
@@ -59,8 +59,8 @@ At the end, one Battery + one UPS + one LCD + one Cradle are packed together and
 **BUB** (the backup battery that sits inside the UPS) is a record only: it has its own process steps and Excel sheet, but it is not part of sets.
 - Open **Sets** (left menu on a PC, or **More** on a phone) and press **New set**.
 - Fill each product slot by scanning or typing any serial number (Seakuda puts it in the right slot), by **Choose from list**, or on a phone with **Scan all** (scan the four QR codes one after another).
-- Any unit can be packed, whatever its progress, except **Failed**, scrapped or shipped ones. Each unit can be in only one set. Units that are not Completed show their status in the set.
-- When all four are in, press **Ship this set** and enter the DO / invoice number. All four units become *Shipped* and are locked.
+- Any unit can be packed, whatever its progress (except scrapped ones). A **Failed** unit can be packed too: it shows in red in the set until it passes a retest, or press **Replace** on it to put another unit of that product in its place. Each unit can be in only one set.
+- A set is **finished** when all four products are packed, every one of them has all its steps done, and the battery is discharged (see below). The set then shows **Ready to ship**.
 - The Excel file has a **Sets** sheet, one row per set with each product's serial number.
 
 ## Attaching files to a step
@@ -76,12 +76,12 @@ On a set's page, **Attach file** stores files for the whole set (normally the cy
 ## Batches (production runs)
 Each production run is a **batch** (e.g. "Batch 2 – 8 sets for ACME, delivery 31 Jan"). New units and new sets always go into the **current batch**; workers never choose. Summary, product lists, Sets and Failure analysis show one batch at a time - tap the batch name at the top to look at an older one. Searching a serial number looks in every batch.
 
-- **Start new batch** (Batches page): name, planned sets, customer, delivery date. It can close the old batch at the same time and move what is unfinished (sets still packing, units not shipped) into the new batch.
+- **Start new batch** (Batches page): name, planned sets, customer, delivery date. It can close the old batch at the same time and move what is unfinished (sets not finished, and units not in a finished set) into the new batch. Finished sets stay in the old batch.
 - A **closed** batch is read-only but everything stays viewable. **Reopen** it if something must be corrected.
-- Each batch has a **Report** (sets shipped, units, first-pass yield, where units failed) and its own **Excel** download. The main Excel file has a Batch column and a Batches sheet.
+- Each batch has a **Report** (sets finished, units, first-pass yield, where units failed) and its own **Excel** download. The main Excel file has a Batch column and a Batches sheet.
 - **Target units per product** (in Start / Edit batch, with a "Same for all" box): each product card on the Summary page then shows "N more needed" and "X of Y completed".
 - A unit left over in a closed batch: open it and press **Move to current batch**.
-- Tip: press **Ship** on finished sets (with the DO number) before closing a batch, otherwise they count as unfinished.
+- Closing a batch keeps its finished sets in it; everything else can be moved to the current batch.
 
 On the Sets page each packed product shows how far its own process steps are (Done / 5/8 steps / Failed). A set shows **Ready to ship** only when every product is packed, every step is done and the battery is discharged.
 

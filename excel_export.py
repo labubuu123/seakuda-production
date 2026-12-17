@@ -45,6 +45,13 @@ def _table(ws, header, data, widths):
         ws.auto_filter.ref = f"A1:{get_column_letter(len(header))}{len(data) + 1}"
 
 
+# A set is finished when one of every set product is packed, every one of them has all its steps done
+# and the battery was discharged for shipping (or the set was shipped). Use with the table alias "ss".
+SET_FINISHED = """(ss.status='Shipped' OR (COALESCE(ss.dis_at,'') <> '' AND
+    (SELECT COUNT(*) FROM units u JOIN products p ON p.code=u.product
+     WHERE u.set_id=ss.id AND p.in_set=1 AND u.status='Completed') >= (SELECT COUNT(*) FROM products WHERE in_set=1)))"""
+
+
 def _val(step, rec):
     if not rec or not rec["done"]:
         return None
@@ -168,11 +175,11 @@ def build(conn, path, ts, batch_id=None):
             n = lambda q: conn.execute(q, (b["id"],)).fetchone()[0]
             data.append((b["name"], b["status"], b["customer"], b["due"], b["target_sets"],
                          n("SELECT COUNT(*) FROM ship_sets WHERE batch_id=?"),
-                         n("SELECT COUNT(*) FROM ship_sets WHERE batch_id=? AND status='Shipped'"),
+                         n(f"SELECT COUNT(*) FROM ship_sets ss WHERE ss.batch_id=? AND {SET_FINISHED}"),
                          n("SELECT COUNT(*) FROM units WHERE batch_id=?"),
                          n("SELECT COUNT(*) FROM units WHERE batch_id=? AND status='Failed'"),
                          b["created_by"], b["created_at"], b["closed_by"], b["closed_at"], b["remark"]))
-        _table(sh, ["Batch", "Status", "Customer", "Delivery Date", "Planned Sets", "Sets", "Sets Shipped", "Units",
+        _table(sh, ["Batch", "Status", "Customer", "Delivery Date", "Planned Sets", "Sets", "Sets Finished", "Units",
                     "Units Failed Now", "Started By", "Started At", "Closed By", "Closed At", "Remark"], data,
                [16, 9, 18, 13, 12, 8, 12, 8, 14, 13, 19, 13, 19, 30])
 

@@ -31,6 +31,9 @@
   button.go[disabled]{opacity:.6}
   .err{min-height:22px;margin-top:10px;color:#dc2626;font-weight:600;font-size:14px}
   .foot{margin-top:6px;font-size:12px;color:#94a3b8;text-align:center}
+  .langs{display:flex;justify-content:center;gap:6px;margin-top:14px}
+  .langs button{border:1px solid #e5e9f0;background:#fff;border-radius:99px;padding:6px 12px;font:inherit;font-size:13px;color:#475569;cursor:pointer}
+  .langs button.on{border-color:#2f5cb8;color:#2f5cb8;background:#e9effb;font-weight:600}
 </style>
 </head>
 <body>
@@ -43,19 +46,30 @@
   <button class="go" id="go" type="submit">Log in</button>
   <div class="err" id="err"></div>
   <div class="foot">Ask your supervisor if you don't know the password.</div>
+  <div class="langs" id="langs"><button type="button" data-l="en">English</button><button type="button" data-l="zh">中文</button><button type="button" data-l="ms">Bahasa Melayu</button></div>
 </form>
+<script src="/static/i18n.js"></script>
 <script>
+// the language chosen on this phone (same as inside the app)
+const lang = localStorage.getItem('seakuda.lang') || 'en', words = ((window.I18N || {})[lang]) || {};
+const T = s => words[s] || s;
+document.querySelectorAll('#langs [data-l]').forEach(b => { b.classList.toggle('on', b.dataset.l === lang); b.onclick = () => { localStorage.setItem('seakuda.lang', b.dataset.l); location.reload(); }; });
+if (lang !== 'en') {
+  for (const el of document.querySelectorAll('.brand span, h1, p, label, .go, .foot')) el.textContent = T(el.textContent.trim());
+  document.getElementById('eye').title = T('Show / hide password');
+  document.title = 'Seakuda Production · ' + T('Log in');
+}
 const pw = document.getElementById('pw'), err = document.getElementById('err'), go = document.getElementById('go');
 document.getElementById('eye').onclick = () => { pw.type = pw.type === 'password' ? 'text' : 'password'; pw.focus(); };
 document.getElementById('f').onsubmit = async e => {
-  e.preventDefault(); err.textContent = ''; go.disabled = true; go.textContent = 'Checking…';
+  e.preventDefault(); err.textContent = ''; go.disabled = true; go.textContent = T('Checking…');
   try {
     const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw.value }) });
     const d = await r.json().catch(() => ({}));
     if (r.ok) { location.href = '/'; return; }
-    err.textContent = d.error || 'Could not log in.'; pw.select();
-  } catch (x) { err.textContent = 'Cannot reach the Seakuda program.'; }
-  go.disabled = false; go.textContent = 'Log in';
+    err.textContent = T(d.error || 'Could not log in.'); pw.select();
+  } catch (x) { err.textContent = T('Cannot reach the Seakuda program.'); }
+  go.disabled = false; go.textContent = T('Log in');
 };
 </script>
 </body>

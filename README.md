@@ -133,6 +133,12 @@ Run `powershell -ExecutionPolicy Bypass -File install-autostart.ps1` once: the a
 ## Failed units
 On the Summary page, click **Failed / on hold** (or *Failed* under a product, or the red *fail* tag on a process step). The first failed unit opens, and **Next ›** goes to the second, third and so on.
 
+## Language (English / 中文 / Bahasa Melayu)
+Each phone or PC picks its own language: **More → Language** on a phone, the globe button at the top on a PC, or the buttons under the login box. The choice is kept on that device only, so every worker can use the language they read best. Serial numbers, names, step names and anything typed by workers stay as they were written. The Excel file stays in English. The translated words are in `static/i18n.js`.
+
+## When the connection drops
+If a phone loses the connection, these are still saved on the phone: ticking, failing or adding a remark to a step, the Burn In list, the battery discharge check and stock in/out/count. An orange bar shows "No connection · N waiting to send", and the step shows "Waiting to send". When the connection is back, everything is sent by itself, in order, with the time it was really done. Sending twice never makes a double record. Pages the phone has already opened can still be viewed while offline. Things that need the server (attaching files, new units, photos) ask you to try again when back online. Tap the bar to see the waiting list or send now.
+
 ## Scanning with a phone camera
 On phones the big blue **Scan** button (bottom bar) opens the live camera. It also appears in *New units → Scan / type* and next to *Text* steps.
 - Hold the phone **about 20 cm away** and fit the **QR code** inside the square. The 1D barcode on the label is ignored.

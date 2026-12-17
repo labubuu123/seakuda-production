@@ -20,6 +20,96 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const num = v => (v === null || v === undefined || v === '') ? null : Number(v);
 const fmtN = v => v === null ? '' : (Math.round(v * 1000) / 1000).toString();
 
+// ------------------------------------------------------------------ language (English · 中文 · Bahasa Melayu)
+// The pages are written in English; what is shown is translated on the way to the screen (static/i18n.js holds the
+// words). Names, serial numbers and anything workers type are left as they are.
+const LANGS = [['en', 'English'], ['zh', '中文'], ['ms', 'Bahasa Melayu']];
+const LANG = { cur: localStorage.getItem('seakuda.lang') || 'en', exact: new Map(), pats: [], memo: new Map(), out: new Set() };
+(function langPrep() {
+  const d = (window.I18N || {})[LANG.cur];
+  if (!d) { LANG.cur = 'en'; return; }
+  for (const [k, v] of Object.entries(d)) {
+    if (!v) continue;
+    if (!/\{\d+\}/.test(k)) { LANG.exact.set(k, v); continue; }
+    const names = [], parts = k.split(/(\{\d+\})/);
+    // a value stuck to the end of a word ("unit{2}") is only an English plural "s"
+    const re = new RegExp('^' + parts.map((p, i) => /^\{\d+\}$/.test(p) ? (names.push(+p.slice(1, -1)), /[A-Za-z]$/.test(parts[i - 1] || '') ? '(s?)' : '([\\s\\S]*?)') : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('') + '$');
+    LANG.pats.push({ re, names, v, lit: k.replace(/\{\d+\}/g, '').replace(/[^A-Za-z]/g, '').length });
+  }
+  LANG.pats.sort((a, b) => b.lit - a.lit);
+  document.documentElement.lang = LANG.cur === 'zh' ? 'zh-CN' : LANG.cur;
+})();
+const LOCALE = { zh: 'zh-CN', ms: 'ms-MY' }[LANG.cur] || [];
+function trCore(t, deep = 0) {
+  let v = LANG.exact.get(t);
+  if (v !== undefined) return v;
+  // separators around the words (" · ", ". " …): translate the words, keep the rest
+  const sp = t.match(/^([·•|,.:(\s←]*)(.*?)([·•|,:)…?!.\s]*)$/);
+  if (sp && sp[2] && sp[2] !== t) { const w = LANG.exact.get(sp[2]) ?? LANG.exact.get(sp[2] + sp[3].trim()); if (w !== undefined) return sp[1] + w + (LANG.exact.has(sp[2]) ? sp[3] : ''); }
+  const lc = t.match(/^(.+?)(:\s*[\d.,%]+)$/); // "In Progress: 3"
+  if (lc && LANG.exact.has(lc[1])) return LANG.exact.get(lc[1]) + lc[2];
+  for (const p of LANG.pats) {
+    const m = t.match(p.re);
+    if (!m) continue;
+    // a short pattern ("Batch {1}") only takes values that look like values (numbers, codes, a name), not English words
+    if (p.lit < 8 && m.slice(1).some(x => x !== 's' && /(^|\s)[a-z]/.test(x.trim()))) continue;
+    return p.v.replace(/\{(\d+)\}/g, (_, n) => {
+      const i = p.names.indexOf(+n); if (i < 0) return '';
+      const x = m[i + 1];
+      if (x === 's') return '';
+      if (deep < 1 && /[A-Za-z]{2}/.test(x)) { const y = trCore(x.trim(), deep + 1); if (y !== undefined) return x.match(/^\s*/)[0] + y + x.match(/\s*$/)[0]; }
+      return x;
+    });
+  }
+  return undefined;
+}
+function tr(s) {
+  if (LANG.cur === 'en' || !s || !/[A-Za-z]/.test(s)) return s;
+  const t = s.replace(/\s+/g, ' ').trim();
+  if (LANG.out.has(t)) return s; // already translated - never translate twice
+  let v = LANG.memo.get(t);
+  if (v === undefined) { v = trCore(t); v = v === undefined ? null : v; if (LANG.memo.size > 5000) LANG.memo.clear(); LANG.memo.set(t, v); }
+  if (v === null) return s;
+  LANG.out.add(v.replace(/\s+/g, ' ').trim());
+  return s.match(/^\s*/)[0] + v + s.match(/\s*$/)[0];
+}
+const TR_ATTR = ['placeholder', 'title', 'aria-label', 'alt'];
+const TR_SKIP = 'script,style,textarea,input,select option[data-notr],[data-notr],.mono,.ser,.sn,.lang-pick';
+function trTree(root) {
+  if (LANG.cur === 'en' || !root) return;
+  if (root.nodeType === 3) { const p = root.parentElement; if (p && !p.closest(TR_SKIP)) { const v = tr(root.nodeValue); if (v !== root.nodeValue) root.nodeValue = v; } return; }
+  if (root.nodeType !== 1 || root.closest(TR_SKIP)) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement && !n.parentElement.closest(TR_SKIP) ? 1 : 2 });
+  const list = []; while (w.nextNode()) list.push(w.currentNode);
+  for (const n of list) { const v = tr(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; }
+  for (const el of [root, ...root.querySelectorAll('[placeholder],[title],[aria-label],[alt]')]) {
+    if (el.closest('[data-notr],.lang-pick')) continue;
+    for (const a of TR_ATTR) { const x = el.getAttribute(a); if (x) { const v = tr(x); if (v !== x) el.setAttribute(a, v); } }
+  }
+}
+if (LANG.cur !== 'en') {
+  new MutationObserver(ms => {
+    for (const m of ms) {
+      if (m.type === 'attributes') { const x = m.target.getAttribute(m.attributeName); const v = x && tr(x); if (v && v !== x) m.target.setAttribute(m.attributeName, v); }
+      else if (m.type === 'characterData') trTree(m.target);
+      else m.addedNodes.forEach(trTree);
+    }
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: TR_ATTR });
+  document.addEventListener('DOMContentLoaded', () => trTree(document.body));
+  if (document.body) trTree(document.body);
+}
+function pickLang() {
+  modal({
+    title: 'Language', sub: 'Language / 语言 / Bahasa',
+    body: `<div class="lang-pick">${LANGS.map(([c, n]) => `<button class="lp ${LANG.cur === c ? 'on' : ''}" data-l="${c}"><b>${n}</b>${LANG.cur === c ? '<span>✓</span>' : ''}</button>`).join('')}</div>`,
+    foot: '<button class="btn" onclick="closeModal()">Close</button>',
+    onOpen: m => m.querySelectorAll('[data-l]').forEach(b => b.onclick = () => {
+      if (b.dataset.l === LANG.cur) return closeModal();
+      localStorage.setItem('seakuda.lang', b.dataset.l); location.reload();
+    }),
+  });
+}
+
 const STATUSES = ['New', 'In Progress', 'Failed', 'On Hold', 'Completed', 'Shipped', 'Scrapped'];
 const ST_COLOR = { 'New': '#94a3b8', 'In Progress': '#2563eb', 'Failed': '#dc2626', 'On Hold': '#d97706', 'Completed': '#059669', 'Shipped': '#0d9488', 'Scrapped': '#cbd5e1' };
 const PROD = {
@@ -37,7 +127,7 @@ const viewBatchId = () => S.batch || curBatchId();
 const viewBatch = () => (S.meta?.batches || []).find(b => b.id === viewBatchId()) || {};
 const bq = () => 'batch=' + (viewBatchId() || '');
 const isCurView = () => !S.batch || S.batch === curBatchId();
-const fmtD = d => d ? new Date(d + 'T00:00').toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const fmtD = d => d ? new Date(d + 'T00:00').toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 const batchPill = b => b.current ? '<span class="pill bt-cur">Current</span>' : b.status === 'Closed' ? '<span class="pill bt-closed">Closed</span>' : '<span class="pill bt-open">Open</span>';
 const KIND = {
   check: { label: 'Checkbox', desc: 'Tick when done' },
@@ -60,6 +150,7 @@ const IC = {
   edit: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   more: '<svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
   home: '<svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
+  globe: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>',
   logout: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
   x: '<svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   xl: '<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13l4 5M12 13l-4 5"/></svg>',
@@ -85,17 +176,174 @@ function once(fn) {
     try { return await fn.apply(this, a); } finally { busy = false; this && this.classList && this.classList.remove('busy'); }
   };
 }
+// ------------------------------------------------------------------ working without connection
+// The last data of every page is kept on the phone; when the connection drops, pages open from it.
+// Ticking / failing steps, burn in, discharge and stock moves are saved on the phone and sent, in order and with the
+// time they were really done, when the connection is back. Each change has its own id: sent twice = saved once.
+const OFF = { db: null, offline: false, n: 0, bad: 0, busy: false, warned: false };
+const QABLE = [/^\/api\/units\/\d+\/steps\/\d+$/, /^\/api\/burnin$/, /^\/api\/sets\/\d+\/discharge$/, /^\/api\/parts\/\d+\/stock$/];
+function idb() {
+  if (!OFF.db) OFF.db = new Promise((res, rej) => {
+    const r = indexedDB.open('seakuda', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('cache'); r.result.createObjectStore('queue', { keyPath: 'rid' }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  return OFF.db;
+}
+async function idbDo(store, mode, fn) {
+  const d = await idb();
+  return new Promise((res, rej) => { const t = d.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); });
+}
+const cacheSet = (k, v) => idbDo('cache', 'readwrite', st => st.put(v, k)).catch(() => { });
+const cacheGet = k => idbDo('cache', 'readonly', st => st.get(k)).catch(() => undefined);
+const qAll = () => idbDo('queue', 'readonly', st => st.getAll()).then(a => (a || []).sort((x, y) => x.seq - y.seq)).catch(() => []);
+const qPut = it => idbDo('queue', 'readwrite', st => st.put(it));
+const qDel = rid => idbDo('queue', 'readwrite', st => st.delete(rid));
+const pad2 = n => String(n).padStart(2, '0');
+const localNow = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+const newRid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+function fetchT(path, o, ms) { // a request that gives up after ms (a weak signal must not hang the page)
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  return fetch(path, { ...o, signal: ctl.signal }).finally(() => clearTimeout(t));
+}
 async function api(path, opts = {}) {
-  const o = { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json' } };
+  const method = opts.method || 'GET';
+  const o = { method, headers: { 'Content-Type': 'application/json' } };
   if (opts.body) o.body = JSON.stringify({ worker: S.worker, ...opts.body });
+  const qable = method === 'POST' && QABLE.some(r => r.test(path.split('?')[0]));
+  const rid = qable ? newRid() : '';
+  if (rid) o.headers['X-Req-Id'] = rid;
   let res;
-  try { res = await fetch(path, o); } catch (e) { toast('Cannot reach the Seakuda program. Is its window still running?', 'err'); throw e; }
+  try { res = await fetchT(path, o, method === 'GET' ? 15000 : 20000); }
+  catch (e) {
+    if (method === 'GET') { const c = await cacheGet(path); if (c !== undefined) { setOffline(true); return c; } }
+    if (qable) return queueChange(path, o, rid, opts.body || {});
+    setOffline(true);
+    if (!opts.quiet && !(method === 'GET' && OFF.warned)) toast(navigator.onLine === false ? 'No connection - this needs the network. Try again when the phone is back online.' : 'Cannot reach the Seakuda program. Is its window still running?', 'err');
+    if (method === 'GET') OFF.warned = true;
+    throw e;
+  }
+  setOffline(false);
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.login) { location.href = '/login'; throw new Error('login'); }
   if (!res.ok) { if (!opts.quiet) toast(data.error || 'Something went wrong', 'err'); const e = new Error(data.error); e.data = data; throw e; }
-  if (o.method !== 'GET') S.dirty = true;
+  if (method !== 'GET') S.dirty = true;
+  else if (path.startsWith('/api/')) cacheSet(path, data);
   return data;
 }
+async function queueChange(path, o, rid, body) {
+  const it = { rid, seq: Date.now(), path, method: o.method, body: o.body, at: localNow(), worker: S.worker, what: offlineWhat(path, body) };
+  await qPut(it);
+  setOffline(true); countQueue();
+  toast('No connection - saved on this phone. It is sent by itself when the connection is back.', 'ok');
+  return offlineAnswer(path, body);
+}
+function offlineWhat(path, b) { // a short description for the "waiting to send" list
+  const m = path.match(/^\/api\/units\/(\d+)\/steps\/(\d+)$/);
+  if (m) {
+    const u = S.unit && S.unit.unit.id === +m[1] ? S.unit : null, st = u && u.steps.find(x => x.step_id === +m[2]);
+    const act = b.done === false ? 'Un-tick' : b.fail ? 'FAIL' : b.skip ? 'N/A' : 'Done';
+    return `${u ? u.unit.serial : 'Unit ' + m[1]} · ${st ? st.name : 'step'} · ${act}${b.value ? ' ' + b.value : ''}`;
+  }
+  if (path === '/api/burnin') return `Burn in · ${b.serial || ''}`;
+  if (/discharge$/.test(path)) return `Discharge ${b.soc ?? ''}% · ${(S.set && S.set.set_no) || ''}`;
+  if (/stock$/.test(path)) return `Stock ${b.kind} ${b.qty} · ${(S.part && S.part.part && S.part.part.name) || ''}`;
+  return path;
+}
+async function offlineAnswer(path, b) { // what the page shows until the change is really saved
+  const m = path.match(/^\/api\/units\/(\d+)\/steps\/(\d+)$/);
+  if (m) {
+    const uid = +m[1], sid = +m[2];
+    let d = S.unit && S.unit.unit.id === uid ? S.unit : await cacheGet('/api/units/' + uid);
+    if (!d) return { unit: { id: uid, serial: '', status: '' }, steps: [], history: [], offline: true };
+    d = JSON.parse(JSON.stringify(d));
+    const st = d.steps.find(x => x.step_id === sid);
+    if (st) {
+      if (b.done === false) Object.assign(st, { done: 0, result: null, value: '', remark: '', done_by: null, done_at: null });
+      else {
+        const v = String(b.value || ''), lo = num(st.min), hi = num(st.max), x = parseFloat(v);
+        const res = b.fail ? 'FAIL' : b.skip ? 'N/A' : st.kind === 'passfail' ? (v || 'PASS') : st.kind === 'number' && v !== '' && (lo !== null || hi !== null) ? ((lo === null || x >= lo) && (hi === null || x <= hi) ? 'PASS' : 'FAIL') : null;
+        Object.assign(st, { done: 1, value: v, remark: b.remark || '', result: res, done_by: S.worker, done_at: localNow(), attempts: (st.attempts || 0) + 1 });
+      }
+      st.pending = true;
+    }
+    d.unit.done_count = d.steps.filter(x => x.applies && x.done && x.result !== 'FAIL').length;
+    if (st && st.result === 'FAIL') d.unit.status = 'Failed';
+    d.offline = true;
+    cacheSet('/api/units/' + uid, d);
+    return d;
+  }
+  if (/stock$/.test(path) && S.part && S.part.part) {
+    const d = JSON.parse(JSON.stringify(S.part)), q = +b.qty || 0;
+    d.part.qty = b.kind === 'in' ? d.part.qty + q : b.kind === 'out' ? d.part.qty - q : q;
+    d.offline = true; return d;
+  }
+  return { offline: true };
+}
+function setOffline(v) {
+  if (OFF.offline === v) return;
+  OFF.offline = v; if (!v) OFF.warned = false;
+  drawOffBar();
+  if (!v) flushQueue();
+}
+async function countQueue() {
+  const all = await qAll();
+  OFF.n = all.filter(x => !x.failed).length; OFF.bad = all.length - OFF.n;
+  drawOffBar();
+}
+function drawOffBar() {
+  let el = $('#offBar');
+  const show = OFF.offline || OFF.n || OFF.bad;
+  if (!show) { if (el) el.remove(); document.body.classList.remove('has-off'); return; }
+  if (!el) { el = document.createElement('button'); el.id = 'offBar'; el.className = 'off-bar'; el.onclick = showQueue; document.body.appendChild(el); }
+  document.body.classList.add('has-off');
+  el.classList.toggle('on', !OFF.offline); el.classList.toggle('bad', !!OFF.bad);
+  el.innerHTML = `<i></i><span>${OFF.offline ? 'No connection' : OFF.busy ? 'Sending saved changes…' : 'Back online'}</span>${OFF.n ? `<b>${OFF.n} waiting to send</b>` : ''}${OFF.bad ? `<b class="x">${OFF.bad} not saved</b>` : ''}`;
+}
+async function flushQueue() {
+  if (OFF.busy) return;
+  const all = (await qAll()).filter(x => !x.failed);
+  if (!all.length) return countQueue();
+  OFF.busy = true; drawOffBar();
+  let sent = 0;
+  try {
+    for (const it of all) {
+      let r;
+      try { r = await fetchT(it.path, { method: it.method, headers: { 'Content-Type': 'application/json', 'X-Req-Id': it.rid, 'X-Offline-At': it.at }, body: it.body }, 20000); }
+      catch (e) { OFF.offline = true; break; }
+      OFF.offline = false;
+      if (r.status === 401) break;
+      if (r.ok) { await qDel(it.rid); sent++; continue; }
+      const d = await r.json().catch(() => ({}));
+      it.failed = d.error || ('Error ' + r.status); await qPut(it); // refused (e.g. someone else changed it): kept for the worker to see
+    }
+  } finally {
+    OFF.busy = false; await countQueue();
+    if (sent) {
+      toast(`${sent} saved change${sent > 1 ? 's' : ''} sent`, 'ok');
+      if (OFF.bad) toast(`${OFF.bad} change${OFF.bad > 1 ? 's' : ''} could not be saved - tap the bar at the top to see`, 'err');
+      if (S.unitId) openUnit(S.unitId, true).catch(() => { }); else refreshPage().catch(() => { });
+    }
+  }
+}
+async function showQueue() {
+  const all = await qAll();
+  modal({
+    title: OFF.offline ? 'No connection' : 'Saved changes', sub: OFF.offline ? 'Changes made now are kept on this phone and sent by themselves when the connection is back.' : '',
+    body: all.length ? `<div class="oq">${all.map(it => `<div class="oq-i ${it.failed ? 'bad' : ''}"><span class="grow"><b>${esc(it.what)}</b><small>${esc(it.worker || '')} · ${esc(it.at)}${it.failed ? `<em>${esc(it.failed)}</em>` : ''}</small></span>${it.failed ? `<button class="btn sm" data-rid="${esc(it.rid)}">Remove</button>` : '<span class="oq-w">Waiting</span>'}</div>`).join('')}</div>`
+      : '<div class="empty small">Nothing is waiting to be sent.</div>',
+    foot: `${all.some(x => !x.failed) && !OFF.offline ? '<button class="btn pri" id="oqSend">Send now</button>' : ''}<button class="btn" onclick="closeModal()">Close</button>`,
+    onOpen: m => {
+      m.querySelectorAll('[data-rid]').forEach(b => b.onclick = async () => { await qDel(b.dataset.rid); await countQueue(); closeModal(); showQueue(); });
+      const sn = $('#oqSend', m); if (sn) sn.onclick = async () => { closeModal(); await flushQueue(); };
+    },
+  });
+}
+window.addEventListener('online', () => flushQueue());
+setInterval(() => { if (OFF.offline || OFF.n) fetchT('/api/meta', {}, 8000).then(r => { if (r.ok || r.status === 401) setOffline(false); }).catch(() => setOffline(true)); }, 15000);
+countQueue();
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => { });
+
 function toast(msg, kind = 'ok') {
   const el = document.createElement('div');
   el.className = 'toast ' + kind; el.textContent = msg;
@@ -183,6 +431,7 @@ function moreMenu() {
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
       ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
       ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
+      ${row('pickLang', IC.globe, 'Language', (LANGS.find(l => l[0] === LANG.cur) || LANGS[0])[1] + ' · English / 中文 / Melayu')}
       ${row('logout', IC.logout, 'Log out this device')}
     </div>`,
   });
@@ -200,7 +449,7 @@ function renderExcel(st) {
 }
 function tick() {
   const d = new Date();
-  $('#clock').innerHTML = `<b>${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b>${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}`;
+  $('#clock').innerHTML = `<b>${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</b>${d.toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}`;
 }
 function pickWorker() {
   const ws = (S.meta?.workers || []).filter(w => w.active);
@@ -256,7 +505,7 @@ async function showDashboard() {
   const wip = sum(p => c(p, 'New') + c(p, 'In Progress'));
   const kpi = (lab, n, sub, icon, col, bg, act = '') => `<div class="card kpi ${act ? 'click' : ''}" ${act}><div class="kic" style="background:${bg};color:${col}">${icon}</div><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `${batchBar()}
-    <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
+    <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
       <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
     ${lowStockAlert(S.summary.parts_low)}
     <div class="kpis">
@@ -645,7 +894,7 @@ function stepCard(s, i, u, locked) {
   if (s.done && !editing) {
     const shown = s.result === 'N/A' || (s.kind === 'check' && s.result === 'FAIL') ? '' : s.kind === 'check' ? '<span style="color:var(--green)">Done</span>' : s.kind === 'passfail' ? '' : `${esc(s.value)}${s.unit ? ' <span class="muted" style="font-weight:500">' + esc(s.unit) + '</span>' : ''}`;
     out += `<div class="step-done">${shown ? `<span class="val">${shown}</span>` : ''}${s.result ? `<span class="res ${s.result === 'N/A' ? 'NA' : s.result}">${s.result}</span>` : ''}
-      ${s.attempts > 1 ? `<span class="att">Attempt ${s.attempts}</span>` : ''}
+      ${s.attempts > 1 ? `<span class="att">Attempt ${s.attempts}</span>` : ''}${s.pending ? '<span class="pend">Waiting to send</span>' : ''}
       <span class="by">by <b>${esc(s.done_by)}</b> · ${fmtT(s.done_at)}${s.remark ? ' · “' + esc(s.remark) + '”' : ''}</span><span class="sp"></span>
       ${locked ? '' : `<span class="sd-btns"><button class="btn sm ${s.result === 'FAIL' ? 'pri' : ''}" data-act="retest" data-id="${s.step_id}">${s.result === 'FAIL' ? 'Retest' : 'Redo'}</button>
       <button class="btn sm ghost sd-undo" data-act="undoStep" data-id="${s.step_id}" title="Un-tick this step" aria-label="Un-tick this step">${IC.undo}</button></span>`}</div>`;
@@ -1055,7 +1304,7 @@ async function showShipping() {
   view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
       <div class="sp"></div>${canAdd ? `<button class="btn pri lg" data-act="newSet">${IC.plus}New set</button>` : ''}</div>
-    <div class="ss-tabs">${[['cards', 'Sets', sets.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length], ['soc', 'SOC Chart', sets.filter(x => (x.files || []).some(isCsv)).length]].map(([v, l, n]) => `<button class="${ssv === v ? 'on' : ''}" data-act="ssView" data-v="${v}"><span class="ss-tl">${l.replace('Battery d', '<span class="ph-hide">Battery d</span><span class="ph-only">D</span>')}</span><span class="c">${n}</span></button>`).join('')}</div>
+    <div class="ss-tabs">${[['cards', 'Sets', sets.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length], ['soc', 'SOC Chart', sets.filter(x => (x.files || []).some(isCsv)).length]].map(([v, l, n]) => `<button class="${ssv === v ? 'on' : ''}" data-act="ssView" data-v="${v}"><span class="ss-tl">${l === 'Battery discharge' ? '<span class="ph-hide">Battery discharge</span><span class="ph-only">Discharge</span>' : l}</span><span class="c">${n}</span></button>`).join('')}</div>
     ${ssv === 'soc' ? '<div id="socTab"></div>' : ssv === 'dis' ? dischargeList(sets) : `<div class="ss-top"><h3 class="sec-h">Packing <span class="c">${packing.length}</span>
         <span class="ss-sum"><b>${packing.filter(x => setStateOf(x, nP)[0] === 'ok').length}</b> ready to ship · <b>${packing.filter(x => setStateOf(x, nP)[0] !== 'ok').length}</b> not ready yet</span></h3>
       ${sets.length ? `<div class="search ss-find">${IC.search}<input class="inp" id="ssQ" aria-label="Find a set" placeholder="Find a set by any serial number or name…" autocomplete="off"></div>` : ''}</div>
@@ -1273,7 +1522,7 @@ function drawSoc(m, series, marks, xMode, view, opt = {}) {
   const x0 = opt.x0 ?? (lo === Infinity ? 0 : lo), x1 = Math.max(opt.x1 ?? -Infinity, hi, x0 + 60);
   const X = v => L + (v - x0) / (x1 - x0) * pw, Y = v => T + (1 - v / 100) * ph;
   const fmtX = v => {
-    if (xMode === 'clock') { const t = new Date(v * 1000); return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (x1 - x0 > 86400 ? ' ' + t.toLocaleDateString([], { day: 'numeric', month: 'short' }) : ''); }
+    if (xMode === 'clock') { const t = new Date(v * 1000); return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (x1 - x0 > 86400 ? ' ' + t.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' }) : ''); }
     const h = Math.floor(v / 3600), mm = Math.floor(v % 3600 / 60); return `${h}h${String(mm).padStart(2, '0')}`;
   };
   const span = x1 - x0, stepT = [600, 1800, 3600, 7200, 10800, 21600, 43200, 86400].find(s => span / s <= 8) || 86400;
@@ -2060,7 +2309,7 @@ async function showLog() {
     if (my !== S.logSeq || !$('#logTable')) return; // a newer search is on its way, or the page was left
     let day = '';
     const dayName = d => d === today() ? 'Today' : (() => { const y = new Date(); y.setDate(y.getDate() - 1); return d === `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`; })() ? 'Yesterday'
-      : new Date(d + 'T00:00').toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+      : new Date(d + 'T00:00').toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
     const cards = rowsL.map(l => {
       const d = (l.ts || '').slice(0, 10), head = d !== day ? `<div class="lg-day">${esc(dayName(d))}</div>` : '';
       day = d;
@@ -2142,6 +2391,7 @@ const ACT = {
     await api('/api/password', { method: 'POST', body: { current: cur, new: a } });
     toast('Password changed. Other devices must log in again.'); showSettings();
   },
+  pickLang: () => pickLang(),
   logout: async () => {
     if (!await ask({ title: 'Log out this device?', message: 'You will need the company password to open Seakuda again here.', okText: 'Log out' })) return;
     await api('/api/logout', { method: 'POST' }); location.href = '/login';

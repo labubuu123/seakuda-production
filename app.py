@@ -19,7 +19,7 @@ import sqlite3
 import threading
 import time
 
-from flask import Flask, g, jsonify, redirect, request, send_file, send_from_directory, session
+from flask import Flask, Response, g, has_request_context, jsonify, redirect, request, send_file, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import excel_export
@@ -65,6 +65,9 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
 
 # ---------------------------------------------------------------- helpers
 def now():
+    # a change made on a phone while it had no connection is saved with the time it was really done
+    if has_request_context() and getattr(g, "when", None):
+        return g.when
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -150,6 +153,7 @@ CREATE TABLE IF NOT EXISTS records(
   done INTEGER DEFAULT 1, value TEXT DEFAULT '', result TEXT, remark TEXT DEFAULT '',
   attempts INTEGER DEFAULT 1, done_by TEXT, done_at TEXT,
   PRIMARY KEY(unit_id, step_id));
+CREATE TABLE IF NOT EXISTS offline_done(req_id TEXT PRIMARY KEY, at TEXT, answer TEXT);
 CREATE TABLE IF NOT EXISTS burnin(
   unit_id INTEGER PRIMARY KEY REFERENCES units(id), added_by TEXT, added_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS log(
@@ -640,7 +644,7 @@ def changed():
 # ---------------------------------------------------------------- company password
 # One shared password protects the whole app (needed once it is reachable from the internet).
 # Each device logs in once and stays logged in for 180 days. Changing the password logs everyone out.
-OPEN_PATHS = {"/login", "/api/login", "/static/logo-full.png", "/static/favicon.png"}
+OPEN_PATHS = {"/login", "/api/login", "/static/logo-full.png", "/static/favicon.png", "/static/i18n.js", "/sw.js"}
 _fails = {}  # ip -> (count, first_fail_time): slows down password guessing
 
 
@@ -671,6 +675,56 @@ def require_login():
     if request.path.startswith("/static/") and not request.path.endswith((".html", ".js")):
         return None  # css / images are harmless
     return redirect("/login")
+
+
+# ---- changes saved on a phone without connection, sent later (each has its own id: sent twice = done once)
+@app.before_request
+def offline_replay():
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    when = request.headers.get("X-Offline-At", "")
+    if when:
+        try:
+            t = dt.datetime.strptime(when, "%Y-%m-%d %H:%M:%S")
+            if dt.datetime.now() - dt.timedelta(days=7) <= t <= dt.datetime.now() + dt.timedelta(minutes=5):
+                g.when = when
+        except ValueError:
+            pass
+    rid = request.headers.get("X-Req-Id", "")[:64]
+    if rid:
+        r = db().execute("SELECT answer FROM offline_done WHERE req_id=?", (rid,)).fetchone()
+        if r:  # already done (the first try arrived, only its answer was lost): the same answer again
+            resp = Response(r["answer"] or "{}", mimetype="application/json")
+            resp.headers["X-Dup"] = "1"
+            return resp
+        g.rid = rid
+    return None
+
+
+@app.after_request
+def offline_remember(resp):
+    rid = getattr(g, "rid", None)
+    if rid and 200 <= resp.status_code < 300:
+        try:
+            body = resp.get_data(as_text=True) if resp.mimetype == "application/json" and not resp.direct_passthrough else "{}"
+            c = connect()
+            c.execute("INSERT OR IGNORE INTO offline_done(req_id, at, answer) VALUES(?,?,?)",
+                      (rid, dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), body if len(body) < 400000 else "{}"))
+            c.execute("DELETE FROM offline_done WHERE at < ?", ((dt.datetime.now() - dt.timedelta(days=30)).strftime("%Y-%m-%d"),))
+            c.commit()
+            c.close()
+        except Exception:
+            pass
+    return resp
+
+
+@app.get("/sw.js")
+def service_worker():
+    # the phone keeps a copy of the app, so it still opens when the connection drops
+    resp = send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript", max_age=0)
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
 
 
 # a closed batch is read-only: any change to its units, sets or their files is refused
@@ -779,7 +833,7 @@ def index():
     # version tags on app.js / style.css so phones always load the newest code after an update
     with open(os.path.join(app.static_folder, "index.html"), encoding="utf-8") as f:
         html = f.read()
-    for name in ("app.js", "style.css", "vendor/jsQR.js", "favicon.png", "logo-full.png"):
+    for name in ("app.js", "style.css", "i18n.js", "vendor/jsQR.js", "favicon.png", "logo-full.png"):
         v = int(os.path.getmtime(os.path.join(app.static_folder, name)))
         html = html.replace(f'/static/{name}"', f'/static/{name}?v={v}"')
     r = app.response_class(html, mimetype="text/html")

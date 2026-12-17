@@ -1594,3 +1594,27 @@ form.busy button{opacity:.6}
 }
 .ph-only{display:none}
 @media (max-width:700px){.ph-only{display:inline}}
+/* ---- working without connection: bar at the top, waiting list, "waiting to send" on a step */
+.off-bar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:90;display:inline-flex;align-items:center;gap:8px;
+  border:0;border-radius:99px;padding:8px 14px;background:#b45309;color:#fff;font:600 13px/1.2 inherit;font-family:inherit;box-shadow:0 6px 20px rgba(15,23,42,.25);cursor:pointer;max-width:calc(100vw - 24px);white-space:nowrap}
+.off-bar i{width:8px;height:8px;border-radius:50%;background:#fde68a;flex:none}
+.off-bar.on{background:var(--blue)}
+.off-bar.on i{background:#bfdbfe}
+.off-bar b{background:rgba(255,255,255,.2);border-radius:99px;padding:2px 8px;font-size:12px}
+.off-bar b.x{background:#dc2626}
+.oq{display:flex;flex-direction:column;gap:8px}
+.oq-i{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.oq-i b{display:block;font-size:13.5px;word-break:break-word}
+.oq-i small{color:var(--ink3);font-size:12px}
+.oq-i em{display:block;font-style:normal;color:var(--red);margin-top:3px}
+.oq-i.bad{border-color:#f5caca;background:var(--red-s)}
+.oq-w{font-size:12px;font-weight:600;color:#b45309;background:#fff7e8;border-radius:99px;padding:3px 10px;flex:none}
+.pend{font-size:11.5px;font-weight:600;color:#b45309;background:#fff7e8;border-radius:99px;padding:2px 9px}
+@media (max-width:700px){.off-bar{top:auto;bottom:calc(84px + env(safe-area-inset-bottom));font-size:12.5px}.step-done .pend{grid-column:1/4;justify-self:start}}
+/* ---- language */
+.lang-pick{display:flex;flex-direction:column;gap:8px}
+.lp{display:flex;align-items:center;justify-content:space-between;border:1px solid var(--line);background:#fff;border-radius:14px;padding:14px 16px;font:inherit;font-size:16px;cursor:pointer;text-align:left}
+.lp.on{border-color:var(--blue);background:var(--blue-s);color:var(--blue)}
+.lp span{font-weight:700}
+.lang-btn .lbl{font-weight:600}
+@media (max-width:700px){.lang-btn{display:none}}

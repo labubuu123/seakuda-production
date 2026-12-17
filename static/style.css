@@ -1259,3 +1259,7 @@ tr[data-act="goHref"]{cursor:pointer}
 .pick-i .pill.st-Failed svg{width:12px;height:12px;margin-right:3px;vertical-align:-2px}
 /* product list: more than 500 units */
 .list-more{display:flex;align-items:center;justify-content:center;gap:12px;padding:14px;border-top:1px solid var(--line2);color:var(--ink2);font-size:13.5px;flex-wrap:wrap}
+/* something is being saved: dim it, and a second tap does nothing */
+.busy{opacity:.6;cursor:progress}
+.btn.busy,button.busy,form.busy button{pointer-events:none}
+form.busy button{opacity:.6}

@@ -12,6 +12,7 @@ import datetime as dt
 import json
 import re
 import os
+import gzip
 import socket
 import sqlite3
 import threading
@@ -709,7 +710,7 @@ def index():
     # version tags on app.js / style.css so phones always load the newest code after an update
     with open(os.path.join(app.static_folder, "index.html"), encoding="utf-8") as f:
         html = f.read()
-    for name in ("app.js", "style.css", "vendor/jsQR.js"):
+    for name in ("app.js", "style.css", "vendor/jsQR.js", "favicon.png", "logo-full.png"):
         v = int(os.path.getmtime(os.path.join(app.static_folder, name)))
         html = html.replace(f'/static/{name}"', f'/static/{name}?v={v}"')
     r = app.response_class(html, mimetype="text/html")
@@ -719,10 +720,53 @@ def index():
 
 @app.after_request
 def no_stale_code(resp):
-    # pages and code: browsers must check for a newer version every time (cheap "not modified" answer if unchanged)
     p = request.path
-    if p == "/" or p == "/login" or p.endswith((".js", ".css", ".html")):
+    if p.startswith("/static/") and request.args.get("v") and resp.status_code in (200, 304):
+        # a versioned file (?v=...) never changes - a new version gets a new address - so phones keep it
+        # instead of asking the PC again on every page load
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif p == "/" or p == "/login" or p.endswith((".js", ".css", ".html")):
+        # pages and code: browsers must check for a newer version every time (cheap "not modified" answer if unchanged)
         resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+GZIP_TYPES = {"application/json", "text/html", "text/css", "application/javascript", "text/javascript", "text/plain",
+              "image/svg+xml"}
+_gz_static = {}  # (path, etag) -> compressed bytes of a code file
+
+
+@app.after_request
+def compress(resp):
+    """Text answers (data, pages, code) are sent gzip-compressed: 5-10 times smaller, which is what makes the
+    difference on phones over the internet. Files and pictures are sent as they are."""
+    try:
+        if (request.method != "GET" or resp.status_code != 200 or resp.headers.get("Content-Encoding")
+                or "gzip" not in request.headers.get("Accept-Encoding", "").lower() or resp.mimetype not in GZIP_TYPES):
+            return resp
+        static = request.path.startswith("/static/")
+        if resp.direct_passthrough:  # a file sent from disk: only our own code files are compressed
+            if not static:
+                return resp
+            resp.direct_passthrough = False
+        data = resp.get_data()
+        if len(data) < 1024:
+            return resp
+        etag = resp.get_etag()[0]
+        key = (request.path, etag) if static and etag else None
+        gz = _gz_static.get(key) if key else None
+        if gz is None:
+            gz = gzip.compress(data, 6)
+            if key:
+                _gz_static.clear() if len(_gz_static) > 50 else None
+                _gz_static[key] = gz
+        resp.set_data(gz)
+        resp.headers["Content-Encoding"] = "gzip"
+        resp.headers.add("Vary", "Accept-Encoding")
+        if etag:
+            resp.set_etag(etag, weak=True)  # same file, compressed: a weak tag still allows "not modified" answers
+    except Exception:
+        pass  # never break an answer because of compression
     return resp
 
 
@@ -895,7 +939,8 @@ def list_units():
     if request.args.get("product"):
         where.append("product=?"); args.append(request.args["product"])
     if request.args.get("status"):
-        where.append("status=?"); args.append(request.args["status"])
+        sts = [x for x in request.args["status"].split(",") if x]
+        where.append(f"status IN ({','.join('?' * len(sts))})"); args += sts
     if request.args.get("q"):
         q = f"%{request.args['q']}%"
         where.append("(serial LIKE ? OR remark LIKE ?)"); args += [q] * 2
@@ -919,7 +964,9 @@ def list_units():
                     (SELECT r.value FROM records r JOIN steps s ON s.id=r.step_id WHERE r.unit_id=units.id
                      AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_value"""
     fail_cols += ", (SELECT name FROM batches b WHERE b.id=units.batch_id) AS batch_name"
-    sql = f"SELECT *{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
+    cols = ("id, product, serial, status, done_count, total_count, next_step, fail_step, batch_id, created_by, "
+            "created_at, updated_by, updated_at") if request.args.get("view") == "list" else "*"  # list: only what it shows
+    sql = f"SELECT {cols}{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
     return jsonify(rows(c.execute(sql, args)))
 
 
@@ -1383,21 +1430,50 @@ def read_soc_csv(path, max_points=2000):
             "points": [[int((t - t0).total_seconds()), soc, m] for t, soc, m in keep]}
 
 
+def soc_points_wanted(default):
+    try:
+        return max(50, min(int(request.args.get("n") or default), 5000))
+    except ValueError:
+        return default
+
+
+def soc_view(f, n):
+    """One cycle test file for drawing: at most about n points, keeping the highest and lowest reading of
+    every slice (so a dip to 0% or a peak still shows), and the mode only where it changes."""
+    d = cycle_data(f)
+    pts = d["points"]
+    if len(pts) > n:
+        k, out = max(1, n // 2), [pts[0]]
+        for i in range(k):
+            b = pts[i * len(pts) // k:(i + 1) * len(pts) // k]
+            if b:
+                lo, hi = min(b, key=lambda p: p[1]), max(b, key=lambda p: p[1])
+                out += [lo, hi] if lo[0] < hi[0] else [hi, lo] if lo is not hi else [lo]
+        out.append(pts[-1])
+        pts = [p for i, p in enumerate(out) if i == 0 or p is not out[i - 1]]
+    modes, last = [], None
+    for p in d["points"]:
+        if len(p) > 2 and p[2] != last:
+            modes.append([p[0], p[2]])
+            last = p[2]
+    num = lambda v: int(v) if float(v).is_integer() else round(v, 2)
+    return {"id": f["id"], "name": f["name"], "start": d["start"], "end": d["end"], "readings": d["readings"],
+            "skipped": d["skipped"], "points": [[p[0], num(p[1])] for p in pts], "modes": modes}
+
+
 @app.get("/api/setfiles/<int:fid>/soc")
 def set_file_soc(fid):
-    f = set_file_row(db(), fid)
-    return jsonify({"id": f["id"], "name": f["name"], **cycle_data(f)})
+    return jsonify(soc_view(set_file_row(db(), fid), soc_points_wanted(1200)))
 
 
 @app.get("/api/setfiles/soc")
 def set_files_soc():
     """Several cycle test files' SOC in one request (Sets page, SOC Chart tab). A file that can't be read gives null."""
-    c, out = db(), []
+    c, out, n = db(), [], soc_points_wanted(400)
     ids = [int(x) for x in (request.args.get("ids") or "").split(",") if x.strip().isdigit()][:500]
     for fid in ids:
         try:
-            f = set_file_row(c, fid)
-            out.append({"id": f["id"], "name": f["name"], **cycle_data(f)})
+            out.append(soc_view(set_file_row(c, fid), n))
         except Exception:
             out.append(None)
     return jsonify(out)
@@ -1407,15 +1483,30 @@ def cycle_data(f):
     """Parsed cycle test CSV (SOC points + serials tested), cached next to the file."""
     path = os.path.join(FILES, f"set-{f['set_id']}", f["stored"])
     cache = path + ".soc.json"
-    if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(path):
+    cm = os.path.getmtime(cache) if os.path.exists(cache) else None
+    if cm is not None and cm >= os.path.getmtime(path):
+        hit = _cycle_mem.get(cache)
+        if hit and hit[0] == cm:
+            return hit[1]
         with open(cache, encoding="utf-8") as fh:
             d = json.load(fh)
         if d.get("v") == SOC_CACHE_VERSION:
+            remember_cycle(cache, cm, d)
             return d
     d = read_soc_csv(path)
     with open(cache, "w", encoding="utf-8") as fh:
         json.dump(d, fh)
+    remember_cycle(cache, os.path.getmtime(cache), d)
     return d
+
+
+_cycle_mem = {}  # .soc.json path -> (its time, parsed data): the last 120 test files read
+
+
+def remember_cycle(key, mtime, d):
+    if len(_cycle_mem) >= 120:
+        _cycle_mem.pop(next(iter(_cycle_mem)), None)
+    _cycle_mem[key] = (mtime, d)
 
 
 def warm_cycle_cache():

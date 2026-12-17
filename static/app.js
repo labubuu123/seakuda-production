@@ -74,6 +74,15 @@ const IC = {
   trend: '<svg class="ic" viewBox="0 0 24 24"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>',
 };
 
+// a Save button that works once at a time: a second press while saving is ignored
+function once(fn) {
+  let busy = false;
+  return async function (...a) {
+    if (busy) return;
+    busy = true; this && this.classList && this.classList.add('busy');
+    try { return await fn.apply(this, a); } finally { busy = false; this && this.classList && this.classList.remove('busy'); }
+  };
+}
 async function api(path, opts = {}) {
   const o = { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json' } };
   if (opts.body) o.body = JSON.stringify({ worker: S.worker, ...opts.body });
@@ -82,6 +91,7 @@ async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.login) { location.href = '/login'; throw new Error('login'); }
   if (!res.ok) { if (!opts.quiet) toast(data.error || 'Something went wrong', 'err'); const e = new Error(data.error); e.data = data; throw e; }
+  if (o.method !== 'GET') S.dirty = true;
   return data;
 }
 function toast(msg, kind = 'ok') {
@@ -208,7 +218,8 @@ async function loadMeta() {
 // ------------------------------------------------------------------ router
 async function route() {
   const [page, arg] = (location.hash.slice(2) || 'dashboard').split('/');
-  if (!S.summary && page !== 'dashboard') S.summary = await api('/api/summary?' + bq());
+  S.pageAt = Date.now(); S.dirty = false; // the page is drawn from fresh data
+  if (!S.summary && page !== 'dashboard' && page !== 'product') S.summary = await api('/api/summary?' + bq());
   renderNav();
   if (page === 'product') return showProduct(arg);
   if (page === 'sequences') return showSequences(arg);
@@ -333,7 +344,10 @@ async function showProduct(code) {
   const pc = prod(code);
   if (S.lastProduct !== code) S.listLimit = 500;
   S.lastProduct = code;
+  const pUnits = fetchUnits(code), pBurn = api('/api/burnin?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' }));
+  pUnits.catch(() => { }); pBurn.catch(() => { });
   S.summary = await api('/api/summary?' + bq()); // always fresh, so the status counts match the list
+  renderNav();
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
   view().innerHTML = `${batchBar()}
     ${prodSwitch(code)}
@@ -360,13 +374,12 @@ async function showProduct(code) {
   $('#listStep').onchange = e => { S.list.step = e.target.value; e.target.classList.toggle('on', !!S.list.step); loadUnits(code); };
   $('#listSort').onchange = e => { S.list.sort = e.target.value; loadUnits(code); };
   let tm; $('#listQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { S.list.q = e.target.value; loadUnits(code); }, 250); };
-  loadUnits(code);
-  if (burnStep(ps)) loadBurnIn(code, burnStep(ps));
+  await Promise.all([loadUnits(code, pUnits), burnStep(ps) && loadBurnIn(code, burnStep(ps), pBurn)]);
 }
 // Burn In list: units of this product now at the Burn In step; ticking Burn In takes them off the list
 const burnStep = ps => (ps.steps || []).find(s => s.name.trim().toLowerCase() === 'burn in');
-async function loadBurnIn(code, st) {
-  const units = await api('/api/burnin?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' }));
+async function loadBurnIn(code, st, pre) {
+  const units = await (pre || api('/api/burnin?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' })));
   const el = $('#biList'); if (!el) return;
   const typing = document.activeElement && document.activeElement.id === 'biScan';
   el.innerHTML = `<div class="bi-h"><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit below when it goes into burn in'}</span></div></div>
@@ -392,10 +405,13 @@ async function loadBurnIn(code, st) {
     if (typing) $('#biScan').focus();
   }
 }
-async function loadUnits(code) {
+function fetchUnits(code) {
   const limit = S.listLimit || 500;
-  const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '', batch: viewBatchId() || '', limit });
-  const units = await api('/api/units?' + qs);
+  const qs = new URLSearchParams({ product: code, status: S.list.status, q: S.list.q, sort: S.list.sort, step: S.list.step || '', batch: viewBatchId() || '', limit, view: 'list' });
+  return api('/api/units?' + qs).then(units => ({ units, limit }));
+}
+async function loadUnits(code, pre) {
+  const { units, limit } = await (pre || fetchUnits(code));
   const el = $('#unitTable'); if (!el) return;
   if (!units.length) {
     el.innerHTML = S.list.q ? `<div class="empty"><b>No unit matches “${esc(S.list.q)}”</b><p>The search looks in every batch.</p></div>`
@@ -467,7 +483,7 @@ function newUnits(code, presetSerial) {
   $('#npProd', m).onclick = e => { const b = e.target.closest('button'); if (b) { product = b.dataset.code; drawProd(); } };
   $('#npMode', m).onclick = e => { const b = e.target.closest('button'); if (b) { mode = b.dataset.m; drawIn(); } };
   $('#npChips', m).onclick = e => { const b = e.target.closest('button'); if (b) { serials.splice(+b.dataset.i, 1); drawChips(); } };
-  $('#npSave', m).onclick = async () => {
+  $('#npSave', m).onclick = once(async () => {
     const pending = $('#npScan', m); if (pending && pending.value.trim()) { addSerial(pending.value); pending.value = ''; }
     if (!serials.length) return toast('Add at least one serial number', 'err');
     const r = await api('/api/units', { method: 'POST', body: { product, serials, remark: $('#npRemark', m).value } });
@@ -475,7 +491,7 @@ function newUnits(code, presetSerial) {
     S.summary = null;
     if (location.hash !== '#/product/' + product) { S.keepDrawer = r.ids.length === 1; location.hash = '#/product/' + product; } else route();
     if (r.ids.length === 1) openUnit(r.ids[0]);
-  };
+  });
   drawProd(); drawIn(); drawChips();
 }
 
@@ -514,8 +530,17 @@ async function queueStep(d) {
 function closeDrawer() {
   S.queue = null;
   $('#drawerWrap').classList.remove('open'); S.unitId = null;
-  S.summary = null; route();
+  if (S.dirty || Date.now() - (S.pageAt || 0) > 30000) refreshPage(); // nothing changed: the page stays exactly as it was
   if (!isTouch()) setTimeout(() => $('#scanInput').focus(), 50);
+}
+// rebuild the current page with fresh data, staying at the same scroll position
+async function refreshPage() {
+  S.dirty = false;
+  const tw = $('#unitTable'), keep = [view().scrollTop, window.scrollY, tw ? tw.scrollTop : 0];
+  S.summary = null;
+  await route();
+  view().scrollTop = keep[0]; window.scrollTo(0, keep[1]);
+  const t2 = $('#unitTable'); if (t2) t2.scrollTop = keep[2];
 }
 function renderDrawer() {
   const { unit: u, steps, history, set: uset, batch: ub } = S.unit;
@@ -638,11 +663,14 @@ function bindStepForms() {
     };
     f.onsubmit = async e => {
       e.preventDefault();
-      if (!requireWorker()) return;
+      if (!requireWorker() || f.dataset.busy) return;
       const value = e.submitter?.dataset.v || f.querySelector('[name=value]')?.value || '';
       const remark = '';
       const sid = +f.dataset.id;
-      const d = await api(`/api/units/${S.unitId}/steps/${sid}`, { method: 'POST', body: { value, remark, done: true } });
+      f.dataset.busy = 1; f.classList.add('busy');
+      let d;
+      try { d = await api(`/api/units/${S.unitId}/steps/${sid}`, { method: 'POST', body: { value, remark, done: true } }); }
+      finally { delete f.dataset.busy; f.classList.remove('busy'); }
       S.editing.delete(sid); S.unit = d; renderDrawer();
       const st = d.steps.find(x => x.step_id === sid);
       toast(st.result === 'FAIL' ? `${st.name}: FAIL recorded` : `${st.name} saved`, st.result === 'FAIL' ? 'err' : 'ok');
@@ -659,10 +687,10 @@ async function editUnit() {
       <div class="full"><label class="f">Remark</label><input class="inp" id="euRemark" value="${esc(u.remark)}"></div></div>`,
     foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="euSave">Save changes</button>`,
   });
-  $('#euSave', m).onclick = async () => {
+  $('#euSave', m).onclick = once(async () => {
     await api('/api/units/' + u.id, { method: 'PATCH', body: { serial: $('#euSerial', m).value, remark: $('#euRemark', m).value } });
     closeModal(); toast('Unit updated'); openUnit(u.id);
-  };
+  });
 }
 async function setState(state) {
   if (!requireWorker()) return;
@@ -1157,7 +1185,7 @@ async function socChart(ids) {
     foot: `<button class="btn" onclick="closeModal()">Close</button>` });
   m.classList.add('xwide');
   let data;
-  try { data = await Promise.all(ids.map(id => api(`/api/setfiles/${id}/soc`))); }
+  try { data = await Promise.all(ids.map(id => socFile(id, 1200))); }
   catch (e) { closeModal(); return; }
   const ts = s => new Date(s.replace(' ', 'T')).getTime() / 1000;
   data.sort((a, b) => ts(a.start) - ts(b.start)); // files in the order they were tested
@@ -1205,8 +1233,9 @@ async function socChart(ids) {
 function drawSoc(m, series, marks, xMode, view, opt = {}) {
   const svg = m.querySelector('.soc-svg'), tip = m.querySelector('.soc-tip');
   const W = svg.viewBox.baseVal.width || 900, H = svg.viewBox.baseVal.height || 380, L = 44, R = 14, T = 18, B = 34, pw = W - L - R, ph = H - T - B;
-  const all = series.flatMap(s => s.pts.map(p => p.x));
-  const x0 = opt.x0 ?? Math.min(...all), x1 = Math.max(opt.x1 ?? -Infinity, ...all, x0 + 60);
+  let lo = Infinity, hi = -Infinity;
+  series.forEach(s => s.pts.forEach(p => { if (p.x < lo) lo = p.x; if (p.x > hi) hi = p.x; }));
+  const x0 = opt.x0 ?? (lo === Infinity ? 0 : lo), x1 = Math.max(opt.x1 ?? -Infinity, hi, x0 + 60);
   const X = v => L + (v - x0) / (x1 - x0) * pw, Y = v => T + (1 - v / 100) * ph;
   const fmtX = v => {
     if (xMode === 'clock') { const t = new Date(v * 1000); return t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (x1 - x0 > 86400 ? ' ' + t.toLocaleDateString([], { day: 'numeric', month: 'short' }) : ''); }
@@ -1250,6 +1279,24 @@ function drawSoc(m, series, marks, xMode, view, opt = {}) {
   const leave = () => { tip.hidden = true; cross.setAttribute('x1', -10); cross.setAttribute('x2', -10); dots.forEach(d => { d.setAttribute('cx', -10); d.setAttribute('cy', -10); }); };
   svg.onpointermove = move; svg.onpointerdown = move; svg.onpointerleave = leave;
 }
+// SOC readings of cycle test files, kept for this visit: a file never changes (a new upload is a new file).
+// n = about how many points per file (a chart cannot show more than its width anyway).
+S.socCache = {};
+function socModes(d) { // each reading gets its mode (sent only where it changes), for the hover box
+  let k = 0;
+  d.points.forEach(p => { while (k + 1 < d.modes.length && d.modes[k + 1][0] <= p[0]) k++; p[2] = d.modes.length ? d.modes[k][1] : ''; });
+  return d;
+}
+async function socFile(id, n) {
+  const key = id + ':' + n;
+  if (!S.socCache[key]) S.socCache[key] = socModes(await api(`/api/setfiles/${id}/soc?n=${n}`));
+  return S.socCache[key];
+}
+async function socFiles(ids, n) { // several files in one request; returns {id: data}
+  const need = ids.filter(id => !S.socCache[id + ':' + n]);
+  if (need.length) (await api(`/api/setfiles/soc?n=${n}&ids=` + need.join(','))).forEach((d, i) => { if (d) S.socCache[need[i] + ':' + n] = socModes(d); });
+  return Object.fromEntries(ids.filter(id => S.socCache[id + ':' + n]).map(id => [id, S.socCache[id + ':' + n]]));
+}
 // Sets page, "SOC Chart" tab: every set's cycle test on one chart, then one small chart per set
 async function socTab(sets) {
   const box = $('#socTab');
@@ -1258,9 +1305,7 @@ async function socTab(sets) {
   box.innerHTML = '<div class="loading-steps"><i></i><i></i><i></i></div>';
   const ts = t => new Date(t.replace(' ', 'T')).getTime() / 1000;
   // each set: its files joined end to end, time counted from the start of the set's first file
-  const ids = list.flatMap(set => set.files.filter(isCsv).map(f => f.id));
-  const got = {}; // one request for every file, so the server isn't flooded
-  (await api('/api/setfiles/soc?ids=' + ids.join(','))).forEach((d, i) => { if (d) got[ids[i]] = d; });
+  const got = await socFiles(list.flatMap(set => set.files.filter(isCsv).map(f => f.id)), 400);
   const data = list.map(set => {
     const files = set.files.filter(isCsv).map(f => got[f.id]).filter(Boolean);
     files.sort((a, b) => ts(a.start) - ts(b.start));
@@ -1420,7 +1465,7 @@ function batchForm(b) { // b = null: start a new batch
   const c = $('#btClose', m), ml = $('#btMoveL', m);
   $('#btAll', m).oninput = e => m.querySelectorAll('.bt-tgt').forEach(i => { i.value = e.target.value; });
   if (c && ml) c.onchange = () => { ml.hidden = !c.checked; };
-  $('#btSave', m).onclick = async () => {
+  $('#btSave', m).onclick = once(async () => {
     const d = { name: $('#btName', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value,
       targets: Object.fromEntries([...m.querySelectorAll('.bt-tgt')].map(i => [i.dataset.p, i.value])) };
     if (!d.name.trim()) return $('#btName', m).focus();
@@ -1431,7 +1476,7 @@ function batchForm(b) { // b = null: start a new batch
       toast(`${d.name.trim()} started. New units and sets go into it.`); S.batch = null;
     }
     closeModal(); S.summary = null; await loadMeta(); route();
-  };
+  });
   setTimeout(() => $('#btName', m).focus(), 50);
 }
 async function showBatchReport(id) {
@@ -1513,11 +1558,11 @@ function stepForm(id) {
   const draw = () => { $('#sfKind', m).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === kind)); $('#sfNum', m).style.display = kind === 'number' ? '' : 'none'; };
   $('#sfKind', m).onclick = e => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; draw(); } };
   draw(); $('#sfName', m).focus();
-  $('#sfSave', m).onclick = async () => {
+  $('#sfSave', m).onclick = once(async () => {
     const body = { product: S.seqProduct, name: $('#sfName', m).value, kind, unit: $('#sfUnit', m).value, min: $('#sfMin', m).value, max: $('#sfMax', m).value, instructions: $('#sfIns', m).value, parallel: $('#sfPar', m).checked };
     if (id) await api('/api/steps/' + id, { method: 'PATCH', body }); else await api('/api/steps', { method: 'POST', body });
     closeModal(); toast(id ? 'Step updated' : 'Step added'); S.summary = null; showSequences(S.seqProduct);
-  };
+  });
 }
 async function moveStep(id, d) {
   if (!requireWorker()) return;
@@ -1710,9 +1755,8 @@ const ACT = {
     }
     const codes = el.dataset.p ? [el.dataset.p] : (S.meta?.products || []).map(p => p.code);
     const states = el.dataset.s ? [el.dataset.s] : ['Failed', 'On Hold'];
-    let units = [];
-    for (const st of states) for (const code of codes)
-      units = units.concat(await api('/api/units?' + new URLSearchParams({ product: code, status: st, sort: 'updated', batch: viewBatchId() || '' })));
+    const all = await api('/api/units?' + new URLSearchParams({ ...(el.dataset.p ? { product: el.dataset.p } : {}), status: states.join(','), sort: 'updated', batch: viewBatchId() || '', limit: 5000 }));
+    let units = states.flatMap(st => codes.flatMap(code => all.filter(u => u.status === st && u.product === code)));
     if (el.dataset.step) units = units.filter(u => u.fail_step === el.dataset.step);
     const what = el.dataset.step ? `Failed at ${el.dataset.step}` : states.length > 1 ? 'Failed / on hold' : states[0];
     if (!units.length) return toast(el.dataset.step ? `No unit is failed at “${el.dataset.step}” now (the fails were retested).` : `No ${what.toLowerCase()} units now`);
@@ -1927,7 +1971,16 @@ const ACT = {
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
-  if (el && ACT[el.dataset.act]) { e.preventDefault(); ACT[el.dataset.act](el, e); }
+  if (el && ACT[el.dataset.act]) {
+    e.preventDefault();
+    if (el.dataset.busy) return; // still working on the last tap
+    const r = ACT[el.dataset.act](el, e);
+    if (r && r.then) {
+      el.dataset.busy = 1; el.classList.add('busy');
+      const done = () => { delete el.dataset.busy; el.classList.remove('busy'); };
+      r.then(done, err => { done(); console.error(err); });
+    }
+  }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'F2') { e.preventDefault(); $('#scanInput').focus(); }

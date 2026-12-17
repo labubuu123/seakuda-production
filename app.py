@@ -183,11 +183,14 @@ CREATE TABLE IF NOT EXISTS parts(
 CREATE UNIQUE INDEX IF NOT EXISTS ux_part_no ON parts(part_no) WHERE active=1 AND part_no<>'';
 CREATE TABLE IF NOT EXISTS part_photos(
   id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL, name TEXT, stored TEXT NOT NULL, size INTEGER, mime TEXT,
-  uploaded_by TEXT, uploaded_at TEXT);
+  uploaded_by TEXT, uploaded_at TEXT, ref INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS part_moves(
   id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL, delta REAL NOT NULL, qty_after REAL NOT NULL, reason TEXT DEFAULT '',
   worker TEXT, at TEXT);
 CREATE INDEX IF NOT EXISTS ix_part_moves ON part_moves(part_id, id);
+CREATE TABLE IF NOT EXISTS bom(product TEXT NOT NULL, part_id INTEGER NOT NULL, qty REAL NOT NULL, PRIMARY KEY(product, part_id));
+CREATE TABLE IF NOT EXISTS bom_groups(
+  code TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, active INTEGER DEFAULT 1, created_by TEXT, created_at TEXT);
 """
 
 
@@ -209,6 +212,12 @@ def init_db():
         c.execute("ALTER TABLE products ADD COLUMN in_set INTEGER DEFAULT 1")
     if "parallel" not in cols("steps"):  # step runs at the same time as the one above
         c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    if "bom_step" not in cols("products"):  # parts list: take the parts out of stock when this step is done (or never)
+        c.execute("ALTER TABLE products ADD COLUMN bom_step INTEGER")
+    if "unit_id" not in cols("part_moves"):  # a stock move made for one unit (parts taken for it, or given back)
+        c.execute("ALTER TABLE part_moves ADD COLUMN unit_id INTEGER")
+    if "ref" not in cols("part_photos"):  # 1 = a picture kept only to help Find by photo (not shown with the part)
+        c.execute("ALTER TABLE part_photos ADD COLUMN ref INTEGER DEFAULT 0")
     if "targets" not in cols("batches"):  # units to make per product: {"UPS": 10}
         c.execute("ALTER TABLE batches ADD COLUMN targets TEXT DEFAULT ''")
     set_cols = cols("ship_sets")
@@ -906,6 +915,8 @@ def summary():
             "completed_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND completed_at LIKE ? {ub}",
                                          (code, t + "%", *ua)).fetchone()[0],
             "first_pass_yield": round(100 * fp / completed_ever, 1) if completed_ever else None,
+            "parts": (lambda b: {"can_build": b["can_build"], "limited_by": b["limited_by"][:2], "lines": len(b["lines"])}
+                      if b["lines"] else None)(bom_info(c, code)),
             "steps": steps,
         })
     recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
@@ -1048,6 +1059,9 @@ def lookup():
         if ss:
             return jsonify({"set_id": ss["id"], "set_no": ss["set_no"]})
         pt = c.execute("SELECT id FROM parts WHERE part_no=? AND active=1 AND part_no<>''", (s,)).fetchone()
+        m = re.fullmatch(r"SKP-(\d+)", s, re.I)
+        if not pt and m:  # the label of a part without a part number
+            pt = c.execute("SELECT id FROM parts WHERE id=? AND active=1", (int(m.group(1)),)).fetchone()
         if pt:  # not a unit or set: the part number of something in the store
             return jsonify({"part_id": pt["id"]})
     if u and request.args.get("detail"):  # whole unit in one go (saves round trips on slow phone connections)
@@ -1178,6 +1192,7 @@ def record_step(uid, sid):
             u["product"], u["serial"])
     if d.get("done", True) and is_burn_step(s):  # Burn In recorded (done, fail or N/A): off the Burn In list
         c.execute("DELETE FROM burnin WHERE unit_id=?", (uid,))
+    bom_sync(c, w, u, s)
     c.execute("UPDATE units SET updated_at=?, updated_by=? WHERE id=?", (now(), w, uid))
     refresh_unit(c, uid)
     changed()
@@ -2223,13 +2238,13 @@ def part_label(p):
     return f"{p['part_no']} {p['name']}".strip() if p["part_no"] else p["name"]
 
 
-def part_move(c, w, p, delta, reason, action):
+def part_move(c, w, p, delta, reason, action, unit_id=None, allow_negative=False):
     new = round((p["qty"] or 0) + delta, 3)
-    if new < 0:
+    if new < 0 and not allow_negative:
         raise ApiError(f"Only {num_out(p['qty'])} {p['unit']} in stock - cannot take out {num_out(-delta)}.")
     c.execute("UPDATE parts SET qty=?, updated_by=?, updated_at=? WHERE id=?", (new, w, now(), p["id"]))
-    c.execute("INSERT INTO part_moves(part_id, delta, qty_after, reason, worker, at) VALUES(?,?,?,?,?,?)",
-              (p["id"], delta, new, reason, w, now()))
+    c.execute("INSERT INTO part_moves(part_id, delta, qty_after, reason, worker, at, unit_id) VALUES(?,?,?,?,?,?,?)",
+              (p["id"], delta, new, reason, w, now(), unit_id))
     sign = "+" if delta >= 0 else ""
     log(c, w, action, f"{part_label(p)}: {sign}{num_out(delta)} {p['unit']} -> {num_out(new)}" + (f" ({reason})" if reason else ""))
     return new
@@ -2250,7 +2265,7 @@ def list_parts():
     if request.args.get("low"):
         where.append("min_qty IS NOT NULL AND qty<=min_qty")
     order = PART_SORTS.get(request.args.get("sort"), PART_SORTS["name"])
-    photos = {r[0]: r[1] for r in c.execute("SELECT part_id, MIN(id) FROM part_photos GROUP BY part_id")}
+    photos = {r[0]: r[1] for r in c.execute("SELECT part_id, MIN(id) FROM part_photos WHERE ref=0 GROUP BY part_id")}
     parts = [part_row(r, photos.get(r["id"])) for r in
              c.execute(f"SELECT * FROM parts WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 5000", args)]
     facet = lambda k: [r[0] for r in c.execute(f"SELECT DISTINCT {k} FROM parts WHERE active=1 AND {k}<>'' ORDER BY {k} COLLATE NOCASE")]
@@ -2264,11 +2279,18 @@ def list_parts():
 
 def part_payload(c, pid):
     p = get_part(c, pid)
-    photos = rows(c.execute("SELECT id, name, size, uploaded_by, uploaded_at FROM part_photos WHERE part_id=? ORDER BY id", (pid,)))
+    photos = rows(c.execute("SELECT id, name, size, uploaded_by, uploaded_at FROM part_photos WHERE part_id=? AND ref=0 ORDER BY id", (pid,)))
     moves = rows(c.execute("SELECT * FROM part_moves WHERE part_id=? ORDER BY id DESC LIMIT 200", (pid,)))
     for m in moves:
         m["delta"], m["qty_after"] = num_out(m["delta"]), num_out(m["qty_after"])
-    return {"part": part_row(p, photos[0]["id"] if photos else None), "photos": photos, "moves": moves}
+    learned = c.execute("SELECT COUNT(*) FROM part_photos WHERE part_id=? AND ref=1", (pid,)).fetchone()[0]
+    used = rows(c.execute("""SELECT b.product, COALESCE(pr.name, g.name) AS name, b.qty FROM bom b
+                             LEFT JOIN products pr ON pr.code=b.product LEFT JOIN bom_groups g ON g.code=b.product AND g.active=1
+                             WHERE b.part_id=? AND COALESCE(pr.name, g.name) IS NOT NULL ORDER BY pr.sort IS NULL, pr.sort, g.name""", (pid,)))
+    for x in used:
+        x["qty"] = num_out(x["qty"])
+    return {"part": part_row(p, photos[0]["id"] if photos else None), "photos": photos, "moves": moves, "learned": learned,
+            "used_in": used, "code": part_code(p)}
 
 
 @app.get("/api/parts/<int:pid>")
@@ -2344,9 +2366,254 @@ def remove_part(pid):
     c = db()
     p = get_part(c, pid)
     c.execute("UPDATE parts SET active=0, updated_by=?, updated_at=? WHERE id=?", (w, now(), pid))
+    c.execute("DELETE FROM bom WHERE part_id=?", (pid,))
     log(c, w, "Part removed", f"{part_label(p)} ({num_out(p['qty'])} {p['unit']} in stock)" + (f": {d['reason']}" if d.get("reason") else ""))
     changed()
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- parts list per product (what one unit is made of)
+def bom_lines(c, product):
+    return [{**part_row(r), "per_unit": num_out(r["per_unit"]),
+             "photo": c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (r["id"],)).fetchone()[0]}
+            for r in c.execute("""SELECT p.*, b.qty AS per_unit FROM bom b JOIN parts p ON p.id=b.part_id
+                                  WHERE b.product=? AND p.active=1 ORDER BY p.name COLLATE NOCASE""", (product,))]
+
+
+def bom_info(c, product):
+    """The parts list of a product and how many more units the stock is enough for."""
+    lines = bom_lines(c, product)
+    can = None
+    for ln in lines:
+        n = int(max(0, ln["qty"] or 0) // ln["per_unit"]) if ln["per_unit"] else None
+        ln["enough_for"] = n
+        if n is not None:
+            can = n if can is None else min(can, n)
+    limit = [ln["name"] for ln in lines if ln["enough_for"] is not None and ln["enough_for"] == can]
+    pr = c.execute("SELECT code, name, bom_step FROM products WHERE code=?", (product,)).fetchone()
+    st = c.execute("SELECT id, name FROM steps WHERE id=? AND active=1", (pr["bom_step"],)).fetchone() if pr and pr["bom_step"] else None
+    grp = None if pr else c.execute("SELECT * FROM bom_groups WHERE code=?", (product,)).fetchone()
+    return {"product": product, "name": pr["name"] if pr else grp["name"] if grp else product, "lines": lines, "can_build": can,
+            "limited_by": limit, "step": dict(st) if st else None, "own": not pr}
+
+
+def bom_owner(c, code):
+    """A production product, or a product / kit the workers made for the parts lists. Returns its name."""
+    pr = c.execute("SELECT name FROM products WHERE code=?", (code,)).fetchone()
+    if pr:
+        return pr["name"], True
+    g = c.execute("SELECT name FROM bom_groups WHERE code=? AND active=1", (code,)).fetchone()
+    if not g:
+        raise ApiError("That product is not in the list any more.", 404)
+    return g["name"], False
+
+
+@app.get("/api/bom")
+def get_bom():
+    c = db()
+    if request.args.get("product"):
+        return jsonify(bom_info(c, request.args["product"]))
+    codes = [p["code"] for p in c.execute("SELECT code FROM products ORDER BY sort")] + \
+            [g["code"] for g in c.execute("SELECT code FROM bom_groups WHERE active=1 ORDER BY name COLLATE NOCASE")]
+    return jsonify([bom_info(c, code) for code in codes])
+
+
+@app.post("/api/bomgroups")
+def add_bom_group():
+    """Workers add their own product or kit (e.g. a new model, a repair kit) to give it a parts list."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    name = " ".join(str(d.get("name") or "").split())[:60]
+    if not name:
+        raise ApiError("Please enter a name.")
+    if c.execute("SELECT 1 FROM products WHERE name=? COLLATE NOCASE", (name,)).fetchone() or \
+            c.execute("SELECT 1 FROM bom_groups WHERE name=? AND active=1", (name,)).fetchone():
+        raise ApiError(f"There is already a product called {name}.")
+    n = c.execute("SELECT COUNT(*) FROM bom_groups").fetchone()[0] + 1
+    while c.execute("SELECT 1 FROM bom_groups WHERE code=?", (f"G{n}",)).fetchone():
+        n += 1
+    c.execute("INSERT INTO bom_groups(code, name, created_by, created_at) VALUES(?,?,?,?)", (f"G{n}", name, w, now()))
+    log(c, w, "Parts list added", f"{name} (own product / kit)")
+    changed()
+    return jsonify(bom_info(c, f"G{n}"))
+
+
+@app.delete("/api/bomgroups/<code>")
+def remove_bom_group(code):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    name, real = bom_owner(c, code)
+    if real:
+        raise ApiError("Production products cannot be removed here.")
+    c.execute("UPDATE bom_groups SET active=0 WHERE code=?", (code,))
+    c.execute("DELETE FROM bom WHERE product=?", (code,))
+    log(c, w, "Parts list removed", name)
+    changed()
+    return jsonify({"ok": True})
+
+
+@app.post("/api/parts/<int:pid>/usedin")
+def part_used_in(pid):
+    """From a part's page: put it in a product's parts list (or change / remove it: qty 0)."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    p = get_part(c, pid)
+    code = str(d.get("product") or "")
+    name, _ = bom_owner(c, code)
+    q = qty_in(d.get("qty") or 0, "How many per unit")
+    if q:
+        c.execute("INSERT OR REPLACE INTO bom(product, part_id, qty) VALUES(?,?,?)", (code, pid, q))
+        log(c, w, "Parts list edited", f"{name}: {part_label(p)} x{num_out(q)}")
+    else:
+        c.execute("DELETE FROM bom WHERE product=? AND part_id=?", (code, pid))
+        log(c, w, "Parts list edited", f"{name}: -{part_label(p)}")
+    changed()
+    return jsonify(part_payload(c, pid))
+
+
+@app.post("/api/bom/<code>/use")
+def use_bom(code):
+    """Take out the parts for N units at once (e.g. for an own kit, or when parts are not taken out by a step)."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    name, _ = bom_owner(c, code)
+    try:
+        n = int(d.get("count") or 0)
+    except ValueError:
+        n = 0
+    if n < 1 or n > 100000:
+        raise ApiError("Enter for how many units.")
+    lines = bom_lines(c, code)
+    if not lines:
+        raise ApiError(f"{name} has no parts listed yet.")
+    short = [f"{l['name']} (need {num_out(l['per_unit'] * n)}, have {l['qty']})" for l in lines if l["per_unit"] * n > (l["qty"] or 0)]
+    if short:
+        raise ApiError("Not enough in stock: " + "; ".join(short))
+    why = str(d.get("reason") or "").strip()[:150]
+    for l in lines:
+        part_move(c, w, get_part(c, l["id"]), -l["per_unit"] * n, f"{n} x {name}" + (f": {why}" if why else ""), "Stock out")
+    changed()
+    return jsonify(bom_info(c, code))
+
+
+@app.put("/api/bom/<product>")
+def save_bom(product):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    pname, real = bom_owner(c, product)
+    pr = c.execute("SELECT * FROM products WHERE code=?", (product,)).fetchone() or {"name": pname, "bom_step": None}
+    lines = {}
+    for ln in d.get("lines") or []:
+        pid = int(ln.get("part_id") or 0)
+        p = get_part(c, pid)
+        q = qty_in(ln.get("qty"), f"Quantity of {p['name']}")
+        if not q:
+            raise ApiError(f"Enter how many {p['name']} one {pr['name']} uses.")
+        lines[pid] = q
+    step = (d.get("step_id") or None) if real else None
+    if step and not c.execute("SELECT 1 FROM steps WHERE id=? AND product=?", (step, product)).fetchone():
+        raise ApiError("That step is not a step of this product.")
+    old = {r["part_id"]: r["qty"] for r in c.execute("SELECT part_id, qty FROM bom WHERE product=?", (product,))}
+    c.execute("DELETE FROM bom WHERE product=?", (product,))
+    for pid, q in lines.items():
+        c.execute("INSERT INTO bom(product, part_id, qty) VALUES(?,?,?)", (product, pid, q))
+    if real:
+        c.execute("UPDATE products SET bom_step=? WHERE code=?", (step, product))
+    names = {r["id"]: part_label(r) for r in c.execute("SELECT * FROM parts")}
+    changes = [f"+{names.get(k, k)} x{num_out(v)}" for k, v in lines.items() if k not in old] + \
+              [f"-{names.get(k, k)}" for k in old if k not in lines] + \
+              [f"{names.get(k, k)} x{num_out(old[k])} -> x{num_out(v)}" for k, v in lines.items() if k in old and old[k] != v]
+    if step != pr["bom_step"]:
+        sn = c.execute("SELECT name FROM steps WHERE id=?", (step,)).fetchone() if step else None
+        changes.append(f"parts taken out automatically at: {sn['name'] if sn else 'never (only counted)'}")
+    if changes:
+        log(c, w, "Parts list edited", f"{pr['name']}: " + "; ".join(changes)[:600], product if real else "")
+    changed()
+    return jsonify(bom_info(c, product))
+
+
+def bom_sync(c, w, u, s):
+    """The product's chosen step was done for this unit: its parts leave the stock (once). The step is no longer
+    done (un-ticked, or marked not needed): the parts go back. Stock may go below 0 - it then needs counting."""
+    pr = c.execute("SELECT bom_step, name FROM products WHERE code=?", (u["product"],)).fetchone()
+    if not pr or pr["bom_step"] != s["id"]:
+        return
+    rec = c.execute("SELECT done, result FROM records WHERE unit_id=? AND step_id=?", (u["id"], s["id"])).fetchone()
+    done = bool(rec and rec["done"] and rec["result"] != "N/A")
+    taken = {r["part_id"]: -r["n"] for r in c.execute(
+        "SELECT part_id, SUM(delta) n FROM part_moves WHERE unit_id=? GROUP BY part_id HAVING SUM(delta) < 0", (u["id"],))}
+    if done and not taken:
+        for pid, q in c.execute("SELECT b.part_id, b.qty FROM bom b JOIN parts p ON p.id=b.part_id WHERE b.product=? AND p.active=1",
+                                (u["product"],)).fetchall():
+            part_move(c, w, get_part(c, pid), -q, f"{pr['name']} {u['serial']}: {s['name']}", "Stock out (auto)",
+                      unit_id=u["id"], allow_negative=True)
+    elif not done and taken:
+        for pid, q in taken.items():
+            p = c.execute("SELECT * FROM parts WHERE id=?", (pid,)).fetchone()
+            if p:
+                part_move(c, w, p, q, f"{pr['name']} {u['serial']}: {s['name']} un-ticked - parts back", "Stock in (auto)",
+                          unit_id=u["id"], allow_negative=True)
+
+
+# ---------------------------------------------------------------- QR labels for parts
+def part_code(p):
+    """What a part's QR label holds: its part number, or SKP-<id> when it has none."""
+    return p["part_no"] or f"SKP-{p['id']}"
+
+
+def qr_svg(text):
+    import zxingcpp
+    svg = zxingcpp.write_barcode_to_svg(zxingcpp.create_barcode(text, zxingcpp.BarcodeFormat.QRCode))
+    svg = svg[svg.index("<svg"):]
+    m = re.search(r'<svg[^>]*?width="(\d+)"[^>]*?height="(\d+)"', svg)
+    if m and "viewBox" not in svg[:200]:  # let it grow to the size of the label, sharp edges
+        w, h = m.group(1), m.group(2)
+        svg = svg.replace(f'width="{w}"', "", 1).replace(f'height="{h}"', f'viewBox="0 0 {w} {h}" shape-rendering="crispEdges"', 1)
+    return svg
+
+
+@app.get("/labels")
+def labels_page():
+    """A page of QR labels to print: one per part (ids=1,2,3), name, part number and location under the code."""
+    c = db()
+    ids = [int(x) for x in (request.args.get("ids") or "").split(",") if x.strip().isdigit()][:500]
+    copies = max(1, min(int(request.args.get("copies") or 1) if (request.args.get("copies") or "1").isdigit() else 1, 50))
+    parts = [p for i in ids for p in [c.execute("SELECT * FROM parts WHERE id=? AND active=1", (i,)).fetchone()] if p]
+    from html import escape as h
+    cells = "".join(f"""<div class="lb"><div class="qr">{qr_svg(part_code(p))}</div><div class="tx"><b>{h(p['name'])}</b>
+        <span class="pn">{h(part_code(p))}</span>{f'<span>{h(p["location"])}</span>' if p['location'] else ''}</div></div>"""
+                    for p in parts for _ in range(copies))
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Seakuda part labels</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;color:#111}}
+.bar{{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:#f1f5f9;border-bottom:1px solid #ddd}}
+.bar button,.bar select{{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff}}
+.bar button.pri{{background:#2563eb;color:#fff;border-color:#2563eb;font-weight:600}}
+.sheet{{display:grid;gap:0;padding:8mm}}
+.lb{{display:flex;align-items:center;gap:3mm;border:1px dashed #bbb;padding:2mm;overflow:hidden;break-inside:avoid}}
+.qr svg{{display:block;width:100%;height:100%}}
+.tx{{display:flex;flex-direction:column;min-width:0;line-height:1.2}}
+.tx b{{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
+.tx span{{color:#333;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.pn{{font-family:Consolas,monospace;font-weight:600}}
+.small .sheet{{grid-template-columns:repeat(3,1fr)}} .small .lb{{height:25mm}} .small .qr{{width:20mm;height:20mm;flex:none}} .small .tx{{font-size:8.5pt}}
+.large .sheet{{grid-template-columns:repeat(2,1fr)}} .large .lb{{height:42mm}} .large .qr{{width:36mm;height:36mm;flex:none}} .large .tx{{font-size:12pt}}
+@media print{{.bar{{display:none}} .sheet{{padding:0}} @page{{margin:8mm}}}}
+</style></head><body class="small">
+<div class="bar"><b>{len(parts)} label{'s' if len(parts) != 1 else ''}</b>
+<select onchange="document.body.className=this.value"><option value="small">Small labels (3 across)</option><option value="large">Large labels (2 across)</option></select>
+<button class="pri" onclick="print()">Print</button><button onclick="history.length>1?history.back():close()">Back</button>
+<span style="color:#555">Cut along the dashed lines, or use label paper. Scanning a label opens the part in Seakuda.</span></div>
+<div class="sheet">{cells or '<p>No parts chosen.</p>'}</div></body></html>"""
+    r = app.response_class(html, mimetype="text/html")
+    r.headers["Cache-Control"] = "no-cache"
+    return r
 
 
 @app.get("/download/inventory")
@@ -2367,68 +2634,187 @@ def download_inventory():
 
 
 # ---- which part is this? A worker takes a picture; it is compared with the photos of every part in the store.
-# Works on this PC (OpenCV), no internet: shape details (ORB features) and colours (histogram) are compared,
-# and the closest parts are offered for the worker to choose from.
+# Works on this PC (OpenCV), no internet:
+#  1. a QR code / barcode with a part number in the picture -> that part, exactly
+#  2. every part's photos are compared by the colours and outline of the part (quick), then the closest ones
+#     by their details (SIFT features, checked to lie in the same arrangement - RANSAC)
+#  3. a match the worker confirms is kept as an extra picture of that part, so it is found better next time
+FEAT_VERSION = 5
 _part_feat = {}  # photo id -> features
 
 
-def _img_features(path_or_bytes):
+def _forget_photo(pid, fid, stored):
+    _part_feat.pop(fid, None)
+    base = os.path.splitext(stored)[0]
+    for name in (stored, f"thumb_{base}.jpg", f"feat_{base}.npz"):
+        try:
+            os.remove(os.path.join(part_folder(pid), name))
+        except OSError:
+            pass
+
+
+def _open_rgb(src, size=800):
     import io
-    import numpy as np
     from PIL import Image, ImageOps
-    im = Image.open(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, bytes) else path_or_bytes)
+    try:
+        from pillow_heif import register_heif_opener  # iPhone pictures
+        register_heif_opener()
+    except ImportError:
+        pass
+    im = Image.open(io.BytesIO(src) if isinstance(src, bytes) else src)
     im = ImageOps.exif_transpose(im).convert("RGB")
-    im.thumbnail((640, 640))
+    im.thumbnail((size, size))
+    return im
+
+
+def _img_features(src):
+    import numpy as np
+    im = _open_rgb(src)
     rgb = np.asarray(im)
     try:
         import cv2
     except ImportError:  # no OpenCV: colours only
         hsv = np.asarray(im.convert("HSV")).reshape(-1, 3)
         hist, _ = np.histogramdd(hsv, bins=[16, 8, 4], range=[[0, 256]] * 3)
-        return {"hist": (hist / hist.sum()).astype("float32"), "des": None, "n": 0, "shape": None}
+        return {"hist": (hist / hist.sum()).astype("float32"), "shape": None, "des": None, "pts": None}
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
-    # the part itself: everything that differs from the background (judged from the picture's border)
-    border = np.concatenate([hsv[:8].reshape(-1, 3), hsv[-8:].reshape(-1, 3), hsv[:, :8].reshape(-1, 3), hsv[:, -8:].reshape(-1, 3)])
+    # the part itself: what differs from the background (judged from the picture's border)
+    border = np.concatenate([hsv[:10].reshape(-1, 3), hsv[-10:].reshape(-1, 3), hsv[:, :10].reshape(-1, 3), hsv[:, -10:].reshape(-1, 3)])
     bg = np.median(border, axis=0)
-    diff = np.abs(hsv.astype("int16") - bg.astype("int16"))
-    diff[..., 0] = np.minimum(diff[..., 0], 180 - diff[..., 0])  # hue goes round
-    mask = ((diff[..., 0] > 12) & (hsv[..., 1] > 40)) | (diff[..., 1] > 45) | (diff[..., 2] > 45)
-    mask = cv2.morphologyEx(mask.astype("uint8") * 255, cv2.MORPH_OPEN, np.ones((5, 5), "uint8"))
-    if mask.mean() < 2:  # nothing stands out: use the whole picture
-        mask = np.full(mask.shape, 255, "uint8")
-    hist = cv2.calcHist([hsv], [0, 1, 2], mask, [16, 8, 4], [0, 180, 0, 256, 0, 256])
-    hist = (hist / (hist.sum() or 1)).astype("float32")
-    # outline: the part cut out, squared and shrunk, so its general form can be compared
+    h, w = gray.shape
+    centre = np.zeros((h, w), "uint8")
+    cv2.ellipse(centre, (w // 2, h // 2), (int(w * 0.42), int(h * 0.42)), 0, 0, 360, 255, -1)
+    near_bg = (np.abs(border[:, 1:].astype("int16") - bg[1:].astype("int16")) < 30).all(axis=1).mean()
+    if near_bg < 0.7:  # the edges are busy (bench, other things): look at the middle of the picture
+        mask = centre
+    else:  # an even background: the part is what differs from it
+        diff = np.abs(hsv.astype("int16") - bg.astype("int16"))
+        diff[..., 0] = np.minimum(diff[..., 0], 180 - diff[..., 0])  # hue goes round
+        mask = ((diff[..., 0] > 12) & (hsv[..., 1] > 40)) | (diff[..., 1] > 45) | (diff[..., 2] > 45)
+        mask = cv2.morphologyEx(mask.astype("uint8") * 255, cv2.MORPH_OPEN, np.ones((5, 5), "uint8"))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((15, 15), "uint8"))
+        if mask.mean() < 2 or mask.mean() > 250:  # nothing stands out: the middle of the picture
+            mask = centre
+    # colour: mostly hue and strength (they stay the same in brighter or darker light), brightness only a little;
+    # neighbouring shades overlap a bit, so a small change of light does not move a colour into another box
+    hs = cv2.GaussianBlur(cv2.calcHist([hsv], [0, 1], mask, [18, 8], [0, 180, 0, 256]), (3, 3), 0)
+    v = cv2.GaussianBlur(cv2.calcHist([hsv], [2], mask, [6], [0, 256]), (1, 3), 0)
+    hist = np.concatenate([(hs / (hs.sum() or 1)).ravel() * 0.85, (v / (v.sum() or 1)).ravel() * 0.15]).astype("float32")
     ys, xs = np.nonzero(mask)
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     crop = cv2.GaussianBlur(cv2.Canny(gray[y0:y1, x0:x1], 60, 160), (9, 9), 0)
     side = max(crop.shape)
     sq = np.zeros((side, side), "uint8")
-    sq[(side - crop.shape[0]) // 2:(side - crop.shape[0]) // 2 + crop.shape[0], (side - crop.shape[1]) // 2:(side - crop.shape[1]) // 2 + crop.shape[1]] = crop
+    oy, ox = (side - crop.shape[0]) // 2, (side - crop.shape[1]) // 2
+    sq[oy:oy + crop.shape[0], ox:ox + crop.shape[1]] = crop
     shape = cv2.resize(sq, (48, 48), interpolation=cv2.INTER_AREA).astype("float32")
-    kp, des = cv2.ORB_create(nfeatures=700).detectAndCompute(gray, None)
-    return {"hist": hist, "des": des, "n": len(kp or []), "shape": shape}
+    # details: lighting evened out first, only on the part (a little around it)
+    eq = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray)
+    near = cv2.dilate(mask, np.ones((25, 25), "uint8"))
+    kp, des = cv2.SIFT_create(nfeatures=600).detectAndCompute(eq, near)
+    pts = np.float32([k.pt for k in kp]) if kp else None
+    okp, odes = cv2.ORB_create(nfeatures=700).detectAndCompute(gray, None)
+    return {"hist": hist, "shape": shape, "des": des if des is not None and len(des) > 1 else None, "pts": pts,
+            "orb": odes if odes is not None and len(odes) > 1 else None, "norb": len(okp or []),
+            "sharp": float(cv2.Laplacian(gray, cv2.CV_64F).var()), "bright": float(gray.mean())}
 
 
-def _similarity(a, b):
-    """0..1: how alike two pictures look (details, colours of the part, outline)."""
+def _photo_features(fid, pid, stored):
+    """Features of a part photo: from memory, else from its file next to the photo, else worked out (and saved)."""
+    import numpy as np
+    if fid in _part_feat:
+        return _part_feat[fid]
+    base = os.path.splitext(stored)[0]
+    fpath = os.path.join(part_folder(pid), f"feat_{base}.npz")
+    feat = None
+    try:
+        z = np.load(fpath, allow_pickle=False)
+        if int(z["v"]) == FEAT_VERSION:
+            feat = {"hist": z["hist"], "shape": z["shape"] if z["shape"].size else None,
+                    "des": z["des"].astype("float32") if z["des"].size else None, "pts": z["pts"] if z["pts"].size else None,
+                    "orb": z["orb"] if z["orb"].size else None, "norb": int(z["norb"])}
+    except Exception:
+        pass
+    if feat is None:
+        try:
+            feat = _img_features(os.path.join(part_folder(pid), stored))
+        except Exception:
+            return None
+        try:
+            e = np.zeros(0, "float32")
+            np.savez_compressed(fpath, v=FEAT_VERSION, hist=feat["hist"], shape=feat["shape"] if feat["shape"] is not None else e,
+                                des=feat["des"].astype("float16") if feat["des"] is not None else e,
+                                pts=feat["pts"] if feat["pts"] is not None else e,
+                                orb=feat["orb"] if feat.get("orb") is not None else np.zeros(0, "uint8"), norb=feat.get("norb", 0))
+        except Exception:
+            pass
+    _part_feat[fid] = feat
+    return feat
+
+
+def _quick_similarity(a, b):
+    """0..1 from the colours and the outline of the part."""
     import numpy as np
     try:
         import cv2
     except ImportError:
-        return float(np.minimum(a["hist"], b["hist"]).sum())
+        v = float(np.minimum(a["hist"], b["hist"]).sum())
+        return v, v
     colour = max(0.0, 1 - float(cv2.compareHist(a["hist"], b["hist"], cv2.HISTCMP_BHATTACHARYYA)))
     outline = 0.0
     if a["shape"] is not None and b["shape"] is not None:
         outline = max(0.0, float(cv2.matchTemplate(a["shape"], b["shape"], cv2.TM_CCOEFF_NORMED)[0][0]))
-    detail = 0.0
-    if a["des"] is not None and b["des"] is not None and len(a["des"]) > 1 and len(b["des"]) > 1:
-        pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(a["des"], b["des"], k=2)
-        good = sum(1 for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance)
-        detail = min(1.0, good / max(12.0, 0.12 * min(a["n"], b["n"])))
-    # detail decides when the parts have enough detail; colour and outline carry the plain ones
-    return max(detail, 0.5 * colour + 0.5 * outline) * 0.85 + 0.15 * colour
+    return 0.5 * colour + 0.5 * outline, colour
+
+
+def _detail_similarity(a, b):
+    """0..1 from details found in both pictures in the same arrangement (so not by chance)."""
+    import numpy as np
+    import cv2
+    if a["des"] is None or b["des"] is None or a["pts"] is None or b["pts"] is None:
+        return 0.0
+    pairs = cv2.BFMatcher(cv2.NORM_L2).knnMatch(a["des"], b["des"].astype("float32"), k=2)
+    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
+    if len(good) < 6:
+        return 0.0
+    src = np.float32([a["pts"][m.queryIdx] for m in good])
+    dst = np.float32([b["pts"][m.trainIdx] for m in good])
+    _, inl = cv2.findHomography(src, dst, cv2.RANSAC, 6.0)
+    n = int(inl.sum()) if inl is not None else 0
+    return 0.0 if n < 6 else min(1.0, (n - 4) / 24)
+
+
+def _orb_similarity(a, b):
+    """0..1 from how many small corner patterns the two pictures share (quick, works on plain parts too)."""
+    import cv2
+    if a.get("orb") is None or b.get("orb") is None:
+        return 0.0
+    pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(a["orb"], b["orb"], k=2)
+    good = sum(1 for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance)
+    return min(1.0, good / max(12.0, 0.12 * min(a.get("norb", 0), b.get("norb", 0))))
+
+
+def _part_score(q, feat, detailed=True):
+    """0..1. Colours and outline of the part count first; shared details add to it only as far as the colours
+    agree too, so a look-alike in another colour (a green cell vs a blue one) is not taken for it."""
+    quick, colour = _quick_similarity(q, feat)
+    try:
+        detail = max(_detail_similarity(q, feat), _orb_similarity(q, feat)) if detailed else 0.0
+    except Exception:
+        detail = 0.0
+    return min(1.0, (quick + 0.4 * detail * colour * colour) / 1.15)
+
+
+def warm_part_features():
+    """Get every part photo ready for photo search when the app starts (in the background)."""
+    try:
+        conn = connect()
+        for r in conn.execute("SELECT f.id, f.part_id, f.stored FROM part_photos f JOIN parts p ON p.id=f.part_id WHERE p.active=1").fetchall():
+            _photo_features(r["id"], r["part_id"], r["stored"])
+        conn.close()
+    except Exception:
+        pass
 
 
 @app.post("/api/parts/identify")
@@ -2437,33 +2823,57 @@ def identify_part():
     if not got:
         raise ApiError("No picture received.")
     data = got.read()
+    c = db()
+    warn = []
+    # 1. a label in the picture
+    try:
+        import zxingcpp
+        for code in zxingcpp.read_barcodes(_open_rgb(data, 1600)):
+            t = code.text.strip()
+            m = re.fullmatch(r"SKP-(\d+)", t, re.I)
+            p = c.execute("SELECT * FROM parts WHERE id=? AND active=1", (int(m.group(1)),)).fetchone() if m else \
+                c.execute("SELECT * FROM parts WHERE part_no=? COLLATE NOCASE AND active=1 AND part_no<>''", (t,)).fetchone()
+            if p:
+                photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (p["id"],)).fetchone()[0]
+                return jsonify({"matches": [{**part_row(p, photo), "match": 100, "label": True}], "parts_with_photos": 1, "warn": []})
+    except Exception:
+        pass
+    # 2. compare with the photos
     try:
         q = _img_features(data)
     except Exception:
         raise ApiError("That picture could not be read. Please take it again.")
-    c = db()
-    best = {}
-    for ph in c.execute("""SELECT f.id, f.part_id, f.stored FROM part_photos f JOIN parts p ON p.id=f.part_id
+    if q.get("sharp") is not None and q["sharp"] < 40:
+        warn.append("blurry")
+    if q.get("bright") is not None and q["bright"] < 55:
+        warn.append("dark")
+    quick = {}  # part -> (score, colour, photo id, features)
+    for ph in c.execute("""SELECT f.id, f.part_id, f.stored, f.ref FROM part_photos f JOIN parts p ON p.id=f.part_id
                            WHERE p.active=1""").fetchall():
-        feat = _part_feat.get(ph["id"])
+        feat = _photo_features(ph["id"], ph["part_id"], ph["stored"])
         if feat is None:
-            try:
-                feat = _img_features(os.path.join(part_folder(ph["part_id"]), ph["stored"]))
-            except Exception:
-                continue
-            _part_feat[ph["id"]] = feat
-        sc = _similarity(q, feat)
-        if sc > best.get(ph["part_id"], (0, None))[0]:
-            best[ph["part_id"]] = (sc, ph["id"])
-    top = sorted(best.items(), key=lambda kv: -kv[1][0])[:5]
+            continue
+        qs, col = _quick_similarity(q, feat)
+        quick.setdefault(ph["part_id"], []).append((qs, ph["id"], feat))
+    # the 25 closest parts by colour / outline (and every part with few photos) get the detailed check
+    rank = sorted(quick, key=lambda pid: -max(x[0] for x in quick[pid]))
+    scores = {}
+    for k, pid in enumerate(rank):
+        best = (0.0, None)
+        for qs, fid, feat in quick[pid]:
+            sc = _part_score(q, feat, detailed=k < 25)
+            if sc > best[0]:
+                best = (sc, fid)
+        scores[pid] = best
+    top = sorted(scores.items(), key=lambda kv: -kv[1][0])[:5]
     out = []
-    for pid, (sc, photo) in top:
+    for pid, (sc, _) in top:
         p = c.execute("SELECT * FROM parts WHERE id=?", (pid,)).fetchone()
+        photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (pid,)).fetchone()[0]
         out.append({**part_row(p, photo), "match": round(100 * sc)})
-    with_photos = c.execute("""SELECT COUNT(DISTINCT part_id) FROM part_photos f JOIN parts p ON p.id=f.part_id
-                               WHERE p.active=1""").fetchone()[0]
-    return jsonify({"matches": out, "parts_with_photos": with_photos})
-
+    if out:  # how far the best one is ahead of the next: a clear lead means a sure match
+        out[0]["gap"] = out[0]["match"] - (out[1]["match"] if len(out) > 1 else 0)
+    return jsonify({"matches": out, "parts_with_photos": len(quick), "warn": warn})
 
 def part_folder(pid):
     return os.path.join(FILES, "parts", str(int(pid)))
@@ -2479,6 +2889,7 @@ def add_part_photos(pid):
     got = request.files.getlist("files")
     if not got:
         raise ApiError("No picture received.")
+    ref = 1 if request.form.get("ref") == "1" else 0
     folder = part_folder(pid)
     os.makedirs(folder, exist_ok=True)
     names = []
@@ -2494,10 +2905,17 @@ def add_part_photos(pid):
         if size > MAX_FILE_MB * 1024 * 1024:
             os.remove(path)
             raise ApiError(f"{name} is larger than {MAX_FILE_MB} MB.")
-        c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at) VALUES(?,?,?,?,?,?,?)",
-                  (pid, name, stored, size, f.mimetype, w, now()))
+        cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,?)",
+                        (pid, name, stored, size, f.mimetype, w, now(), ref))
+        threading.Thread(target=_photo_features, args=(cur.lastrowid, pid, stored), daemon=True).start()  # ready for photo search
         names.append(name)
-    log(c, w, "Part photo added", f"{part_label(p)}: " + ", ".join(names))
+    if ref:  # keep the 12 newest learned pictures of a part
+        for old in c.execute("SELECT id, stored FROM part_photos WHERE part_id=? AND ref=1 ORDER BY id DESC LIMIT -1 OFFSET 12", (pid,)).fetchall():
+            c.execute("DELETE FROM part_photos WHERE id=?", (old["id"],))
+            _forget_photo(pid, old["id"], old["stored"])
+        log(c, w, "Photo search learned", f"{part_label(p)}: a confirmed picture is kept to find it better next time")
+    else:
+        log(c, w, "Part photo added", f"{part_label(p)}: " + ", ".join(names))
     changed()
     return jsonify(part_payload(c, pid))
 
@@ -2538,12 +2956,7 @@ def delete_part_photo(fid):
         raise ApiError("Picture not found.", 404)
     p = get_part(c, f["part_id"])
     c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
-    _part_feat.pop(fid, None)
-    for name in (f["stored"], "thumb_" + os.path.splitext(f["stored"])[0] + ".jpg"):
-        try:
-            os.remove(os.path.join(part_folder(f["part_id"]), name))
-        except OSError:
-            pass
+    _forget_photo(f["part_id"], fid, f["stored"])
     log(c, w, "Part photo removed", f"{part_label(p)}: {f['name']}")
     changed()
     return jsonify(part_payload(c, p["id"]))
@@ -3016,6 +3429,7 @@ if __name__ == "__main__":
     excel.start()
     offsite.start()
     threading.Thread(target=warm_cycle_cache, daemon=True).start()
+    threading.Thread(target=warm_part_features, daemon=True).start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
     url = f"http://127.0.0.1:{port}"

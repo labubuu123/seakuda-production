@@ -1962,9 +1962,19 @@ function partCard(p) {
     <div class="inv-q"><b>${fmtQ(p.qty)}</b><small>${esc(p.unit || '')}</small>${p.low ? '<span class="inv-lowtag">Low</span>' : ''}</div>
   </div>`;
 }
+// a hidden file / camera picker. It is put on the page (not left floating): on iPhones a picker that is not on the
+// page can be thrown away while the camera app is open, and then "Use Photo" does nothing.
+function fileInput() {
+  document.querySelectorAll('input.pick-tmp').forEach(x => x.remove());
+  const i = document.createElement('input');
+  i.className = 'pick-tmp'; i.setAttribute('aria-hidden', 'true'); i.tabIndex = -1;
+  i.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
+  document.body.appendChild(i);
+  return i;
+}
 // take (or choose) a picture: the PC compares it with the photos of every part and shows the closest ones
 function findPartByPhoto() { // the phone's own camera app takes the picture (works on every address)
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+  const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
   inp.onchange = async () => { if (inp.files[0]) photoMatches(await smallPhoto(inp.files[0])); };
   inp.click();
 }
@@ -2208,7 +2218,7 @@ function measurePart(skipHelp) {
       onOpen: m => { $('#msGo', m).onclick = () => { closeModal(); measurePart(true); }; },
     });
   }
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+  const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
   inp.onchange = async () => {
     const file = inp.files[0]; if (!file) return;
     modal({ title: 'Measuring…', sub: 'Finding the card and the part', body: '<div class="loading-steps"><i></i><i></i><i></i></div>' });
@@ -2494,7 +2504,7 @@ const ACT = {
   attachFile: el => {
     if (!requireWorker()) return;
     const sid = +el.dataset.id, uid = S.unitId;
-    const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
+    const inp = fileInput(); inp.type = 'file'; inp.multiple = true;
     inp.onchange = () => {
       const list = [...inp.files]; if (!list.length) return;
       const big = list.find(f => f.size > 50 * 1048576);
@@ -2575,7 +2585,7 @@ const ACT = {
   },
   setAttach: el => {
     if (!requireWorker()) return;
-    const sid = S.set.id, inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
+    const sid = S.set.id, inp = fileInput(); inp.type = 'file'; inp.multiple = true;
     inp.onchange = async () => {
       const list = [...inp.files]; if (!list.length) return;
       try { await uploadFiles(`/api/sets/${sid}/files`, list, el); } catch (e) { return; }
@@ -2657,7 +2667,7 @@ const ACT = {
   },
   partPhotoAdd: el => {
     if (!requireWorker()) return;
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+    const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
     inp.onchange = async () => { if (!inp.files.length) return; try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [...inp.files], el); toast('Photo added'); partDetail(); partsChanged(); } catch (e) { } };
     inp.click();
   },

@@ -3025,6 +3025,10 @@ def measure_photo(data):
         zoom = cv2.resize(zoom, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
         ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(zoom, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])
         out["zoom"] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None
+        clean_pic = top[max(0, y - pad):min(Hh, y + h + pad), max(0, x - pad):min(W, x + w + pad)]  # no lines: a photo for a new part
+        ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(cv2.resize(clean_pic, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), cv2.COLOR_RGB2BGR),
+                               [cv2.IMWRITE_JPEG_QUALITY, 88])
+        out["photo"] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None
     return out
 
 

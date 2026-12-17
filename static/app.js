@@ -2232,17 +2232,42 @@ function measurePart(skipHelp) {
     }
     localStorage.setItem('seakuda.measured', '1');
     const L = d.screw ? d.shank : d.length, D = d.screw ? d.dia : d.width;
-    modal({
+    // not in the inventory yet (no part of this size): offer to add it, with the size and a photo filled in
+    const known = d.matches.some(x => x.fits);
+    const forPart = S.measureFor && S.part && S.part.part.id === S.measureFor ? S.part.part : null;
+    const mLen = d.screw ? (d.std_len || L) : d.length, mDia = d.screw ? (d.thread ? parseFloat(d.thread.slice(1)) : D) : d.width;
+    const addNew = async () => {
+      const name = d.screw ? `${d.thread ? d.thread + ' x ' : ''}${fmtQ(d.std_len || L)} screw` : '';
+      const len = mLen, dia = mDia;
+      let pic = null;
+      try { if (d.photo) pic = new File([await (await fetch(d.photo)).blob()], 'measured.jpg', { type: 'image/jpeg' }); } catch (e) { /* no photo then */ }
+      partForm(null, pic, { name, category: d.screw ? 'Screws' : '', size_len: len, size_dia: dia });
+    };
+    const m = modal({
       title: d.screw ? (d.thread && d.std_len ? `${d.thread} × ${fmtQ(d.std_len)}` : `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm`) : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`,
       sub: d.screw ? `${d.std_len ? `Standard size ${d.thread || ''} × ${fmtQ(d.std_len)} · measured ` : 'Screw: '}length ${fmtQ(L)} mm without the head (${fmtQ(d.length)} mm with it), thread Ø ${fmtQ(D)} mm, head Ø ${fmtQ(d.head_dia)} mm` : `Length ${fmtQ(d.length)} mm, width ${fmtQ(d.width)} mm`,
-      body: `<div class="ms"><div class="ms-pics">${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}${d.picture ? `<img class="ms-pic" src="${d.picture}" alt="The card, straightened">` : ''}</div>
+      body: `${forPart ? `<div class="ms-new ms-for">${IC.ruler}<div><b>Save to ${esc(forPart.name)}?</b><span>Length <b>${fmtQ(mLen)} mm</b>, diameter / width <b>${fmtQ(mDia)} mm</b>${forPart.size_len != null || forPart.size_dia != null ? ` (now ${forPart.size_len != null ? fmtQ(forPart.size_len) : '-'} mm, ${forPart.size_dia != null ? fmtQ(forPart.size_dia) : '-'} mm)` : ''}, and this measured photo is kept with the part.</span></div></div>` : known ? '' : `<div class="ms-new">${IC.plus}<div><b>Not in the inventory yet</b><span>No part of this size is saved. Add it now? The size and a photo are filled in for you.</span></div></div>`}<div class="ms"><div class="ms-pics">${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}${d.picture ? `<img class="ms-pic" src="${d.picture}" alt="The card, straightened">` : ''}</div>
         ${d.matches.length ? `<div class="fp-list">${d.matches.map((x, i) => `<button class="fp-i ${x.fits && !i ? 'first' : ''}" data-act="partOpen" data-id="${x.id}">
             <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
             <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${[x.size_len != null && `${fmtQ(x.size_len)} mm`, x.size_dia != null && `Ø ${fmtQ(x.size_dia)} mm`].filter(Boolean).join(' · ')} · ${fmtQ(x.qty)} ${esc(x.unit || '')} in stock</small></span>
             <span class="fp-m ${x.fits ? 'good' : 'weak'}">${x.fits ? 'Fits' : 'Different size'}</span></button>`).join('')}</div>`
           : `<div class="empty small">No part has a size yet. Enter the length and diameter in a part's details (Edit) and it can be found by measuring.</div>`}
         <p class="small muted fp-tip">The blue box shows what was measured. Hold the phone straight above the card for the best result (about ±0.3 mm).</p></div>`,
-      foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Card</a><span class="grow"></span><button class="btn" onclick="closeModal()">Close</button><button class="btn pri" data-act="partMeasure">${IC.ruler}Measure again</button>`,
+      foot: forPart
+        ? `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn" data-act="partMeasureNow">${IC.ruler}Measure again</button><button class="btn pri ms-save">${IC.check}Save to this part</button>`
+        : known
+        ? `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Card</a><span class="grow"></span><button class="btn" onclick="closeModal()">Close</button><button class="btn pri" data-act="partMeasureNow">${IC.ruler}Measure again</button>`
+        : `<button class="btn" onclick="closeModal()">Not now</button><button class="btn" data-act="partMeasureNow">${IC.ruler}Measure again</button><button class="btn pri ms-add">${IC.plus}Add to inventory</button>`,
+    });
+    const ab = m.querySelector('.ms-add'); if (ab) ab.onclick = addNew;
+    const sb = m.querySelector('.ms-save');
+    if (sb) sb.onclick = once(async () => {
+      if (!requireWorker()) return;
+      S.part = await api('/api/parts/' + forPart.id, { method: 'PATCH', body: { size_len: mLen, size_dia: mDia } });
+      try {
+        if (d.photo) S.part = await uploadFiles(`/api/parts/${forPart.id}/photos`, [new File([await (await fetch(d.photo)).blob()], 'measured.jpg', { type: 'image/jpeg' })], sb);
+      } catch (e) { /* the size is saved even if the photo is not */ }
+      S.measureFor = null; toast('Size and photo saved', 'ok'); partDetail(); partsChanged();
     });
   };
   inp.click();
@@ -2258,7 +2283,7 @@ function partDetail() {
           ${p.min_qty !== null ? `<small>${p.low ? '<b>Low on stock</b> · ' : ''}low-stock level ${fmtQ(p.min_qty)}</small>` : ''}</div>
         <div class="pd-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button><button class="btn" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div>
       <div class="pd-photos">${photos.map(ph => `<div class="pd-ph"><a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}?thumb=1" alt="${esc(ph.name)}"></a><button data-act="partPhotoDel" data-id="${ph.id}" title="Remove picture" aria-label="Remove picture">${IC.x}</button></div>`).join('')}
-        <button class="pd-add" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button></div>
+        <button class="pd-add" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button><button class="pd-add pd-meas" data-act="partMeasureThis" title="Measure this part on the measuring card and keep its size and photo">${IC.ruler}<span>Measure</span></button></div>
       <div class="small pd-used">${S.part.used_in && S.part.used_in.length ? `Used in: ${S.part.used_in.map(x => `<b>${esc(x.name)}</b> ×${fmtQ(x.qty)}`).join(' · ')}` : '<span class="muted">Not in any product\'s parts list</span>'}
         <button class="btn sm ghost" data-act="partUsedIn">${IC.plus}Add to a product</button></div>
       ${S.part.learned ? `<div class="small muted pd-learn">${IC.img} ${S.part.learned} more picture${S.part.learned > 1 ? 's' : ''} kept from confirmed photo searches (help find it)</div>` : ''}
@@ -2308,9 +2333,9 @@ function partMove(kind) {
 }
 const partsChanged = () => { if ($('#invList')) loadParts(); };
 // add / edit a part
-function partForm(p, photo) {
+function partForm(p, photo, pre) {
   if (!requireWorker()) return;
-  const d = S.invData || { categories: [], locations: [], units: ['pcs', 'm', 'kg', 'box', 'roll', 'set'] }, v = p || { unit: 'pcs' };
+  const d = S.invData || { categories: [], locations: [], units: ['pcs', 'm', 'kg', 'box', 'roll', 'set'] }, v = p || { unit: 'pcs', ...(pre || {}) };
   const list = (id, xs) => `<datalist id="${id}">${xs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const m = modal({
     title: p ? `Edit ${esc(p.name)}` : 'Add part', sub: p ? 'Changes are written in the Activity Log.' : 'A component or part kept in the store.', wide: true,
@@ -2646,7 +2671,8 @@ const ACT = {
     if (location.hash === '#/inventory') showInventory(); else location.hash = '#/inventory';
   },
   partPhotoFind: () => partLiveScan(),
-  partMeasure: () => measurePart(),
+  partMeasure: () => { S.measureFor = null; measurePart(); },
+  partMeasureThis: () => { S.measureFor = S.part && S.part.part.id; measurePart(); },
   partMeasureNow: () => { closeModal(); measurePart(true); },
   fpPick: el => { const id = +el.dataset.id; if ($('#fpLearn')?.checked) learnPhoto(id, S.findPhoto); openPart(id); },
   partCam: () => cameraScan({ title: 'Scan a part number label', onCode: async t => {

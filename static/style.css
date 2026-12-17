@@ -1659,3 +1659,14 @@ form.busy button{opacity:.6}
   .modal-f .btn{flex:1 1 auto;min-width:0}
   .modal-f .btn.pri{flex-grow:1.4}
 }
+
+/* measured part not in the inventory yet */
+.ms-new{display:flex;gap:10px;align-items:flex-start;background:var(--blue-s);border:1px solid #c7d7fe;color:#1e3a8a;border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.ms-new .ic{flex:none;width:20px;height:20px;margin-top:1px}
+.ms-new b{display:block;font-size:14.5px}
+.ms-new span{font-size:13px;color:#334a80}
+@media (max-width:700px){.modal-f .btn.ms-add{flex:1 1 100%;order:-1}}
+.ms-new.ms-for{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
+.ms-new.ms-for span{color:#14532d}
+@media (max-width:700px){.modal-f .btn.ms-save{flex:1 1 100%;order:-1}}
+.ms-new span b{display:inline;font-size:inherit}

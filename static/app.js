@@ -1676,8 +1676,20 @@ function partCard(p) {
 // take (or choose) a picture: the PC compares it with the photos of every part and shows the closest ones
 function findPartByPhoto() { // the phone's own camera app takes the picture (works on every address)
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
-  inp.onchange = () => { if (inp.files[0]) photoMatches(inp.files[0]); };
+  inp.onchange = async () => { if (inp.files[0]) photoMatches(await smallPhoto(inp.files[0])); };
   inp.click();
+}
+// a phone photo is several MB: made 1280 px (about 0.2 MB) before it is sent, so the answer comes much faster
+async function smallPhoto(file, max = 1280) {
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    if (k === 1 && file.size < 600000) return file;
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    return b ? new File([b], 'photo.jpg', { type: 'image/jpeg' }) : file;
+  } catch (e) { return file; } // a format the browser cannot open (e.g. HEIC on a PC): the server copes
 }
 // a sure match: a label was read, or the best part is clearly ahead of the next one (tested: never wrong on 90 hard test photos)
 const sureMatch = (x, i = 0) => !i && x && (x.label || (x.match >= 45 && (x.gap ?? 99) >= 12) || (x.match >= 25 && (x.gap ?? 99) >= 18));
@@ -1746,7 +1758,7 @@ async function partLiveScan() {
     const vw = view.width / sc, vh = view.height / sc, sx = (W - vw) / 2 + vw * 0.10, sy = (H - vh) / 2 + vh * 0.12, sw = vw * 0.80, sh = vh * 0.76;
     const k = Math.min(1, 720 / Math.max(sw, sh)); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
     cv.getContext('2d').drawImage(vid, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
-    cv.toBlob(b => r(b ? new File([b], 'live.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.8);
+    cv.toBlob(b => r(b ? new File([b], 'live.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.75);
   });
   const card = p => `<div class="pls-card ${p.low ? 'low' : ''}">
       <span class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="">` : IC.box}</span>
@@ -1774,13 +1786,13 @@ async function partLiveScan() {
         if (sureMatch(top)) {
           misses = 0;
           seen = cand === top.id ? seen + 1 : 1; cand = top.id;
-          // shown when the same part comes back twice (or is very clear), so the card does not jump around
-          if ((seen >= 2 || top.label || top.match >= 70) && (!shown || shown.id !== top.id || shown.qty !== top.qty)) { shown = top; frame = f; res.innerHTML = card(top); if (navigator.vibrate) navigator.vibrate(40); }
-        } else if (++misses >= 4 && shown) { shown = null; res.innerHTML = '<div class="pls-wait">Looking… hold the part in the frame</div>'; }
+          // shown at once; switching to a different part needs it twice in a row, so the card does not jump around
+          if ((!shown || seen >= 2 || top.label || top.match >= 70) && (!shown || shown.id !== top.id || shown.qty !== top.qty)) { shown = top; frame = f; res.innerHTML = card(top); if (navigator.vibrate) navigator.vibrate(40); }
+        } else if (++misses >= 6 && shown) { shown = null; res.innerHTML = '<div class="pls-wait">Looking… hold the part in the frame</div>'; }
         else if (!shown) res.innerHTML = `<div class="pls-wait">${d.parts_with_photos ? (d.warn || []).includes('dark') ? 'Too dark - more light please' : 'Looking… hold the part in the frame' : 'No part has a photo yet - add photos to parts first'}</div>`;
       }
     } catch (e) { if (!CAM.on) return; }
-    CAM.timer = setTimeout(tick, 250);
+    CAM.timer = setTimeout(tick, 40); // the next look starts right away
   };
   tick();
 }

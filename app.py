@@ -3043,6 +3043,15 @@ def _part_score(q, feat, detailed=True):
 
 def warm_part_features():
     """Get every part photo ready for photo search when the app starts (in the background)."""
+    try:  # load the picture tools now, so the first search does not wait for them
+        import io
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("RGB", (64, 48), (200, 200, 200)).save(b, "JPEG")
+        _img_features(b.getvalue())
+        import zxingcpp  # noqa: F401
+    except Exception:
+        pass
     try:
         conn = connect()
         for r in conn.execute("SELECT f.id, f.part_id, f.stored FROM part_photos f JOIN parts p ON p.id=f.part_id WHERE p.active=1").fetchall():

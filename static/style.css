@@ -1505,3 +1505,17 @@ form.busy button{opacity:.6}
   .inv-name{font-size:16px}
   .inv-q b{font-size:24px}
 }
+/* ---- gentle scrollbars: thin, rounded, no arrows; dark in the menu, light grey on the pages */
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(100,116,139,.28);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background-color:rgba(100,116,139,.5)}
+::-webkit-scrollbar-button{display:none;width:0;height:0}
+::-webkit-scrollbar-corner{background:transparent}
+.sidebar ::-webkit-scrollbar,.sidebar::-webkit-scrollbar{width:8px}
+.sidebar ::-webkit-scrollbar-thumb,.sidebar::-webkit-scrollbar-thumb{background:rgba(199,210,227,.16);border:2px solid transparent;background-clip:padding-box}
+.sidebar ::-webkit-scrollbar-thumb:hover,.sidebar::-webkit-scrollbar-thumb:hover{background-color:rgba(199,210,227,.34)}
+@supports not selector(::-webkit-scrollbar){
+  *{scrollbar-width:thin;scrollbar-color:rgba(100,116,139,.35) transparent}
+  .sidebar,.sidebar *{scrollbar-color:rgba(199,210,227,.22) transparent}
+}

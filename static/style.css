@@ -8,6 +8,9 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
+/* the page never slides left and right on a phone: nothing may stick out past the screen edge */
+html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none}
+@supports (overflow:clip){html,body{overflow-x:clip}}
 body{font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 .ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
@@ -167,7 +170,7 @@ table.t{width:100%;border-collapse:collapse}
 .tbl-wrap{max-height:calc(100vh - 290px);overflow:auto;border-radius:0 0 var(--r) var(--r)}
 
 /* ---------- drawer */
-.drawer-wrap{position:fixed;inset:0;z-index:40;pointer-events:none}
+.drawer-wrap{position:fixed;inset:0;z-index:40;pointer-events:none;overflow:hidden}
 .drawer-bg{position:absolute;inset:0;background:rgba(15,23,42,.38);opacity:0;transition:.2s}
 .drawer{position:absolute;right:0;top:0;bottom:0;width:min(760px,96vw);background:var(--bg);transform:translateX(100%);transition:transform .25s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;box-shadow:-10px 0 40px rgba(15,23,42,.18)}
 .drawer-wrap.open{pointer-events:auto}
@@ -1268,8 +1271,8 @@ form.busy button{opacity:.6}
 /* hidden means hidden, also for buttons (e.g. "Go through them" with nothing to go through) */
 [hidden]{display:none!important}
 /* Workers & Excel: two columns on a PC, one on phones and narrow windows */
-.dash-cols.two-cols{grid-template-columns:1fr 1fr}
-@media (max-width:900px){.dash-cols.two-cols{grid-template-columns:1fr}}
+.dash-cols.two-cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+@media (max-width:900px){.dash-cols.two-cols{grid-template-columns:minmax(0,1fr)}}
 /* Burn In list on phones: the 4 characters before the last 6 are shown too */
 .bi-sn .sn-m{color:var(--ink3)}
 /* product list on a wide PC screen: the page scrolls (one scrollbar), the table heading stays at the top */

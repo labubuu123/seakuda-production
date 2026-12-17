@@ -98,6 +98,8 @@ if (LANG.cur !== 'en') {
   document.addEventListener('DOMContentLoaded', () => trTree(document.body));
   if (document.body) trTree(document.body);
 }
+// the language button at the top (PC) shows the language in use
+{ const ll = document.getElementById('langLbl'); if (ll) ll.textContent = { en: 'English', zh: '中文', ms: 'Melayu' }[LANG.cur] || 'English'; }
 function pickLang() {
   modal({
     title: 'Language', sub: 'Language / 语言 / Bahasa',

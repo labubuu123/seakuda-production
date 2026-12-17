@@ -7,3 +7,5 @@ cheroot>=10.0
 cryptography>=42.0
 pillow-heif>=0.16
 rembg[cpu]>=2.0
+torch>=2.0
+torchvision>=0.15

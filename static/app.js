@@ -2062,9 +2062,10 @@ async function partLiveScan() {
     // only what is inside the guide frame on the screen (the video is shown cropped to fill the screen)
     const view = vid.getBoundingClientRect(), sc = Math.max(view.width / W, view.height / H);
     const vw = view.width / sc, vh = view.height / sc, sx = (W - vw) / 2 + vw * 0.10, sy = (H - vh) / 2 + vh * 0.12, sw = vw * 0.80, sh = vh * 0.76;
-    const k = Math.min(1, 720 / Math.max(sw, sh)); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
-    cv.getContext('2d').drawImage(vid, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
-    cv.toBlob(b => r(b ? new File([b], 'live.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.75);
+    // 560 px is plenty to tell parts apart and about half the upload of 720 px (faster on a slow connection)
+    const k = Math.min(1, 560 / Math.max(sw, sh)), c2 = document.createElement('canvas'); c2.width = Math.round(sw * k); c2.height = Math.round(sh * k);
+    c2.getContext('2d').drawImage(vid, sx, sy, sw, sh, 0, 0, c2.width, c2.height);
+    c2.toBlob(b => r(b ? new File([b], 'live.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.72);
   });
   const card = p => `<div class="pls-card ${p.low ? 'low' : ''}">
       <span class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="">` : IC.box}</span>
@@ -2098,9 +2099,10 @@ async function partLiveScan() {
         else if (!shown) res.innerHTML = `<div class="pls-wait">${d.parts_with_photos ? (d.warn || []).includes('dark') ? 'Too dark - more light please' : 'Looking… hold the part in the frame' : 'No part has a photo yet - add photos to parts first'}</div>`;
       }
     } catch (e) { if (!CAM.on) return; }
-    CAM.timer = setTimeout(tick, 40); // the next look starts right away
+    if (CAM.on) setTimeout(tick, 30); // the next look starts right away
   };
-  tick();
+  // two looks at a time, a moment apart: while one picture is being checked the next is already on its way
+  tick(); CAM.timer = setTimeout(tick, 200);
 }
 
 // ---- parts list per product: what one unit is made of, and how many more units the stock is enough for
@@ -2323,7 +2325,10 @@ async function measureFile(file) {
     const L = d.screw ? d.shank : d.length, D = d.screw ? d.dia : d.width;
     // not in the inventory yet (no part of this size): offer to add it, with the size and a photo filled in
     const known = d.matches.some(x => x.fits);
-    const forPart = S.measureFor && S.part && S.part.part.id === S.measureFor ? S.part.part : null;
+    let forPart = S.measureFor && S.part && S.part.part.id === S.measureFor ? S.part.part : null;
+    // found by its photo but no size saved yet: offer to save the measured size to it
+    const lookAlike = !forPart && d.matches[0] && d.matches[0].no_size && d.matches[0].fits ? d.matches[0] : null;
+    if (lookAlike) forPart = lookAlike;
     const mLen = d.screw ? (d.std_len || L) : d.length, mDia = d.screw ? (d.thread ? parseFloat(d.thread.slice(1)) : D) : d.width;
     const addNew = async () => {
       const name = d.screw ? `${d.thread ? d.thread + ' x ' : ''}${fmtQ(d.std_len || L)} screw` : '';
@@ -2335,11 +2340,11 @@ async function measureFile(file) {
     const m = modal({
       title: d.screw ? (d.thread && d.std_len ? `${d.thread} × ${fmtQ(d.std_len)}` : `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm`) : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`,
       sub: d.screw ? `${d.std_len ? `Standard size ${d.thread || ''} × ${fmtQ(d.std_len)} · measured ` : 'Screw: '}length ${fmtQ(L)} mm without the head (${fmtQ(d.length)} mm with it), thread Ø ${fmtQ(D)} mm, head Ø ${fmtQ(d.head_dia)} mm` : `Length ${fmtQ(d.length)} mm, width ${fmtQ(d.width)} mm`,
-      body: `${forPart ? `<div class="ms-new ms-for">${IC.ruler}<div><b>Save to ${esc(forPart.name)}?</b><span>Length <b>${fmtQ(mLen)} mm</b>, diameter / width <b>${fmtQ(mDia)} mm</b>${forPart.size_len != null || forPart.size_dia != null ? ` (now ${forPart.size_len != null ? fmtQ(forPart.size_len) : '-'} mm, ${forPart.size_dia != null ? fmtQ(forPart.size_dia) : '-'} mm)` : ''}, and this measured photo is kept with the part.</span></div></div>` : known ? '' : `<div class="ms-new">${IC.plus}<div><b>Not in the inventory yet</b><span>No part of this size is saved. Add it now? The size and a photo are filled in for you.</span></div></div>`}<div class="ms"><div class="ms-pics">${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}${d.picture ? `<img class="ms-pic" src="${d.picture}" alt="The card, straightened">` : ''}</div>
+      body: `${forPart ? `<div class="ms-new ms-for">${IC.ruler}<div>${lookAlike ? `<b>Looks like ${esc(forPart.name)}</b><span>Found by its photo - no size saved for it yet. Save this size to it?</span><br>` : `<b>Save to ${esc(forPart.name)}?</b>`}<span>Length <b>${fmtQ(mLen)} mm</b>, diameter / width <b>${fmtQ(mDia)} mm</b>${forPart.size_len != null || forPart.size_dia != null ? ` (now ${forPart.size_len != null ? fmtQ(forPart.size_len) : '-'} mm, ${forPart.size_dia != null ? fmtQ(forPart.size_dia) : '-'} mm)` : ''}, and this measured photo is kept with the part.</span></div></div>` : known ? '' : `<div class="ms-new">${IC.plus}<div><b>Not in the inventory yet</b><span>No part of this size is saved. Add it now? The size and a photo are filled in for you.</span></div></div>`}<div class="ms"><div class="ms-pics">${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}${d.picture ? `<img class="ms-pic" src="${d.picture}" alt="The card, straightened">` : ''}</div>
         ${d.matches.length ? `<div class="fp-list">${d.matches.map((x, i) => `<button class="fp-i ${x.fits && !i ? 'first' : ''}" data-act="partOpen" data-id="${x.id}">
             <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
             <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${[x.size_len != null && `${fmtQ(x.size_len)} mm`, x.size_dia != null && `Ø ${fmtQ(x.size_dia)} mm`].filter(Boolean).join(' · ')} · ${fmtQ(x.qty)} ${esc(x.unit || '')} in stock</small></span>
-            <span class="fp-m ${x.fits ? 'good' : 'weak'}">${x.fits ? 'Fits' : 'Different size'}</span></button>`).join('')}</div>`
+            <span class="fp-m ${x.fits ? 'good' : 'weak'}">${x.no_size ? (x.fits ? 'Looks like it' : 'Maybe') : x.fits ? 'Fits' : 'Different size'}${x.look ? `<small>photo ${x.look}%</small>` : ''}</span></button>`).join('')}</div>`
           : `<div class="empty small">No part has a size yet. Enter the length and diameter in a part's details (Edit) and it can be found by measuring.</div>`}
         <p class="small muted fp-tip">The blue box shows what was measured. Hold the phone straight above the card for the best result (about ±0.3 mm).</p></div>`,
       foot: forPart

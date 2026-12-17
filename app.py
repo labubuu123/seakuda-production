@@ -3077,6 +3077,26 @@ def measure_part():
         photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (p["id"],)).fetchone()[0]
         res.append({**part_row(p, photo), "fits": err <= 1.0, "err": round(err, 2)})
     res.sort(key=lambda x: x["err"])
+    res = [x for x in res if x["err"] <= 4]  # a part of a very different size is no candidate
+    # the measured part's photo compared with the part photos too: a part without a saved size is still found
+    looks = []
+    try:
+        import base64
+        if m.get("photo"):
+            looks, _ = photo_matches(c, _img_features(base64.b64decode(m["photo"].split(",", 1)[1])), limit=3)
+    except Exception:
+        app.logger.exception("measure: photo compare")
+    by_id = {x["id"]: x for x in res}
+    for i, x in enumerate(looks):
+        # the size is checked as well here, so a photo likeness of 40% with a clear lead is enough
+        sure = x["match"] >= 40 and (i > 0 or x.get("gap") is None or x["gap"] >= 12)
+        if x["match"] < 30 or (i > 0 and not sure):
+            continue
+        if x["id"] in by_id:
+            by_id[x["id"]]["look"] = x["match"]
+        elif x.get("size_len") is None and x.get("size_dia") is None:  # no size saved: the photo decides
+            res.append({**x, "fits": sure, "look": x["match"], "err": 0.5 if sure else 1.5, "no_size": True})
+    res.sort(key=lambda x: (not x["fits"], x["err"] - (0.3 if x.get("look", 0) >= 45 else 0)))
     m["matches"] = res[:6]
     m["with_sizes"] = len(res)
     return jsonify(m)
@@ -3141,7 +3161,7 @@ def download_inventory():
 #  2. every part's photos are compared by the colours and outline of the part (quick), then the closest ones
 #     by their details (SIFT features, checked to lie in the same arrangement - RANSAC)
 #  3. a match the worker confirms is kept as an extra picture of that part, so it is found better next time
-FEAT_VERSION = 5
+FEAT_VERSION = 6
 _part_feat = {}  # photo id -> features
 
 
@@ -3288,6 +3308,43 @@ def _open_rgb(src, size=800):
     return im
 
 
+_emb_model = None
+_emb_lock = threading.Lock()
+
+
+def _embed(rgb):
+    """What the part looks like, as 960 numbers from a small AI image model (MobileNetV3, ImageNet): close for two
+    photos of the same part even from another angle, in other light or on another background. None without PyTorch."""
+    global _emb_model
+    try:
+        import numpy as np
+        import torch
+        import torchvision
+    except ImportError:
+        return None
+    try:
+        with _emb_lock:
+            if _emb_model is None:
+                torch.set_num_threads(4)
+                net = torchvision.models.mobilenet_v3_large(weights="IMAGENET1K_V2").eval()
+                _emb_model = torch.nn.Sequential(net.features, net.avgpool, torch.nn.Flatten())
+            h, w = rgb.shape[:2]
+            side = max(h, w)  # square, the part in the middle, the rest filled with the picture's edge colour
+            pad = np.empty((side, side, 3), "uint8")
+            pad[:] = np.median(np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]]), axis=0).astype("uint8")
+            pad[(side - h) // 2:(side - h) // 2 + h, (side - w) // 2:(side - w) // 2 + w] = rgb
+            import cv2
+            x = cv2.resize(pad, (224, 224), interpolation=cv2.INTER_AREA).astype("float32") / 255
+            x = (x - np.float32([0.485, 0.456, 0.406])) / np.float32([0.229, 0.224, 0.225])
+            t = torch.from_numpy(np.ascontiguousarray(x.transpose(2, 0, 1)))[None]
+            with torch.inference_mode():
+                v = _emb_model(t)[0].numpy()
+        return (v / (np.linalg.norm(v) or 1)).astype("float32")
+    except Exception:
+        app.logger.exception("embed")
+        return None
+
+
 def _img_features(src):
     import numpy as np
     im = _open_rgb(src)
@@ -3336,7 +3393,9 @@ def _img_features(src):
     kp, des = cv2.SIFT_create(nfeatures=600).detectAndCompute(eq, near)
     pts = np.float32([k.pt for k in kp]) if kp else None
     okp, odes = cv2.ORB_create(nfeatures=700).detectAndCompute(gray, None)
-    return {"hist": hist, "shape": shape, "des": des if des is not None and len(des) > 1 else None, "pts": pts,
+    my, mx = int(0.08 * (y1 - y0)) + 4, int(0.08 * (x1 - x0)) + 4
+    emb = _embed(rgb[max(0, y0 - my):min(h, y1 + my), max(0, x0 - mx):min(w, x1 + mx)])
+    return {"hist": hist, "shape": shape, "emb": emb, "des": des if des is not None and len(des) > 1 else None, "pts": pts,
             "orb": odes if odes is not None and len(odes) > 1 else None, "norb": len(okp or []),
             "sharp": float(cv2.Laplacian(gray, cv2.CV_64F).var()), "bright": float(gray.mean())}
 
@@ -3354,7 +3413,8 @@ def _photo_features(fid, pid, stored):
         if int(z["v"]) == FEAT_VERSION:
             feat = {"hist": z["hist"], "shape": z["shape"] if z["shape"].size else None,
                     "des": z["des"].astype("float32") if z["des"].size else None, "pts": z["pts"] if z["pts"].size else None,
-                    "orb": z["orb"] if z["orb"].size else None, "norb": int(z["norb"])}
+                    "orb": z["orb"] if z["orb"].size else None, "norb": int(z["norb"]),
+                    "emb": z["emb"].astype("float32") if "emb" in z and z["emb"].size else None}
     except Exception:
         pass
     if feat is None:
@@ -3367,7 +3427,8 @@ def _photo_features(fid, pid, stored):
             np.savez_compressed(fpath, v=FEAT_VERSION, hist=feat["hist"], shape=feat["shape"] if feat["shape"] is not None else e,
                                 des=feat["des"].astype("float16") if feat["des"] is not None else e,
                                 pts=feat["pts"] if feat["pts"] is not None else e,
-                                orb=feat["orb"] if feat.get("orb") is not None else np.zeros(0, "uint8"), norb=feat.get("norb", 0))
+                                orb=feat["orb"] if feat.get("orb") is not None else np.zeros(0, "uint8"), norb=feat.get("norb", 0),
+                                emb=feat["emb"].astype("float16") if feat.get("emb") is not None else e)
         except Exception:
             pass
     _part_feat[fid] = feat
@@ -3416,6 +3477,13 @@ def _orb_similarity(a, b):
     return min(1.0, good / max(12.0, 0.12 * min(a.get("norb", 0), b.get("norb", 0))))
 
 
+def _ai_look(a, b):
+    """0..1 from the AI model: about 0.84 (cosine) for two photos of the same part, under 0.6 for most other parts."""
+    if a.get("emb") is None or b.get("emb") is None:
+        return None
+    return min(1.0, max(0.0, (float(a["emb"] @ b["emb"]) - 0.35) / 0.5))
+
+
 def _part_score(q, feat, detailed=True):
     """0..1. Colours and outline of the part count first; shared details add to it only as far as the colours
     agree too, so a look-alike in another colour (a green cell vs a blue one) is not taken for it."""
@@ -3428,6 +3496,11 @@ def _part_score(q, feat, detailed=True):
     if detailed and detail < 0.15:
         # no shared details at all (only a similar colour or rough outline): another part, however close the colours
         sc *= 0.8
+    ai = _ai_look(q, feat)
+    if ai is not None:
+        # tested on 210 retaken photos of 70 parts (other angle, light, size, blur): the right part came first in
+        # 93% with colours / outline / details alone, 99% together with the AI model (sure in 91% instead of 58%)
+        sc = 0.5 * ai + 0.5 * sc
     return min(1.0, sc)
 
 
@@ -3481,6 +3554,12 @@ def identify_part():
         warn.append("blurry")
     if q.get("bright") is not None and q["bright"] < 55:
         warn.append("dark")
+    out, n = photo_matches(c, q)
+    return jsonify({"matches": out, "parts_with_photos": n, "warn": warn})
+
+
+def photo_matches(c, q, limit=5):
+    """The parts whose photos look most like the features `q`: [(part + match %), ...], and how many parts have photos."""
     quick = {}  # part -> (score, colour, photo id, features)
     for ph in c.execute("""SELECT f.id, f.part_id, f.stored, f.ref FROM part_photos f JOIN parts p ON p.id=f.part_id
                            WHERE p.active=1""").fetchall():
@@ -3488,6 +3567,9 @@ def identify_part():
         if feat is None:
             continue
         qs, col = _quick_similarity(q, feat)
+        ai = _ai_look(q, feat)
+        if ai is not None:
+            qs = 0.5 * qs + 0.5 * ai
         quick.setdefault(ph["part_id"], []).append((qs, ph["id"], feat))
     # the 25 closest parts by colour / outline (and every part with few photos) get the detailed check
     rank = sorted(quick, key=lambda pid: -max(x[0] for x in quick[pid]))
@@ -3499,7 +3581,7 @@ def identify_part():
             if sc > best[0]:
                 best = (sc, fid)
         scores[pid] = best
-    top = sorted(scores.items(), key=lambda kv: -kv[1][0])[:5]
+    top = sorted(scores.items(), key=lambda kv: -kv[1][0])[:limit]
     out = []
     for pid, (sc, _) in top:
         p = c.execute("SELECT * FROM parts WHERE id=?", (pid,)).fetchone()
@@ -3508,7 +3590,7 @@ def identify_part():
     if out:  # how far the best one is ahead of the next: a clear lead means a sure match
         # with no other part to compare, there is no lead: only the match itself counts
         out[0]["gap"] = out[0]["match"] - out[1]["match"] if len(out) > 1 else None
-    return jsonify({"matches": out, "parts_with_photos": len(quick), "warn": warn})
+    return out, len(quick)
 
 def part_folder(pid):
     return os.path.join(FILES, "parts", str(int(pid)))

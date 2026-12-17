@@ -2647,6 +2647,7 @@ body{{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;color:#111}}
 .small .sheet{{grid-template-columns:repeat(3,1fr)}} .small .lb{{height:25mm}} .small .qr{{width:20mm;height:20mm;flex:none}} .small .tx{{font-size:8.5pt}}
 .large .sheet{{grid-template-columns:repeat(2,1fr)}} .large .lb{{height:42mm}} .large .qr{{width:36mm;height:36mm;flex:none}} .large .tx{{font-size:12pt}}
 @media print{{.bar{{display:none}} .sheet{{padding:0}} @page{{margin:8mm}}}}
+@media screen and (max-width:700px){{.sheet{{grid-template-columns:1fr!important;padding:12px}} .bar span{{font-size:13px}}}}
 </style></head><body class="small">
 <div class="bar"><b>{len(parts)} label{'s' if len(parts) != 1 else ''}</b>
 <select onchange="document.body.className=this.value"><option value="small">Small labels (3 across)</option><option value="large">Large labels (2 across)</option></select>

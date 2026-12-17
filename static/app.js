@@ -1637,7 +1637,7 @@ async function showInventory() {
       </div></div>
     <div id="invList"><div class="empty">Loading…</div></div>
     <div class="inv-foot"><button class="btn sm" data-act="labelsList">${IC.file}Print QR labels for this list</button></div>`}
-    <button class="inv-fab" data-act="partNew" aria-label="Add part" title="Add part">${IC.plus}</button>`;
+    ${S.invView === 'bom' ? '' : `<button class="inv-fab" data-act="partNew" aria-label="Add part" title="Add part">${IC.plus}</button>`}`;
   if (S.invView === 'bom') return loadBom();
   $('#invSort').value = f.sort;
   let tm; $('#invQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); loadParts(); }, 250); };
@@ -1787,7 +1787,7 @@ async function loadBom() {
   const all = await api('/api/bom');
   const el = $('#bomView'); if (!el) return;
   S.bomAll = all;
-  el.innerHTML = `<div class="bom-top"><p class="small muted bom-intro">Write which parts one unit uses. The store then shows how many more units its stock is enough for. For Battery, UPS, LCD, Cradle and BUB the parts can also leave the stock by themselves when a chosen process step is ticked. Add your own products or kits (a new model, a repair kit…) with <b>New product or kit</b>.</p>
+  el.innerHTML = `<div class="bom-top"><p class="small muted bom-intro"><span class="bom-short">Which parts one unit uses, and how many more units the stock is enough for.</span><span class="bom-long">Write which parts one unit uses. The store then shows how many more units its stock is enough for. For Battery, UPS, LCD, Cradle and BUB the parts can also leave the stock by themselves when a chosen process step is ticked. Add your own products or kits (a new model, a repair kit…) with <b>New product or kit</b>.</span></p>
       <button class="btn pri" data-act="bomNew">${IC.plus}New product or kit</button></div>
     <div class="bom-grid">${all.map(b => {
       const pc = prod(b.product);
@@ -1800,7 +1800,7 @@ async function loadBom() {
             <span class="bom-st ${l.enough_for === 0 ? 'none' : l.low ? 'few' : ''}"><b>${fmtQ(l.qty)}</b><small>in stock · for ${l.enough_for ?? '–'}</small></span></div>`).join('')}</div>
           <div class="bom-foot"><span class="small muted bom-auto">${b.step ? `${IC.check} Taken out of stock when <b>${esc(b.step.name)}</b> is ticked` : b.own ? 'Take parts out with the button' : 'Parts are only counted, not taken out by themselves'}</span>
             <button class="btn sm" data-act="bomUse" data-p="${b.product}">− Take out parts for…</button></div>`
-        : '<div class="empty small">No parts listed yet.</div>'}
+        : '<div class="bom-empty small muted">No parts listed yet - tap Edit to add them.</div>'}
       </div></div>`;
     }).join('')}</div>`;
 }
@@ -1957,7 +1957,7 @@ function partForm(p, photo) {
   const list = (id, xs) => `<datalist id="${id}">${xs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   const m = modal({
     title: p ? `Edit ${esc(p.name)}` : 'Add part', sub: p ? 'Changes are written in the Activity Log.' : 'A component or part kept in the store.', wide: true,
-    body: `<div class="fgrid">
+    body: `<div class="fgrid pf-grid">
       <div class="full"><label class="f">Name *</label><input class="inp" id="pfName" value="${esc(v.name || '')}" placeholder="e.g. M3 x 8 screw, 12V fan, LCD cable"></div>
       <div><label class="f">Part number <span class="muted">(optional)</span></label><input class="inp mono" id="pfNo" value="${esc(v.part_no || '')}" placeholder="e.g. SK-FAN-1225" autocomplete="off"></div>
       <div><label class="f">Category <span class="muted">(optional)</span></label><input class="inp" id="pfCat" list="pfCats" value="${esc(v.category || '')}" placeholder="e.g. Screws, Cables, PCB">${list('pfCats', d.categories)}</div>

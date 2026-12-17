@@ -649,7 +649,7 @@ async function loadBurnIn(code, st, pre) {
   const el = $('#biList'); if (!el) return;
   const typing = document.activeElement && document.activeElement.id === 'biScan';
   el.innerHTML = `<div class="bi-h"><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit below when it goes into burn in'}</span></div></div>
-    ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" aria-label="Scan a serial number into the Burn In list" placeholder="Scan serial no." enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn pri" type="submit">Add</button></form>` : ''}
+    ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" aria-label="Scan a serial number into the Burn In list" placeholder="Scan serial no." enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn bi-pick" type="button" data-act="biPick" data-p="${esc(code)}" title="Choose from the units waiting for Burn In">${IC.seq}<span>Choose</span></button><button class="btn pri" type="submit">Add</button></form>` : ''}
     ${units.length ? `<div class="bi-list">${units.map(u => {
       const other = (u.next_step || '').split(' / ').filter(n => n.trim() && n.trim().toLowerCase() !== 'burn in');
       const sn = u.serial, cut = Math.max(0, sn.length - 10);
@@ -671,6 +671,42 @@ async function loadBurnIn(code, st, pre) {
     };
     if (typing) $('#biScan').focus();
   }
+}
+// choose units for the Burn In list: the ones whose next step is Burn In (or Burn In and another step both not done)
+async function biPick(code) {
+  if (!requireWorker()) return;
+  const list = await api('/api/burnin/ready?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' }));
+  const m = modal({
+    title: 'Add to the Burn In list', sub: list.length ? 'Units waiting for Burn In. Tick the ones going into burn in now.' : '',
+    body: list.length ? `<div class="bp-tools"><label class="bp-all"><input type="checkbox" id="bpAll"> Select all</label><span class="muted small" id="bpN">0 selected</span></div>
+      <div class="bp-list">${list.map(u => {
+        const other = (u.next_step || '').split(' / ').filter(n => n.trim() && n.trim().toLowerCase() !== 'burn in');
+        return `<label class="bp-row"><input type="checkbox" value="${esc(u.serial)}"><span class="mono bp-sn">${serTail(u.serial)}</span>
+          <span class="small muted">${u.status === 'Failed' ? '<b style="color:var(--red)">Failed</b>' : other.length ? esc(other.join(', ')) + ' also not done' : 'Next: Burn In'}</span></label>`;
+      }).join('')}</div>`
+      : '<div class="bp-empty muted">No units are waiting for Burn In right now.</div>',
+    foot: `<button class="btn" onclick="closeModal()">${list.length ? 'Cancel' : 'Close'}</button>${list.length ? '<button class="btn pri" id="bpGo" disabled>Add</button>' : ''}`,
+  });
+  if (!list.length) return;
+  const boxes = [...m.querySelectorAll('.bp-list input')], go = $('#bpGo', m), all = $('#bpAll', m);
+  const upd = () => {
+    const n = boxes.filter(b => b.checked).length;
+    $('#bpN', m).textContent = `${n} selected`; go.disabled = !n; go.textContent = n ? `Add ${n} to the list` : 'Add';
+    all.checked = n === boxes.length; all.indeterminate = n > 0 && n < boxes.length;
+    boxes.forEach(b => b.closest('.bp-row').classList.toggle('on', b.checked));
+  };
+  boxes.forEach(b => b.onchange = upd);
+  all.onchange = () => { boxes.forEach(b => b.checked = all.checked); upd(); };
+  go.onclick = async () => {
+    go.disabled = true;
+    let ok = 0;
+    for (const b of boxes.filter(x => x.checked)) {
+      try { await api('/api/burnin', { method: 'POST', body: { serial: b.value, product: code } }); ok++; } catch (e) { /* the message is shown */ }
+    }
+    closeModal();
+    if (ok) toast(`${ok} unit${ok > 1 ? 's' : ''} added to the Burn In list`, 'ok');
+    S.summary = null; route();
+  };
 }
 function fetchUnits(code) {
   const limit = S.listLimit || 500;
@@ -2673,6 +2709,7 @@ const ACT = {
   filterStatus: el => { S.list.status = el.dataset.s; route(); },
   drTab: el => { S.drawerTab = el.dataset.t; renderDrawer(); },
   setState: el => setState(el.dataset.state),
+  biPick: el => biPick(el.dataset.p),
   biCam: () => cameraScan({ onCode: t => { const i = $('#biScan'); if (i) { i.value = t; $('#biForm').requestSubmit(); } } }),
   goBurnIn: async el => {
     location.hash = '#/product/' + el.dataset.p;

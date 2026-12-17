@@ -1321,6 +1321,26 @@ def burnin_list():
     return jsonify(rows(c.execute(q, (product, *((bid,) if bid else ())))))
 
 
+@app.get("/api/burnin/ready")
+def burnin_ready():
+    """Units waiting for Burn In (next step is Burn In, or Burn In and another step both not done), not yet on the list."""
+    c = db()
+    product = request.args.get("product") or ""
+    st = burn_step(c, product)
+    if not st:
+        return jsonify([])
+    bid = view_batch_id(c)
+    q = f"""SELECT u.id, u.serial, u.status, u.next_step FROM units u
+            WHERE u.product=? AND u.state='active' {"AND u.batch_id=?" if bid else ""}
+              AND u.id NOT IN (SELECT unit_id FROM burnin)
+              AND u.id NOT IN (SELECT unit_id FROM records WHERE step_id=? AND done=1)
+            ORDER BY u.serial"""
+    name = st["name"].strip().lower()
+    out = [r for r in rows(c.execute(q, (product, *((bid,) if bid else ()), st["id"])))
+           if name in [n.strip().lower() for n in (r["next_step"] or "").split(" / ")]]
+    return jsonify(out)
+
+
 @app.post("/api/burnin")
 def burnin_add():
     d = body()

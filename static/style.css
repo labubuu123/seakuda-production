@@ -1621,3 +1621,15 @@ form.busy button{opacity:.6}
 .lang-btn{height:40px;gap:7px}
 .lang-btn .lbl{font-weight:600}
 @media (max-width:700px){.lang-btn{display:none}}
+/* ---- Burn In list: choose from the units waiting for Burn In */
+.bi-pick span{font-weight:600}
+.bp-tools{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.bp-all{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+.bp-list{display:flex;flex-direction:column;gap:6px;max-height:min(55vh,460px);overflow:auto}
+.bp-row{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:center;border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.bp-row input,.bp-all input{width:20px;height:20px;accent-color:var(--blue);margin:0}
+.bp-row .small{grid-column:2}
+.bp-row.on{border-color:var(--blue);background:var(--blue-s)}
+.bp-sn{font-size:14px;word-break:break-all}
+@media (max-width:700px){.bi-pick{padding:0 12px}.bi-pick span{display:none}}
+.bp-empty{padding:18px 4px;text-align:center}

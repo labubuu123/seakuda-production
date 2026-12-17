@@ -2340,7 +2340,7 @@ async function measureFile(file) {
     const m = modal({
       title: d.screw ? (d.thread && d.std_len ? `${d.thread} × ${fmtQ(d.std_len)}` : `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm`) : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`,
       sub: d.screw ? `${d.std_len ? `Standard size ${d.thread || ''} × ${fmtQ(d.std_len)} · measured ` : 'Screw: '}length ${fmtQ(L)} mm without the head (${fmtQ(d.length)} mm with it), thread Ø ${fmtQ(D)} mm, head Ø ${fmtQ(d.head_dia)} mm` : `Length ${fmtQ(d.length)} mm, width ${fmtQ(d.width)} mm`,
-      body: `${forPart ? `<div class="ms-new ms-for">${IC.ruler}<div>${lookAlike ? `<b>Looks like ${esc(forPart.name)}</b><span>Found by its photo - no size saved for it yet. Save this size to it?</span><br>` : `<b>Save to ${esc(forPart.name)}?</b>`}<span>Length <b>${fmtQ(mLen)} mm</b>, diameter / width <b>${fmtQ(mDia)} mm</b>${forPart.size_len != null || forPart.size_dia != null ? ` (now ${forPart.size_len != null ? fmtQ(forPart.size_len) : '-'} mm, ${forPart.size_dia != null ? fmtQ(forPart.size_dia) : '-'} mm)` : ''}, and this measured photo is kept with the part.</span></div></div>` : known ? '' : `<div class="ms-new">${IC.plus}<div><b>Not in the inventory yet</b><span>No part of this size is saved. Add it now? The size and a photo are filled in for you.</span></div></div>`}<div class="ms"><div class="ms-pics">${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}${d.picture ? `<img class="ms-pic" src="${d.picture}" alt="The card, straightened">` : ''}</div>
+      body: `${forPart ? `<div class="ms-new ms-for">${IC.ruler}<div>${lookAlike ? `<b>Looks like ${esc(forPart.name)}</b><span>Found by its photo - no size saved for it yet. Save this size to it?</span><br>` : `<b>Save to ${esc(forPart.name)}?</b>`}<span>Length <b>${fmtQ(mLen)} mm</b>, diameter / width <b>${fmtQ(mDia)} mm</b>${forPart.size_len != null || forPart.size_dia != null ? ` (now ${forPart.size_len != null ? fmtQ(forPart.size_len) : '-'} mm, ${forPart.size_dia != null ? fmtQ(forPart.size_dia) : '-'} mm)` : ''}, and this measured photo is kept with the part.</span></div></div>` : known ? '' : `<div class="ms-new">${IC.plus}<div><b>Not in the inventory yet</b><span>No part of this size is saved. Add it now? The size and a photo are filled in for you.</span></div></div>`}<div class="ms"><div class="ms-pics">${d.photo ? `<img class="ms-cut" src="${d.photo}" alt="The part">` : ''}${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}</div>
         ${d.matches.length ? `<div class="fp-list">${d.matches.map((x, i) => `<button class="fp-i ${x.fits && !i ? 'first' : ''}" data-act="partOpen" data-id="${x.id}">
             <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
             <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${[x.size_len != null && `${fmtQ(x.size_len)} mm`, x.size_dia != null && `Ø ${fmtQ(x.size_dia)} mm`].filter(Boolean).join(' · ')} · ${fmtQ(x.qty)} ${esc(x.unit || '')} in stock</small></span>
@@ -2359,35 +2359,54 @@ async function measureFile(file) {
       if (!requireWorker()) return;
       S.part = await api('/api/parts/' + forPart.id, { method: 'PATCH', body: { size_len: mLen, size_dia: mDia } });
       try {
-        if (d.photo) S.part = await uploadFiles(`/api/parts/${forPart.id}/photos`, [new File([await (await fetch(d.photo)).blob()], 'measured.jpg', { type: 'image/jpeg' })], sb);
+        if (d.photo) S.part = await uploadFiles(`/api/parts/${forPart.id}/photos`, [new File([await (await fetch(d.photo)).blob()], 'measured.jpg', { type: 'image/jpeg' })], sb, { keep_bg: '1' }); // already only the part
       } catch (e) { /* the size is saved even if the photo is not */ }
       S.measureFor = null; toast('Size and photo saved', 'ok'); partDetail(); partsChanged();
     });
 }
 async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
-// remove (or bring back) parts of a photo's background by hand: paint over the picture
-async function photoBgEdit(fid) {
+// remove (or bring back) parts of a photo's background by hand: paint over the picture. Its own layer above
+// everything, so a form underneath (Add part) keeps what was typed.
+function photoBgEdit(fid) {
   if (!requireWorker()) return;
+  bgEditor({
+    photo: `/api/partphotos/${fid}/edit/photo`, mask: `/api/partphotos/${fid}/edit/mask`,
+    auto: async () => { const r = await fetch(`/api/partphotos/${fid}/automask`); if (!r.ok) throw new Error((await r.json()).error); return r.blob(); },
+    save: async blob => {
+      const fd = new FormData(); fd.append('worker', S.worker); fd.append('mask', blob, 'mask.png');
+      const r = await fetch(`/api/partphotos/${fid}/mask`, { method: 'POST', body: fd }); const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      S.part = j; toast('Picture saved', 'ok'); partDetail(); partsChanged();
+    },
+  });
+}
+async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
-  const m = modal({
-    title: 'Edit background', sub: 'Paint over what is not part of the part. Faded = removed.', wide: true,
-    body: `<div class="be"><div class="be-tools">
+  const m = document.createElement('div'); m.className = 'be-wrap';
+  m.innerHTML = `<div class="be-box"><div class="be-head"><b>Edit background</b><small>Paint over what is not part of the part. Faded = removed.</small></div>
+    <div class="be"><div class="be-tools">
         <div class="seg be-mode"><button class="on" data-m="erase">Remove</button><button data-m="keep">Bring back</button></div>
         <div class="seg be-size"><button data-s="10">S</button><button class="on" data-s="22">M</button><button data-s="44">L</button></div>
-        <button class="btn sm" id="beAuto" title="Work out the background again, with the newest method">Auto again</button><button class="btn sm" id="beUndo" disabled>↶ Undo</button></div>
-      <div class="be-stage"><canvas id="beCv"></canvas><div class="pls-wait" id="beWait">Loading…</div></div></div>`,
-    foot: `<button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn" id="beAll">Keep all</button><button class="btn pri" id="beSave">${IC.check}Save</button>`,
-  });
-  $('#beCancel', m).onclick = () => partDetail();
+        ${auto ? '<button class="btn sm" id="beAuto" title="Work out the background again, with the newest method">Auto again</button>' : ''}<button class="btn sm" id="beUndo" disabled>↶ Undo</button></div>
+      <div class="be-stage"><canvas id="beCv"></canvas><div class="pls-wait" id="beWait">Loading…</div></div></div>
+    <div class="be-foot"><button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn" id="beAll">Keep all</button><button class="btn pri" id="beSave">${IC.check}Save</button></div></div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  $('#beCancel', m).onclick = close;
   let img, mk;
-  try { [img, mk] = await Promise.all([load(`/api/partphotos/${fid}/edit/photo`), load(`/api/partphotos/${fid}/edit/mask`)]); }
-  catch (e) { toast('Could not open the picture', 'err'); return partDetail(); }
+  try { [img, mk] = await Promise.all([load(photo), maskSrc ? load(maskSrc) : Promise.resolve(null)]); }
+  catch (e) { toast('Could not open the picture', 'err'); return close(); }
   const W = img.naturalWidth, H = img.naturalHeight, cv = $('#beCv', m), g = cv.getContext('2d');
   cv.width = W; cv.height = H; $('#beWait', m).remove();
   // the mask: opaque = kept, transparent = removed
   const mask = document.createElement('canvas'); mask.width = W; mask.height = H; const mg = mask.getContext('2d');
-  mg.drawImage(mk, 0, 0, W, H);
-  const d = mg.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; } mg.putImageData(d, 0, 0);
+  const setMask = im => {
+    mg.globalCompositeOperation = 'copy';
+    if (im) mg.drawImage(im, 0, 0, W, H); else { mg.fillStyle = '#fff'; mg.fillRect(0, 0, W, H); }
+    mg.globalCompositeOperation = 'source-over';
+    const d = mg.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; } mg.putImageData(d, 0, 0);
+  };
+  setMask(mk);
   const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tg = tmp.getContext('2d');
   const draw = () => {
     g.globalCompositeOperation = 'source-over'; g.drawImage(img, 0, 0);
@@ -2402,19 +2421,13 @@ async function photoBgEdit(fid) {
   m.querySelectorAll('.be-size button').forEach(b => b.onclick = () => { size = +b.dataset.s; m.querySelectorAll('.be-size button').forEach(x => x.classList.toggle('on', x === b)); });
   const snap = () => { undo.push(mg.getImageData(0, 0, W, H)); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
   undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u, 0, 0); draw(); } undoBtn.disabled = !undo.length; };
-  $('#beAuto', m).onclick = once(async function () {
+  if (auto) $('#beAuto', m).onclick = once(async function () {
     const lbl = this.innerHTML; this.disabled = true; this.innerHTML = 'Working…';
-    try {
-      const r = await fetch(`/api/partphotos/${fid}/automask`);
-      if (!r.ok) throw new Error((await r.json()).error);
-      const nm = await load(URL.createObjectURL(await r.blob()));
-      snap(); mg.globalCompositeOperation = 'copy'; mg.drawImage(nm, 0, 0, W, H); mg.globalCompositeOperation = 'source-over';
-      const d2 = mg.getImageData(0, 0, W, H); for (let i = 0; i < d2.data.length; i += 4) { d2.data[i + 3] = d2.data[i]; d2.data[i] = d2.data[i + 1] = d2.data[i + 2] = 255; } mg.putImageData(d2, 0, 0);
-      draw();
-    } catch (e) { toast(e.message || 'Could not work it out', 'err'); }
+    try { const nm = await load(URL.createObjectURL(await auto())); snap(); setMask(nm); draw(); }
+    catch (e) { toast(e.message || 'Could not work it out', 'err'); }
     this.disabled = false; this.innerHTML = lbl;
   });
-  $('#beAll', m).onclick = () => { snap(); mg.globalCompositeOperation = 'source-over'; mg.fillStyle = '#fff'; mg.fillRect(0, 0, W, H); draw(); };
+  $('#beAll', m).onclick = () => { snap(); setMask(null); draw(); };
   const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height, W / r.width]; };
   const paint = (x, y, k) => {
     mg.globalCompositeOperation = mode === 'erase' ? 'destination-out' : 'source-over';
@@ -2427,12 +2440,7 @@ async function photoBgEdit(fid) {
   cv.onpointerup = cv.onpointercancel = () => { last = null; };
   $('#beSave', m).onclick = once(async function () {
     const blob = await new Promise(r => mask.toBlob(r, 'image/png'));
-    const fd = new FormData(); fd.append('worker', S.worker); fd.append('mask', blob, 'mask.png');
-    try {
-      const r = await fetch(`/api/partphotos/${fid}/mask`, { method: 'POST', body: fd }); const j = await r.json();
-      if (!r.ok) throw new Error(j.error);
-      S.part = j; toast('Picture saved', 'ok'); partDetail(); partsChanged();
-    } catch (e) { toast(e.message || 'Could not save', 'err'); }
+    try { await save(blob, { img, mask }); close(); } catch (e) { toast(e.message || 'Could not save', 'err'); }
   });
 }
 
@@ -2531,15 +2539,28 @@ function partForm(p, photo, pre) {
     const url = URL.createObjectURL(pic.file);
     const paint = () => {
       t.innerHTML = `<img src="${!pic.keep && pic.cut ? pic.cut : url}" alt="">${pic.busy ? '<span class="pf-busy">Removing background…</span>' : ''}
-        <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>
+        <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>${pic.busy ? '' : `<button type="button" class="pf-ed" aria-label="Edit background" title="Remove the background by hand">${IC.edit}</button>`}
         ${pic.busy ? '' : pic.cut ? `<button type="button" class="pf-bg ${pic.keep ? '' : 'on'}">${pic.keep ? 'Original' : 'No background'}</button>` : '<span class="pf-bg off">As taken</span>'}`;
       t.querySelector('.pf-x').onclick = () => { pics.splice(pics.indexOf(pic), 1); t.remove(); };
       const b = t.querySelector('button.pf-bg'); if (b) b.onclick = () => { pic.keep = !pic.keep; paint(); };
+      const ed = t.querySelector('.pf-ed');
+      if (ed) ed.onclick = () => bgEditor({
+        photo: url, mask: pic.keep ? null : pic.maskUrl,
+        save: async (blob, { img, mask }) => {
+          // the preview: the part on white, as it will be saved
+          const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; const cg = c.getContext('2d');
+          cg.drawImage(img, 0, 0); cg.globalCompositeOperation = 'destination-in'; cg.drawImage(mask, 0, 0);
+          cg.globalCompositeOperation = 'destination-over'; cg.fillStyle = '#fff'; cg.fillRect(0, 0, c.width, c.height);
+          const k = Math.min(1, 700 / Math.max(c.width, c.height)), c2 = document.createElement('canvas'); c2.width = c.width * k; c2.height = c.height * k;
+          c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
+          pic.cut = c2.toDataURL('image/jpeg', 0.85); pic.mask = blob; pic.maskUrl = URL.createObjectURL(blob); pic.keep = false; paint();
+        },
+      });
     };
     pic.paint = paint; paint(); picList.insertBefore(t, $('#pfPicAdd', m));
     const fd = new FormData(); fd.append('photo', pic.file, pic.file.name || 'photo.jpg');
     pic.busy = true; paint();
-    fetch('/api/photo/cut', { method: 'POST', body: fd }).then(r => r.json()).then(d => { pic.cut = d.preview || null; })
+    fetch('/api/photo/cut', { method: 'POST', body: fd }).then(r => r.json()).then(d => { pic.cut = d.preview || null; pic.maskUrl = d.mask || null; })
       .catch(() => { pic.cut = null; }).finally(() => { pic.busy = false; if (t.isConnected) paint(); });
   };
   const addPic = f => { if (!f || !/^image\//.test(f.type || 'image/')) return; const pic = { file: f, keep: false }; pics.push(pic); showPic(pic); };
@@ -2559,7 +2580,7 @@ function partForm(p, photo, pre) {
     if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); toast('Part saved'); }
     else {
       S.part = await api('/api/parts', { method: 'POST', body: { ...body, qty: $('#pfQty', m).value } });
-      for (const pic of pics) { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [pic.file], this, pic.keep ? { keep_bg: '1' } : {}); } catch (e) { } }
+      for (const pic of pics) { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [pic.file], this, pic.keep ? { keep_bg: '1' } : pic.mask ? { mask: pic.mask } : {}); } catch (e) { } }
       const use = $('#pfUse', m)?.value;
       if (use) { try { S.part = await api(`/api/parts/${S.part.part.id}/usedin`, { method: 'POST', body: { product: use, qty: $('#pfUseQ', m).value } }); } catch (e) { } }
       toast(`${S.part.part.name} added`);

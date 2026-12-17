@@ -3036,18 +3036,15 @@ def measure_photo(data, live=False):
         zoom = cv2.resize(zoom, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
         ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(zoom, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])
         out["zoom"] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None
-        # a photo for a new part (no lines): not a thin strip for a long part - at most 4:3, with paper around it,
-        # so the whole part shows in a square tile
-        x0, y0, x1, y1 = x - pad, y - pad, x + w + pad, y + h + pad
-        cw, ch = x1 - x0, y1 - y0
-        if cw > ch * 4 / 3:
-            grow = (cw * 3 / 4 - ch) / 2; y0, y1 = y0 - grow, y1 + grow
-        elif ch > cw * 4 / 3:
-            grow = (ch * 3 / 4 - cw) / 2; x0, x1 = x0 - grow, x1 + grow
-        x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(W, int(x1)), min(Hh, int(y1))
-        paper = top.copy()
-        paper[area == 0] = np.median(top[card > 0], axis=0).astype("uint8")  # no black corner squares in it
-        clean_pic = paper[y0:y1, x0:x1]
+        # a photo for a new part: only the part, on white, cropped close around it - the outline just measured
+        # tells exactly what the part is (no card, no shadow, no black squares)
+        keep = cv2.drawContours(np.zeros((Hh, W), "uint8"), [cnt], -1, 255, -1)
+        keep = cv2.dilate(keep, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (MPX // 2 * 2 + 1, MPX // 2 * 2 + 1)))
+        alpha = cv2.GaussianBlur(keep, (0, 0), 1.2).astype("float32")[..., None] / 255
+        cut = (top.astype("float32") * alpha + 255 * (1 - alpha)).astype("uint8")
+        bx, by, bw, bh = cv2.boundingRect(keep)
+        m2 = 3 * MPX
+        clean_pic = cut[max(0, by - m2):min(Hh, by + bh + m2), max(0, bx - m2):min(W, bx + bw + m2)]
         kp = min(2.0, 1200 / max(clean_pic.shape[:2]))
         ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(cv2.resize(clean_pic, None, fx=kp, fy=kp, interpolation=cv2.INTER_CUBIC), cv2.COLOR_RGB2BGR),
                                [cv2.IMWRITE_JPEG_QUALITY, 88])
@@ -3663,7 +3660,20 @@ def add_part_photos(pid):
             os.remove(path)
             raise ApiError(f"{name} is larger than {MAX_FILE_MB} MB.")
         mime = f.mimetype
-        if not ref and request.form.get("keep_bg") != "1":  # shown photos: the part on white, without the table around it
+        hand = request.files.get("mask")
+        if not ref and hand:  # the background was already painted by hand (Add part): use that
+            import numpy as np
+            from PIL import Image
+            im = _open_rgb(path, 2000)
+            mk = Image.open(hand)
+            mk = mk.getchannel("A") if mk.mode in ("RGBA", "LA") else mk.convert("L")
+            a = np.asarray(mk.resize(im.size), "float32") / 255
+            if (a > 0.5).mean() >= 0.002:
+                base, ext = os.path.splitext(stored)
+                os.replace(path, os.path.join(folder, f"orig_{base}{ext}"))
+                stored, mime = _save_cut(folder, base, im, a), "image/jpeg"
+                size = os.path.getsize(os.path.join(folder, stored))
+        elif not ref and request.form.get("keep_bg") != "1":  # shown photos: the part on white, without the table around it
             cut = cut_background(path)
             if cut:
                 stored, mime = cut, "image/jpeg"
@@ -3754,13 +3764,17 @@ def photo_cut_preview():
         got.save(path)
         name = cut_background(path)
         if not name:
-            return jsonify({"preview": None})
+            return jsonify({"preview": None, "mask": None})
         with Image.open(os.path.join(tmp, name)) as im:
             im = im.convert("RGB")
             im.thumbnail((700, 700))
             b = io.BytesIO()
             im.save(b, "JPEG", quality=85)
-        return jsonify({"preview": "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()})
+        with Image.open(os.path.join(tmp, "mask_" + os.path.splitext(name)[0] + ".png")) as mk:  # for editing by hand
+            mb = io.BytesIO()
+            mk.convert("L").save(mb, "PNG", optimize=True)
+        return jsonify({"preview": "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode(),
+                        "mask": "data:image/png;base64," + base64.b64encode(mb.getvalue()).decode()})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

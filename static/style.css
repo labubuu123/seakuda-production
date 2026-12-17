@@ -1738,3 +1738,13 @@ form.busy button{opacity:.6}
 .pf-pics-tip{margin-top:6px}
 @media (max-width:700px){.pf-pic,.pf-add{width:calc((100% - 16px)/3);height:auto;aspect-ratio:1}}
 .pf-bg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;padding:0 4px;height:24px}
+.ms-pics .ms-cut{background:#fff;border:1px solid var(--line)}
+/* background editor: its own layer above the windows */
+.be-wrap{position:fixed;inset:0;z-index:95;background:rgba(15,23,42,.55);display:grid;place-items:center;padding:16px}
+.be-box{background:#fff;border-radius:18px;width:min(760px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.be-head{padding:16px 18px 8px}.be-head b{display:block;font-size:18px}.be-head small{color:var(--ink3);font-size:13.5px}
+.be-box .be{padding:0 18px;overflow:auto;min-height:0}
+.be-foot{display:flex;gap:8px;padding:12px 18px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.pf-ed{position:absolute;top:4px;left:4px;width:26px;height:26px;border:0;border-radius:99px;background:rgba(15,23,42,.65);color:#fff;display:grid;place-items:center;cursor:pointer}
+.pf-ed svg{width:13px;height:13px}
+@media (max-width:700px){.be-wrap{padding:0;place-items:end stretch}.be-box{border-radius:18px 18px 0 0;max-height:96vh}.be-foot .grow{display:none}.be-foot .btn{flex:1}}

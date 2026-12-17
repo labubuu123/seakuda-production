@@ -1631,5 +1631,13 @@ form.busy button{opacity:.6}
 .bp-row .small{grid-column:2}
 .bp-row.on{border-color:var(--blue);background:var(--blue-s)}
 .bp-sn{font-size:14px;word-break:break-all}
-@media (max-width:700px){.bi-pick{padding:0 12px}.bi-pick span{display:none}}
+/* phone: the scan box gets its own row; camera, Choose and Add share the row under it */
+@media (max-width:700px){
+  .bi-scan{flex-wrap:wrap;max-width:none}
+  .bi-scan .inp{flex:1 1 100%;font-family:inherit;letter-spacing:0}
+  .bi-scan .btn{flex:1 1 0;min-width:0;padding:0 10px;gap:6px}
+  .bi-scan .btn.pri{flex:1.4 1 0}
+  .bp-row{padding:12px}
+  .bp-sn{font-size:15px}
+}
 .bp-empty{padding:18px 4px;text-align:center}

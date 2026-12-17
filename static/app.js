@@ -46,6 +46,7 @@ const KIND = {
   text: { label: 'Text', desc: 'e.g. S/N, version' },
 };
 const IC = {
+  ruler: '<svg class="ic" viewBox="0 0 24 24"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7.5 12.5 2 2M10.5 9.5l1.5 1.5M13.5 6.5l2 2"/></svg>',
   layers: '<svg class="ic" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
   dash: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   seq: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
@@ -1628,7 +1629,8 @@ async function showInventory() {
     ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar">
       <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="Search name, part no., location…" value="${esc(f.q)}" autocomplete="off"></div>
         <button class="btn cam-only inv-cam" data-act="partCam" title="Scan a part number label (QR / barcode)" aria-label="Scan a part number label">${IC.cam}</button>
-        <button class="btn inv-find" data-act="partPhotoFind" title="Take a picture of a part to find which one it is">${IC.img}<span>Find by photo</span></button></div>
+        <button class="btn inv-find" data-act="partPhotoFind" title="Take a picture of a part to find which one it is">${IC.img}<span>Find by photo</span></button>
+        <button class="btn inv-find" data-act="partMeasure" title="Measure a part (e.g. a screw) on the measuring card">${IC.ruler}<span>Measure</span></button></div>
       <div class="inv-row2">
         <button class="chip ${f.low ? 'on' : ''}" id="invLow" title="Only parts at or below their low-stock level">Low stock <span class="c">0</span></button>
         <select class="inp" id="invCat" aria-label="Category"></select>
@@ -1890,6 +1892,37 @@ async function partUsedIn(pid, back) {
     toast('Parts list updated'); partDetail();
   });
 }
+
+// ---- measuring card: lay the part on the printed card, take a photo, get its size in mm and the parts of that size
+function measurePart() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+  inp.onchange = async () => {
+    const file = inp.files[0]; if (!file) return;
+    modal({ title: 'Measuring…', sub: 'Finding the card and the part', body: '<div class="loading-steps"><i></i><i></i><i></i></div>' });
+    const fd = new FormData(); fd.append('photo', file, file.name || 'photo.jpg');
+    let d;
+    try { const r = await fetch('/api/parts/measure', { method: 'POST', body: fd }); d = await r.json(); if (!r.ok) throw new Error(d.error); }
+    catch (e) {
+      return modal({ title: 'Could not measure', body: `<div class="banner amber">${IC.alert}<span>${esc(e.message || 'Please try again')}</span></div>
+        <p class="small muted">Lay the part flat in the white area of the printed measuring card, hold the phone straight above it so all 4 black corner squares are in the picture, in good light.</p>`,
+        foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Print measuring card</a><span class="grow"></span><button class="btn" onclick="closeModal()">Close</button><button class="btn pri" data-act="partMeasure">${IC.cam}Take again</button>` });
+    }
+    const L = d.screw ? d.shank : d.length, D = d.screw ? d.dia : d.width;
+    modal({
+      title: d.screw ? `${d.thread ? d.thread + ' × ' : ''}${fmtQ(L)} mm` : `${fmtQ(d.length)} × ${fmtQ(d.width)} mm`,
+      sub: d.screw ? `Screw: length ${fmtQ(L)} mm without the head (${fmtQ(d.length)} mm with it), thread Ø ${fmtQ(D)} mm, head Ø ${fmtQ(d.head_dia)} mm` : `Length ${fmtQ(d.length)} mm, width ${fmtQ(d.width)} mm`,
+      body: `<div class="ms"><div class="ms-pics">${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}${d.picture ? `<img class="ms-pic" src="${d.picture}" alt="The card, straightened">` : ''}</div>
+        ${d.matches.length ? `<div class="fp-list">${d.matches.map((x, i) => `<button class="fp-i ${x.fits && !i ? 'first' : ''}" data-act="partOpen" data-id="${x.id}">
+            <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
+            <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${[x.size_len != null && `${fmtQ(x.size_len)} mm`, x.size_dia != null && `Ø ${fmtQ(x.size_dia)} mm`].filter(Boolean).join(' · ')} · ${fmtQ(x.qty)} ${esc(x.unit || '')} in stock</small></span>
+            <span class="fp-m ${x.fits ? 'good' : 'weak'}">${x.fits ? 'Fits' : 'Different size'}</span></button>`).join('')}</div>`
+          : `<div class="empty small">No part has a size yet. Enter the length and diameter in a part's details (Edit) and it can be found by measuring.</div>`}
+        <p class="small muted fp-tip">The blue box shows what was measured. Hold the phone straight above the card for the best result (about ±0.3 mm).</p></div>`,
+      foot: `<a class="btn" href="/measure-card" target="_blank" rel="noopener">${IC.file}Card</a><span class="grow"></span><button class="btn" onclick="closeModal()">Close</button><button class="btn pri" data-act="partMeasure">${IC.ruler}Measure again</button>`,
+    });
+  };
+  inp.click();
+}
 async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
 function partDetail() {
   const { part: p, photos, moves } = S.part;
@@ -1905,7 +1938,7 @@ function partDetail() {
       <div class="small pd-used">${S.part.used_in && S.part.used_in.length ? `Used in: ${S.part.used_in.map(x => `<b>${esc(x.name)}</b> ×${fmtQ(x.qty)}`).join(' · ')}` : '<span class="muted">Not in any product\'s parts list</span>'}
         <button class="btn sm ghost" data-act="partUsedIn">${IC.plus}Add to a product</button></div>
       ${S.part.learned ? `<div class="small muted pd-learn">${IC.img} ${S.part.learned} more picture${S.part.learned > 1 ? 's' : ''} kept from confirmed photo searches (help find it)</div>` : ''}
-      <dl class="pd-info">${info('Part number', p.part_no && `<span class="mono">${esc(p.part_no)}</span>`)}${info('Category', esc(p.category))}${info('Location', esc(p.location))}
+      <dl class="pd-info">${info('Part number', p.part_no && `<span class="mono">${esc(p.part_no)}</span>`)}${info('Category', esc(p.category))}${info('Location', esc(p.location))}${info('Size', [p.size_len !== null && p.size_len !== undefined && `length ${fmtQ(p.size_len)} mm`, p.size_dia !== null && p.size_dia !== undefined && `Ø ${fmtQ(p.size_dia)} mm`].filter(Boolean).join(' · '))}
         ${info('Description', esc(p.description))}${info('Added', `${esc(p.created_by || '')} · ${fmtT(p.created_at)}`)}${info('Last change', `${esc(p.updated_by || '')} · ${fmtT(p.updated_at)}`)}</dl>
       <h4 class="pd-h">Stock history</h4>
       ${moves.length ? `<div class="pd-hist">${moves.map(m => `<div class="pd-mv"><span class="pd-d ${m.delta < 0 ? 'out' : 'in'}">${m.delta > 0 ? '+' : ''}${fmtQ(m.delta)}</span>
@@ -1967,6 +2000,9 @@ function partForm(p, photo) {
       <div><label class="f">Low-stock level <span class="muted">(optional)</span></label><input class="inp" id="pfMin" type="number" inputmode="decimal" min="0" step="any" value="${v.min_qty ?? ''}" placeholder="warn at or below"></div>
       ${p ? '' : `<div><label class="f">Used in product <span class="muted">(optional)</span></label><select class="inp" id="pfUse"><option value="">Not now</option></select></div>
       <div><label class="f">How many in one unit</label><input class="inp" id="pfUseQ" type="number" inputmode="decimal" min="0" step="any" value="1"></div>`}
+      <div><label class="f">Length, mm <span class="muted">(optional)</span></label><input class="inp" id="pfLen" type="number" inputmode="decimal" min="0" step="any" value="${v.size_len ?? ''}" placeholder="screw: without head, e.g. 8"></div>
+      <div><label class="f">Diameter / width, mm <span class="muted">(optional)</span></label><input class="inp" id="pfDia" type="number" inputmode="decimal" min="0" step="any" value="${v.size_dia ?? ''}" placeholder="screw: thread, e.g. 3"></div>
+      <div class="full small muted" style="margin-top:-6px">The size lets the measuring card tell parts that look alike apart (M3×8 and M3×10 screws).</div>
       <div class="full"><label class="f">Description</label><textarea class="inp" id="pfDesc" rows="3" placeholder="Size, supplier, which product it is for…">${esc(v.description || '')}</textarea></div>
       ${p ? '' : `<div class="full"><label class="f">Photos <span class="muted">(optional)</span></label>${photo ? '<div class="small muted" style="margin-bottom:6px">The picture you just took is added. Add more here if you like.</div>' : ''}<input class="inp" id="pfPics" type="file" accept="image/*" multiple></div>`}
     </div>`,
@@ -1977,7 +2013,7 @@ function partForm(p, photo) {
   $('#pfBack', m).onclick = () => p ? partDetail() : closeModal();
   $('#pfSave', m).onclick = once(async function () {
     const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: $('#pfCat', m).value, location: $('#pfLoc', m).value,
-      unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value };
+      unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value, size_len: $('#pfLen', m).value, size_dia: $('#pfDia', m).value };
     if (!body.name.trim()) { $('#pfName', m).focus(); return toast('Please enter the part name', 'err'); }
     if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); toast('Part saved'); }
     else {
@@ -2278,6 +2314,7 @@ const ACT = {
     if (location.hash === '#/inventory') showInventory(); else location.hash = '#/inventory';
   },
   partPhotoFind: () => partLiveScan(),
+  partMeasure: () => measurePart(),
   fpPick: el => { const id = +el.dataset.id; if ($('#fpLearn')?.checked) learnPhoto(id, S.findPhoto); openPart(id); },
   partCam: () => cameraScan({ title: 'Scan a part number label', onCode: async t => {
     const d = await api('/api/lookup?serial=' + encodeURIComponent(t));

@@ -216,6 +216,9 @@ def init_db():
         c.execute("ALTER TABLE products ADD COLUMN item_no TEXT DEFAULT ''")
     if "item_no" not in cols("bom_groups"):
         c.execute("ALTER TABLE bom_groups ADD COLUMN item_no TEXT DEFAULT ''")
+    for col in ("size_len", "size_dia"):  # size for the measuring card: length and diameter / width in mm
+        if col not in cols("parts"):
+            c.execute(f"ALTER TABLE parts ADD COLUMN {col} REAL")
     if "bom_step" not in cols("products"):  # parts list: take the parts out of stock when this step is done (or never)
         c.execute("ALTER TABLE products ADD COLUMN bom_step INTEGER")
     if "unit_id" not in cols("part_moves"):  # a stock move made for one unit (parts taken for it, or given back)
@@ -2217,6 +2220,9 @@ def qty_in(v, what, allow_empty=False):
 def part_row(r, photo=None):
     d = dict(r)
     d["qty"], d["min_qty"] = num_out(d["qty"]), num_out(d["min_qty"])
+    for k in ("size_len", "size_dia"):
+        if k in d:
+            d[k] = num_out(d[k])
     d["low"] = d["min_qty"] is not None and d["qty"] <= d["min_qty"]
     d["photo"] = photo
     return d
@@ -2243,6 +2249,8 @@ def clean_part(c, d, pid=None):
                          or c.execute("SELECT 1 FROM bom_groups WHERE item_no=? COLLATE NOCASE AND active=1 AND item_no<>''", (f["part_no"],)).fetchone()):
         raise ApiError(f"{f['part_no']} is the number of a product, not a part.")
     f["min_qty"] = qty_in(d.get("min_qty"), "Low-stock level", allow_empty=True)
+    f["size_len"] = qty_in(d.get("size_len"), "Length", allow_empty=True)
+    f["size_dia"] = qty_in(d.get("size_dia"), "Diameter / width", allow_empty=True)
     return f
 
 
@@ -2334,9 +2342,10 @@ def edit_part(pid):
     c = db()
     old = get_part(c, pid)
     f = clean_part(c, {**dict(old), **d}, pid)
-    show = lambda k, v: "" if v is None else num_out(v) if k == "min_qty" else v
+    NUM = ("min_qty", "size_len", "size_dia")
+    show = lambda k, v: "" if v is None else num_out(v) if k in NUM else v
     diff = [f"{k}: '{show(k, old[k])}' -> '{show(k, v)}'" for k, v in f.items()
-            if (old[k] if k != "min_qty" else num_out(old[k])) != (v if k != "min_qty" else num_out(v))]
+            if (old[k] if k not in NUM else num_out(old[k])) != (v if k not in NUM else num_out(v))]
     if diff:
         c.execute(f"UPDATE parts SET {', '.join(k + '=?' for k in f)}, updated_by=?, updated_at=? WHERE id=?",
                   (*f.values(), w, now(), pid))
@@ -2654,6 +2663,189 @@ body{{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;color:#111}}
 <button class="pri" onclick="print()">Print</button><button onclick="history.length>1?history.back():close()">Back</button>
 <span style="color:#555">Cut along the dashed lines, or use label paper. Scanning a label opens the part in Seakuda.</span></div>
 <div class="sheet">{cells or '<p>No parts chosen.</p>'}</div></body></html>"""
+    r = app.response_class(html, mimetype="text/html")
+    r.headers["Cache-Control"] = "no-cache"
+    return r
+
+
+# ---------------------------------------------------------------- measuring card: size of a part from a photo
+# A printed card with 4 ArUco markers (ids 0-3) in its corners. Their known positions turn the photo into a
+# straight top-down view at 10 pixels per mm, so the part lying on the card can be measured in mm.
+CARD_W, CARD_H, CARD_M = 150.0, 100.0, 18.0  # card and marker size, mm
+CARD_POS = {0: (0, 0), 1: (CARD_W - CARD_M, 0), 2: (CARD_W - CARD_M, CARD_H - CARD_M), 3: (0, CARD_H - CARD_M)}
+MPX = 10  # pixels per mm in the straightened view
+METRIC = [(1.6, "M1.6"), (2.0, "M2"), (2.5, "M2.5"), (3.0, "M3"), (4.0, "M4"), (5.0, "M5"), (6.0, "M6"), (8.0, "M8"), (10.0, "M10")]
+
+
+def _aruco():
+    import cv2
+    return cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+
+
+def measure_photo(data):
+    """Size of the part on the measuring card: overall length and width; for a screw-like part also the length
+    without the head and the thread diameter. Returns a dict, or raises ApiError with what to do."""
+    import base64
+    import numpy as np
+    import cv2
+    rgb = np.asarray(_open_rgb(data, 3000))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    corners, ids, _ = cv2.aruco.ArucoDetector(_aruco(), params).detectMarkers(gray)
+    found = {int(i): c.reshape(4, 2) for c, i in zip(corners, ids.ravel())} if ids is not None else {}
+    found = {k: v for k, v in found.items() if k in CARD_POS}
+    if len(found) < 3:
+        raise ApiError("The measuring card was not found. Put the part on the card so that all 4 black corner squares "
+                       "are in the photo, then take it again (straight from above, in good light).")
+    src, dst = [], []
+    for k, pts in found.items():
+        x, y = CARD_POS[k]
+        src += list(pts)
+        dst += [(x * MPX, y * MPX), ((x + CARD_M) * MPX, y * MPX), ((x + CARD_M) * MPX, (y + CARD_M) * MPX), (x * MPX, (y + CARD_M) * MPX)]
+    src, dst = np.float32(src), np.float32(dst)
+    H, _ = cv2.findHomography(src, dst, 0)  # all corners of all markers
+    fit = np.linalg.norm(cv2.perspectiveTransform(src[None], H)[0] - dst, axis=1).max() / MPX
+    if fit > 1.5:  # the corners do not agree: the card is bent, folded or not flat
+        raise ApiError("The measuring card does not lie flat (or a corner square is covered). Flatten the card and take the photo again.")
+    W, Hh = int(CARD_W * MPX), int(CARD_H * MPX)
+    top = cv2.warpPerspective(rgb, H, (W, Hh), flags=cv2.INTER_LINEAR, borderValue=(255, 255, 255))
+    # where a part can lie: the card without its markers and a thin edge
+    area = np.zeros((Hh, W), "uint8")
+    cv2.rectangle(area, (3 * MPX, 3 * MPX), (W - 3 * MPX, Hh - 3 * MPX), 255, -1)
+    for x, y in CARD_POS.values():
+        cv2.rectangle(area, (int((x - 2) * MPX), int((y - 2) * MPX)), (int((x + CARD_M + 2) * MPX), int((y + CARD_M + 2) * MPX)), 0, -1)
+    g = cv2.GaussianBlur(cv2.cvtColor(top, cv2.COLOR_RGB2GRAY), (5, 5), 0)
+    sat = cv2.cvtColor(top, cv2.COLOR_RGB2HSV)[..., 1]
+    bg = float(np.median(g[area > 0]))
+    mask = (((g < bg - 35) | (sat > 70)) & (area > 0)).astype("uint8") * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), "uint8"))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), "uint8"))
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    def inside(c):  # not touching the edge of the measuring area (e.g. the table showing at a corner)
+        x, y, w, h = cv2.boundingRect(c)
+        return x > 4 * MPX and y > 4 * MPX and x + w < W - 4 * MPX and y + h < Hh - 4 * MPX
+    cnts = [c for c in cnts if cv2.contourArea(c) > 3 * MPX * MPX and inside(c)]
+    if not cnts:
+        raise ApiError("No part was found on the card. Put it in the white middle of the card, not on the black squares.")
+    cnt = max(cnts, key=cv2.contourArea)
+    # the exact edge: halfway between the card's white and the part's own shade (a blurry edge counts half)
+    near = np.zeros_like(mask)
+    cv2.drawContours(near, [cnt], -1, 255, -1)
+    obj = float(np.median(g[near > 0]))
+    near = cv2.dilate(near, np.ones((2 * MPX + 1, 2 * MPX + 1), "uint8"))
+    fine = (((g < (bg + obj) / 2) | (sat > 70)) & (near > 0) & (area > 0)).astype("uint8") * 255
+    fine = cv2.morphologyEx(fine, cv2.MORPH_CLOSE, np.ones((5, 5), "uint8"))
+    fc, _ = cv2.findContours(fine, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if fc:
+        cnt = max(fc, key=cv2.contourArea)
+    (cx, cy), (rw, rh), ang = cv2.minAreaRect(cnt)
+    if rw < rh:
+        rw, rh, ang = rh, rw, ang + 90
+    # straighten the part (long side across) to read its width all along it
+    one = np.zeros_like(mask)
+    cv2.drawContours(one, [cnt], -1, 255, -1)
+    R = cv2.getRotationMatrix2D((cx, cy), ang, 1.0)
+    rot = cv2.warpAffine(one, R, (W, Hh), flags=cv2.INTER_NEAREST)
+    cols = (rot > 0).sum(axis=0)
+    xs = np.nonzero(cols)[0]
+    prof = cols[xs[0]:xs[-1] + 1] / MPX  # width in mm, from one end to the other
+    length = len(prof) / MPX
+    mid = prof[int(len(prof) * 0.2):max(int(len(prof) * 0.8), int(len(prof) * 0.2) + 1)]
+    core = float(np.median(mid)) if len(mid) else float(np.median(prof))
+    width = float(np.percentile(prof, 98))
+    out = {"length": round(length, 1), "width": round(width, 1), "markers": len(found)}
+    # a head: one end clearly wider than the rest (screws, bolts, pins)
+    head = None
+    sm = np.convolve(prof, np.ones(3) / 3, mode="same")
+    for side in (sm, sm[::-1]):
+        above = side > core * 1.35
+        start = next((i for i in range(min(len(side), int(1.5 * MPX))) if above[i]), None)  # the very end may be slanted
+        if start is None:
+            continue
+        i = start
+        while i < len(side) and above[i]:
+            i += 1
+        if i - start >= 0.6 * MPX and (head is None or i > head):
+            head = i
+    if head and width > core * 1.4 and length > 2.2 * core:
+        out.update({"screw": True, "shank": round(length - head / MPX, 1), "dia": round(core, 1), "head_dia": round(width, 1)})
+        near = min(METRIC, key=lambda m: abs(m[0] - core))
+        if abs(near[0] - core) <= 0.35:
+            out["thread"] = near[1]
+    # a picture of what was measured, for the worker to check
+    show = top.copy()
+    cv2.drawContours(show, [cnt], -1, (220, 30, 30), 3)
+    box = cv2.boxPoints(((cx, cy), (rw, rh), ang)).astype("int32")
+    cv2.drawContours(show, [box], -1, (37, 99, 235), 2)
+    ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(show, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 80])
+    out["picture"] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None
+    x, y, w, h = cv2.boundingRect(box)  # close-up of the part, to check the outline
+    pad = 4 * MPX
+    zoom = show[max(0, y - pad):min(Hh, y + h + pad), max(0, x - pad):min(W, x + w + pad)]
+    if zoom.size:
+        k = min(4.0, 600 / max(zoom.shape[:2]))
+        zoom = cv2.resize(zoom, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
+        ok, jpg = cv2.imencode(".jpg", cv2.cvtColor(zoom, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 85])
+        out["zoom"] = "data:image/jpeg;base64," + base64.b64encode(jpg.tobytes()).decode() if ok else None
+    return out
+
+
+@app.post("/api/parts/measure")
+def measure_part():
+    got = request.files.get("photo")
+    if not got:
+        raise ApiError("No picture received.")
+    m = measure_photo(got.read())
+    c = db()
+    L = m.get("shank", m["length"]) if m.get("screw") else m["length"]
+    D = m.get("dia", m["width"]) if m.get("screw") else m["width"]
+    res = []
+    for p in c.execute("SELECT * FROM parts WHERE active=1 AND (size_len IS NOT NULL OR size_dia IS NOT NULL)").fetchall():
+        errs = []
+        for want, got_v, tol in ((p["size_len"], L, max(0.8, 0.06 * (p["size_len"] or 0))), (p["size_dia"], D, 0.35)):
+            if want is not None:
+                errs.append(abs(got_v - want) / tol)
+        err = max(errs)
+        photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (p["id"],)).fetchone()[0]
+        res.append({**part_row(p, photo), "fits": err <= 1.0, "err": round(err, 2)})
+    res.sort(key=lambda x: x["err"])
+    m["matches"] = res[:6]
+    m["with_sizes"] = len(res)
+    return jsonify(m)
+
+
+@app.get("/measure-card")
+def measure_card():
+    """The measuring card to print (A4, at 100% / actual size)."""
+    import cv2
+    d = _aruco()
+
+    def marker(i, x, y):
+        bits = cv2.aruco.generateImageMarker(d, i, 6)  # 6 x 6 cells, black border included
+        cell = CARD_M / 6
+        return "".join(f'<rect x="{x + c * cell:.3f}" y="{y + r * cell:.3f}" width="{cell + 0.01:.3f}" height="{cell + 0.01:.3f}"/>'
+                       for r in range(6) for c in range(6) if bits[r, c] == 0)
+    marks = "".join(marker(i, x, y) for i, (x, y) in CARD_POS.items())
+    ticks = "".join(f'<line x1="{t}" y1="0" x2="{t}" y2="{4 if t % 10 == 0 else 2}" stroke="#000" stroke-width="0.2"/>'
+                    + (f'<text x="{t}" y="7.5" font-size="3" text-anchor="middle">{t // 10}</text>' if t % 10 == 0 else "")
+                    for t in range(0, 101))
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Seakuda measuring card</title>
+<style>body{{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;color:#111}}
+.bar{{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:#f1f5f9;border-bottom:1px solid #ddd}}
+.bar button{{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff}}
+.bar button.pri{{background:#2563eb;color:#fff;border-color:#2563eb;font-weight:600}}
+.page{{padding:15mm}} h1{{font-size:16pt;margin:0 0 2mm}} p{{margin:0 0 4mm;font-size:10pt;max-width:170mm}}
+@media print{{.bar{{display:none}} .page{{padding:0}} @page{{size:A4;margin:15mm}}}}</style></head><body>
+<div class="bar"><button class="pri" onclick="print()">Print</button><button onclick="history.length>1?history.back():close()">Back</button>
+<span>Print at <b>100% / Actual size</b> (not "Fit to page"). Then check the 10 cm line with a ruler.</span></div>
+<div class="page"><h1>Seakuda measuring card</h1>
+<p>Lay one part flat in the white area, take the photo straight from above so all 4 black squares are in it, in good light. Keep the card flat and clean.</p>
+<svg width="{CARD_W:g}mm" height="{CARD_H:g}mm" viewBox="0 0 {CARD_W:g} {CARD_H:g}" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+<rect x="0.1" y="0.1" width="{CARD_W - 0.2:g}" height="{CARD_H - 0.2:g}" fill="#fff" stroke="#bbb" stroke-width="0.2"/><g fill="#000">{marks}</g></svg>
+<p style="margin-top:6mm">Check: this line must measure exactly 10 cm. If not, print again at 100%.</p>
+<svg width="104mm" height="10mm" viewBox="-2 0 104 10" xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="0" x2="100" y2="0" stroke="#000" stroke-width="0.4"/>{ticks}</svg>
+</div></body></html>"""
     r = app.response_class(html, mimetype="text/html")
     r.headers["Cache-Control"] = "no-cache"
     return r

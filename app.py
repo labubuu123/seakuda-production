@@ -910,8 +910,10 @@ def summary():
         })
     recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
     sets = set_counts(c, bid)
+    low = [part_row(r) for r in c.execute("""SELECT * FROM parts WHERE active=1 AND min_qty IS NOT NULL AND qty<=min_qty
+                                              ORDER BY qty / (min_qty + 1), name COLLATE NOCASE""")]
     return jsonify({"products": out, "recent": recent, "excel": excel.status, "sets": sets,
-                    "batch": batch_brief(c, bid) if bid else None})
+                    "batch": batch_brief(c, bid) if bid else None, "parts_low": low})
 
 
 def set_counts(c, bid=None):
@@ -2254,6 +2256,8 @@ def list_parts():
     facet = lambda k: [r[0] for r in c.execute(f"SELECT DISTINCT {k} FROM parts WHERE active=1 AND {k}<>'' ORDER BY {k} COLLATE NOCASE")]
     return jsonify({"parts": parts, "categories": facet("category"), "locations": facet("location"),
                     "units": sorted({"pcs", "m", "kg", "box", "roll", "set", *facet("unit")}),
+                    "low_parts": [part_row(r) for r in c.execute("""SELECT * FROM parts WHERE active=1 AND min_qty IS NOT NULL
+                                    AND qty<=min_qty ORDER BY qty / (min_qty + 1), name COLLATE NOCASE""")],
                     "total": c.execute("SELECT COUNT(*) FROM parts WHERE active=1").fetchone()[0],
                     "low": c.execute("SELECT COUNT(*) FROM parts WHERE active=1 AND min_qty IS NOT NULL AND qty<=min_qty").fetchone()[0]})
 
@@ -2362,6 +2366,105 @@ def download_inventory():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+# ---- which part is this? A worker takes a picture; it is compared with the photos of every part in the store.
+# Works on this PC (OpenCV), no internet: shape details (ORB features) and colours (histogram) are compared,
+# and the closest parts are offered for the worker to choose from.
+_part_feat = {}  # photo id -> features
+
+
+def _img_features(path_or_bytes):
+    import io
+    import numpy as np
+    from PIL import Image, ImageOps
+    im = Image.open(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, bytes) else path_or_bytes)
+    im = ImageOps.exif_transpose(im).convert("RGB")
+    im.thumbnail((640, 640))
+    rgb = np.asarray(im)
+    try:
+        import cv2
+    except ImportError:  # no OpenCV: colours only
+        hsv = np.asarray(im.convert("HSV")).reshape(-1, 3)
+        hist, _ = np.histogramdd(hsv, bins=[16, 8, 4], range=[[0, 256]] * 3)
+        return {"hist": (hist / hist.sum()).astype("float32"), "des": None, "n": 0, "shape": None}
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    # the part itself: everything that differs from the background (judged from the picture's border)
+    border = np.concatenate([hsv[:8].reshape(-1, 3), hsv[-8:].reshape(-1, 3), hsv[:, :8].reshape(-1, 3), hsv[:, -8:].reshape(-1, 3)])
+    bg = np.median(border, axis=0)
+    diff = np.abs(hsv.astype("int16") - bg.astype("int16"))
+    diff[..., 0] = np.minimum(diff[..., 0], 180 - diff[..., 0])  # hue goes round
+    mask = ((diff[..., 0] > 12) & (hsv[..., 1] > 40)) | (diff[..., 1] > 45) | (diff[..., 2] > 45)
+    mask = cv2.morphologyEx(mask.astype("uint8") * 255, cv2.MORPH_OPEN, np.ones((5, 5), "uint8"))
+    if mask.mean() < 2:  # nothing stands out: use the whole picture
+        mask = np.full(mask.shape, 255, "uint8")
+    hist = cv2.calcHist([hsv], [0, 1, 2], mask, [16, 8, 4], [0, 180, 0, 256, 0, 256])
+    hist = (hist / (hist.sum() or 1)).astype("float32")
+    # outline: the part cut out, squared and shrunk, so its general form can be compared
+    ys, xs = np.nonzero(mask)
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    crop = cv2.GaussianBlur(cv2.Canny(gray[y0:y1, x0:x1], 60, 160), (9, 9), 0)
+    side = max(crop.shape)
+    sq = np.zeros((side, side), "uint8")
+    sq[(side - crop.shape[0]) // 2:(side - crop.shape[0]) // 2 + crop.shape[0], (side - crop.shape[1]) // 2:(side - crop.shape[1]) // 2 + crop.shape[1]] = crop
+    shape = cv2.resize(sq, (48, 48), interpolation=cv2.INTER_AREA).astype("float32")
+    kp, des = cv2.ORB_create(nfeatures=700).detectAndCompute(gray, None)
+    return {"hist": hist, "des": des, "n": len(kp or []), "shape": shape}
+
+
+def _similarity(a, b):
+    """0..1: how alike two pictures look (details, colours of the part, outline)."""
+    import numpy as np
+    try:
+        import cv2
+    except ImportError:
+        return float(np.minimum(a["hist"], b["hist"]).sum())
+    colour = max(0.0, 1 - float(cv2.compareHist(a["hist"], b["hist"], cv2.HISTCMP_BHATTACHARYYA)))
+    outline = 0.0
+    if a["shape"] is not None and b["shape"] is not None:
+        outline = max(0.0, float(cv2.matchTemplate(a["shape"], b["shape"], cv2.TM_CCOEFF_NORMED)[0][0]))
+    detail = 0.0
+    if a["des"] is not None and b["des"] is not None and len(a["des"]) > 1 and len(b["des"]) > 1:
+        pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(a["des"], b["des"], k=2)
+        good = sum(1 for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance)
+        detail = min(1.0, good / max(12.0, 0.12 * min(a["n"], b["n"])))
+    # detail decides when the parts have enough detail; colour and outline carry the plain ones
+    return max(detail, 0.5 * colour + 0.5 * outline) * 0.85 + 0.15 * colour
+
+
+@app.post("/api/parts/identify")
+def identify_part():
+    got = request.files.get("photo")
+    if not got:
+        raise ApiError("No picture received.")
+    data = got.read()
+    try:
+        q = _img_features(data)
+    except Exception:
+        raise ApiError("That picture could not be read. Please take it again.")
+    c = db()
+    best = {}
+    for ph in c.execute("""SELECT f.id, f.part_id, f.stored FROM part_photos f JOIN parts p ON p.id=f.part_id
+                           WHERE p.active=1""").fetchall():
+        feat = _part_feat.get(ph["id"])
+        if feat is None:
+            try:
+                feat = _img_features(os.path.join(part_folder(ph["part_id"]), ph["stored"]))
+            except Exception:
+                continue
+            _part_feat[ph["id"]] = feat
+        sc = _similarity(q, feat)
+        if sc > best.get(ph["part_id"], (0, None))[0]:
+            best[ph["part_id"]] = (sc, ph["id"])
+    top = sorted(best.items(), key=lambda kv: -kv[1][0])[:5]
+    out = []
+    for pid, (sc, photo) in top:
+        p = c.execute("SELECT * FROM parts WHERE id=?", (pid,)).fetchone()
+        out.append({**part_row(p, photo), "match": round(100 * sc)})
+    with_photos = c.execute("""SELECT COUNT(DISTINCT part_id) FROM part_photos f JOIN parts p ON p.id=f.part_id
+                               WHERE p.active=1""").fetchone()[0]
+    return jsonify({"matches": out, "parts_with_photos": with_photos})
+
+
 def part_folder(pid):
     return os.path.join(FILES, "parts", str(int(pid)))
 
@@ -2435,6 +2538,7 @@ def delete_part_photo(fid):
         raise ApiError("Picture not found.", 404)
     p = get_part(c, f["part_id"])
     c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
+    _part_feat.pop(fid, None)
     for name in (f["stored"], "thumb_" + os.path.splitext(f["stored"])[0] + ".jpg"):
         try:
             os.remove(os.path.join(part_folder(f["part_id"]), name))

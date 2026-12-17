@@ -162,7 +162,7 @@ function renderTabbar(page) {
     t(page === 'product', prodHref, IC.box, 'Products') +
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     t(page === 'shipping', '#/shipping', IC.ship, 'Sets') +
-    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'batches'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'batches', 'inventory'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span>${S.meta?.parts_low ? `<em class="tb-badge" title="Parts low on stock">${S.meta.parts_low}</em>` : ''}</button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -255,6 +255,7 @@ async function showDashboard() {
   view().innerHTML = `${batchBar()}
     <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
       <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
+    ${lowStockAlert(S.summary.parts_low)}
     <div class="kpis">
       ${kpi('Total units', sum(p => p.total), 'All products in ' + esc(viewBatch().name || 'this batch'), IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
@@ -1605,21 +1606,30 @@ function unpairedNote(r) {
 }
 
 // ------------------------------------------------------------------ inventory (parts and components in the store)
+function lowStockAlert(low) {
+  if (!low || !low.length) return '';
+  const show = low.slice(0, 3).map(p => `<b>${esc(p.name)}</b> ${fmtQ(p.qty)}/${fmtQ(p.min_qty)} ${esc(p.unit || '')}`).join(' · ');
+  return `<button class="low-alert" data-act="goLowStock">${IC.alert}<span class="grow"><b>${low.length} part${low.length > 1 ? 's' : ''} low on stock</b> - order more<small>${show}${low.length > 3 ? ` · and ${low.length - 3} more` : ''}</small></span><span class="la-go">View</span></button>`;
+}
 const fmtQ = v => v === null || v === undefined ? '' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
 async function showInventory() {
   S.inv = S.inv || { q: '', category: '', location: '', low: '', sort: 'name' };
   const f = S.inv;
   view().innerHTML = `
-    <div class="page-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
-      <div class="sp"></div><a class="btn" href="/download/inventory">${IC.xl}Export Excel</a><button class="btn pri lg" data-act="partNew">${IC.plus}Add part</button></div>
-    <div class="card inv-bar"><div class="toolbar">
-      <div class="search grow">${IC.search}<input class="inp" id="invQ" aria-label="Search parts" placeholder="Search name, part number, location, description…" value="${esc(f.q)}" autocomplete="off"></div>
-      <select class="inp" id="invCat" aria-label="Category"></select>
-      <select class="inp" id="invLoc" aria-label="Location"></select>
-      <button class="chip ${f.low ? 'on' : ''}" id="invLow" title="Only parts at or below their low-stock level">Low stock <span class="c">0</span></button>
-      <select class="inp" id="invSort" aria-label="Sort"><option value="name">Name A–Z</option><option value="part_no">Part number</option><option value="low">Low stock first</option><option value="qty">Fewest first</option><option value="updated">Recently changed</option></select>
-    </div></div>
-    <div id="invList"><div class="empty">Loading…</div></div>`;
+    <div class="page-h inv-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
+      <div class="sp"></div><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button></div>
+    <div class="card inv-bar">
+      <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="Search name, part no., location…" value="${esc(f.q)}" autocomplete="off"></div>
+        <button class="btn cam-only inv-cam" data-act="partCam" title="Scan a part number label (QR / barcode)" aria-label="Scan a part number label">${IC.cam}</button>
+        <button class="btn inv-find" data-act="partPhotoFind" title="Take a picture of a part to find which one it is">${IC.img}<span>Find by photo</span></button></div>
+      <div class="inv-row2">
+        <button class="chip ${f.low ? 'on' : ''}" id="invLow" title="Only parts at or below their low-stock level">Low stock <span class="c">0</span></button>
+        <select class="inp" id="invCat" aria-label="Category"></select>
+        <select class="inp" id="invLoc" aria-label="Location"></select>
+        <select class="inp" id="invSort" aria-label="Sort"><option value="name">Name A–Z</option><option value="part_no">Part number</option><option value="low">Low stock first</option><option value="qty">Fewest first</option><option value="updated">Recently changed</option></select>
+      </div></div>
+    <div id="invList"><div class="empty">Loading…</div></div>
+    <button class="inv-fab" data-act="partNew" aria-label="Add part" title="Add part">${IC.plus}</button>`;
   $('#invSort').value = f.sort;
   let tm; $('#invQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); loadParts(); }, 250); };
   $('#invCat').onchange = e => { f.category = e.target.value; loadParts(); };
@@ -1635,13 +1645,13 @@ async function loadParts() {
   S.invData = d;
   if (S.meta && S.meta.parts_low !== d.low) { S.meta.parts_low = d.low; renderNav(); }
   const opts = (list, cur, all) => `<option value="">${all}</option>` + [...new Set([...list, ...(cur ? [cur] : [])])].map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
-  $('#invCat').innerHTML = opts(d.categories, f.category, 'All categories'); $('#invCat').classList.toggle('on', !!f.category);
-  $('#invLoc').innerHTML = opts(d.locations, f.location, 'All locations'); $('#invLoc').classList.toggle('on', !!f.location);
+  $('#invCat').innerHTML = opts(d.categories, f.category, 'Category: all'); $('#invCat').classList.toggle('on', !!f.category);
+  $('#invLoc').innerHTML = opts(d.locations, f.location, 'Location: all'); $('#invLoc').classList.toggle('on', !!f.location);
   $('#invLow .c').textContent = d.low;
   $('#invSub').textContent = `Parts and components in the store · ${d.total} item${d.total === 1 ? '' : 's'}${d.low ? ` · ${d.low} low on stock` : ''}`;
   const filtered = f.q || f.category || f.location || f.low;
-  $('#invList').innerHTML = d.parts.length ? `<div class="inv-grid">${d.parts.map(partCard).join('')}</div>`
-    : `<div class="card empty"><div class="big">📦</div><b>${filtered ? 'Nothing matches' : 'No parts yet'}</b><p>${filtered ? 'Try another search, or clear the filters.' : 'Press “Add part” to add the first component or part in the store.'}</p></div>`;
+  $('#invList').innerHTML = (f.low ? '' : lowStockAlert(d.low_parts)) + (d.parts.length ? `<div class="inv-grid">${d.parts.map(partCard).join('')}</div>`
+    : `<div class="card empty"><div class="big">📦</div><b>${filtered ? 'Nothing matches' : 'No parts yet'}</b><p>${filtered ? 'Try another search, or clear the filters.' : 'Press “Add part” to add the first component or part in the store.'}</p></div>`);
 }
 function partCard(p) {
   return `<div class="card inv-card ${p.low ? 'low' : ''}" data-act="partOpen" data-id="${p.id}" tabindex="0">
@@ -1651,6 +1661,35 @@ function partCard(p) {
     <div class="inv-q"><b>${fmtQ(p.qty)}</b><small>${esc(p.unit || '')}</small>${p.low ? '<span class="inv-lowtag">Low</span>' : ''}</div>
   </div>`;
 }
+// take (or choose) a picture: the PC compares it with the photos of every part and shows the closest ones
+function findPartByPhoto() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+  inp.onchange = async () => {
+    const file = inp.files[0]; if (!file) return;
+    const url = URL.createObjectURL(file);
+    modal({ title: 'Which part is it?', sub: 'Comparing with the photos in the inventory…', body: `<div class="fp"><img class="fp-q" src="${url}" alt=""><div class="loading-steps"><i></i><i></i><i></i></div></div>` });
+    const fd = new FormData(); fd.append('photo', file, file.name || 'photo.jpg');
+    let d;
+    try { const r = await fetch('/api/parts/identify', { method: 'POST', body: fd }); d = await r.json(); if (!r.ok) throw new Error(d.error); }
+    catch (e) { closeModal(); return toast(e.message || 'Could not check the picture', 'err'); }
+    S.findPhoto = file;
+    const good = d.matches.filter(x => x.match >= 15);
+    const lbl = (x, i) => !i && x.match >= 45 ? ['good', 'Best match'] : x.match >= 25 ? ['ok', 'Possible'] : ['weak', 'Unlikely'];
+    modal({
+      title: 'Which part is it?', sub: d.parts_with_photos ? 'Closest parts by their photos - tap the right one.' : 'No part has a photo yet, so there is nothing to compare with.',
+      body: `<div class="fp"><img class="fp-q" src="${url}" alt="Your picture">
+        ${good.length ? `<div class="fp-list">${good.map((x, i) => `<button class="fp-i ${i ? '' : 'first'}" data-act="partOpen" data-id="${x.id}">
+            <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
+            <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${x.location ? '📍 ' + esc(x.location) + ' · ' : ''}${fmtQ(x.qty)} ${esc(x.unit || '')} in stock</small></span>
+            <span class="fp-m ${lbl(x, i)[0]}">${lbl(x, i)[1]}<small>${x.match}%</small></span></button>`).join('')}</div>`
+          : `<div class="empty small">${d.parts_with_photos ? 'No part looks like this picture.' : ''} Add photos to parts so they can be found by picture.</div>`}
+        <p class="small muted fp-tip">Tip: photograph the part on a plain background, the same way as its photo in the inventory. Labels with a QR code or barcode are found exactly with the scan button.</p></div>`,
+      foot: `<button class="btn" onclick="closeModal()">Close</button><button class="btn" data-act="partPhotoFind">${IC.cam}Take again</button><button class="btn pri" id="fpNew">${IC.plus}Add as new part</button>`,
+      onOpen: m => { $('#fpNew', m).onclick = () => partForm(null, S.findPhoto); },
+    });
+  };
+  inp.click();
+}
 async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
 function partDetail() {
   const { part: p, photos, moves } = S.part;
@@ -1658,11 +1697,11 @@ function partDetail() {
   modal({
     title: esc(p.name), sub: [p.part_no && `<span class="mono">${esc(p.part_no)}</span>`, p.category && esc(p.category)].filter(Boolean).join(' · '), wide: true,
     body: `<div class="pd">
-      <div class="pd-photos">${photos.map(ph => `<div class="pd-ph"><a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}?thumb=1" alt="${esc(ph.name)}"></a><button data-act="partPhotoDel" data-id="${ph.id}" title="Remove picture" aria-label="Remove picture">${IC.x}</button></div>`).join('')}
-        <button class="pd-add" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button></div>
       <div class="pd-stock ${p.low ? 'low' : ''}"><div><small>In stock</small><div><b>${fmtQ(p.qty)}</b> ${esc(p.unit || '')}</div>
           ${p.min_qty !== null ? `<small>${p.low ? '<b>Low on stock</b> · ' : ''}low-stock level ${fmtQ(p.min_qty)}</small>` : ''}</div>
         <div class="pd-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button><button class="btn" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div>
+      <div class="pd-photos">${photos.map(ph => `<div class="pd-ph"><a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}?thumb=1" alt="${esc(ph.name)}"></a><button data-act="partPhotoDel" data-id="${ph.id}" title="Remove picture" aria-label="Remove picture">${IC.x}</button></div>`).join('')}
+        <button class="pd-add" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button></div>
       <dl class="pd-info">${info('Part number', p.part_no && `<span class="mono">${esc(p.part_no)}</span>`)}${info('Category', esc(p.category))}${info('Location', esc(p.location))}
         ${info('Description', esc(p.description))}${info('Added', `${esc(p.created_by || '')} · ${fmtT(p.created_at)}`)}${info('Last change', `${esc(p.updated_by || '')} · ${fmtT(p.updated_at)}`)}</dl>
       <h4 class="pd-h">Stock history</h4>
@@ -1678,23 +1717,38 @@ function partMove(kind) {
   const p = S.part.part, u = esc(p.unit || '');
   const t = { out: ['Take out', 'How many are taken out', 'Used for (unit serial, set, repair, scrap…)', 'Take out'], in: ['Add stock', 'How many came in', 'From (supplier, PO / delivery no.) - optional', 'Add'],
     count: ['Count', 'How many are on the shelf now', 'Note - optional', 'Save count'] }[kind];
+  const recent = [...new Set(S.part.moves.filter(x => kind === 'out' ? x.delta < 0 : kind === 'in' ? x.delta > 0 : false).map(x => x.reason).filter(Boolean))].slice(0, 6);
   const m = modal({
     title: `${t[0]} · ${esc(p.name)}`, sub: `Now in stock: <b>${fmtQ(p.qty)}</b> ${u}`,
-    body: `<label class="f">${t[1]} (${u || 'pcs'})</label><input class="inp" id="pmQty" type="number" inputmode="decimal" min="0" step="any" ${kind === 'count' ? `value="${p.qty}"` : ''}>
-      <label class="f" style="margin-top:12px">${t[2]}</label><input class="inp" id="pmWhy" autocomplete="off">`,
+    body: `<label class="f" for="pmQty">${t[1]} (${u || 'pcs'})</label>
+      <div class="pm-step"><button type="button" class="pm-b" data-d="-1" aria-label="One less">−</button><input class="inp" id="pmQty" type="number" inputmode="decimal" min="0" step="any" value="${kind === 'count' ? p.qty : 1}"><button type="button" class="pm-b" data-d="1" aria-label="One more">+</button></div>
+      ${kind === 'count' ? '' : `<div class="pm-quick">${[1, 5, 10, 20, 50, 100].map(n => `<button type="button" class="chip" data-n="${n}">${n}</button>`).join('')}</div>`}
+      <div class="pm-after" id="pmAfter"></div>
+      <label class="f" for="pmWhy" style="margin-top:12px">${t[2]}</label><input class="inp" id="pmWhy" autocomplete="off" list="pmWhyL"><datalist id="pmWhyL">${recent.map(r => `<option value="${esc(r)}">`).join('')}</datalist>
+      ${recent.length ? `<div class="pm-quick pm-recent">${recent.map(r => `<button type="button" class="chip" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}`,
     foot: `<button class="btn" id="pmBack">Cancel</button><button class="btn pri" id="pmSave">${t[3]}</button>`,
   });
-  setTimeout(() => { $('#pmQty', m).focus(); $('#pmQty', m).select(); }, 50);
+  const qi = $('#pmQty', m), after = () => {
+    const n = parseFloat(qi.value), v = isNaN(n) ? null : kind === 'out' ? p.qty - n : kind === 'in' ? p.qty + n : n;
+    $('#pmAfter', m).innerHTML = v === null ? '' : v < 0 ? `<b class="bad">Not enough in stock (only ${fmtQ(p.qty)})</b>` : `After this: <b>${fmtQ(Math.round(v * 1000) / 1000)}</b> ${u}${p.min_qty !== null && v <= p.min_qty ? ' · <b class="bad">low on stock</b>' : ''}`;
+  };
+  qi.oninput = after; after();
+  m.querySelectorAll('.pm-b').forEach(b => b.onclick = () => { qi.value = Math.max(0, (parseFloat(qi.value) || 0) + +b.dataset.d); after(); });
+  m.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { qi.value = b.dataset.n; after(); });
+  m.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { $('#pmWhy', m).value = b.dataset.r; });
+  if (!isTouch()) setTimeout(() => { qi.focus(); qi.select(); }, 50);
   $('#pmBack', m).onclick = partDetail;
   $('#pmSave', m).onclick = once(async () => {
     S.part = await api(`/api/parts/${p.id}/stock`, { method: 'POST', body: { kind, qty: $('#pmQty', m).value, reason: $('#pmWhy', m).value } });
     toast(kind === 'count' ? 'Count saved' : kind === 'in' ? 'Stock added' : 'Taken out'); partDetail(); partsChanged();
+    const np = S.part.part;
+    if (np.low && kind !== 'in') toast(`⚠ ${np.name} is low on stock: ${fmtQ(np.qty)} ${np.unit || ''} left (alert level ${fmtQ(np.min_qty)}). Please order more.`, 'err');
   });
   m.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') $('#pmSave', m).click(); });
 }
 const partsChanged = () => { if ($('#invList')) loadParts(); };
 // add / edit a part
-function partForm(p) {
+function partForm(p, photo) {
   if (!requireWorker()) return;
   const d = S.invData || { categories: [], locations: [], units: ['pcs', 'm', 'kg', 'box', 'roll', 'set'] }, v = p || { unit: 'pcs' };
   const list = (id, xs) => `<datalist id="${id}">${xs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
@@ -1709,7 +1763,7 @@ function partForm(p) {
       ${p ? '' : `<div><label class="f">Quantity in stock now</label><input class="inp" id="pfQty" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>`}
       <div><label class="f">Low-stock level <span class="muted">(optional)</span></label><input class="inp" id="pfMin" type="number" inputmode="decimal" min="0" step="any" value="${v.min_qty ?? ''}" placeholder="warn at or below"></div>
       <div class="full"><label class="f">Description</label><textarea class="inp" id="pfDesc" rows="3" placeholder="Size, supplier, which product it is for…">${esc(v.description || '')}</textarea></div>
-      ${p ? '' : `<div class="full"><label class="f">Photos <span class="muted">(optional)</span></label><input class="inp" id="pfPics" type="file" accept="image/*" multiple></div>`}
+      ${p ? '' : `<div class="full"><label class="f">Photos <span class="muted">(optional)</span></label>${photo ? '<div class="small muted" style="margin-bottom:6px">The picture you just took is added. Add more here if you like.</div>' : ''}<input class="inp" id="pfPics" type="file" accept="image/*" multiple></div>`}
     </div>`,
     foot: `<button class="btn" id="pfBack">Cancel</button><button class="btn pri" id="pfSave">${p ? 'Save' : 'Add part'}</button>`,
   });
@@ -1722,7 +1776,7 @@ function partForm(p) {
     if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); toast('Part saved'); }
     else {
       S.part = await api('/api/parts', { method: 'POST', body: { ...body, qty: $('#pfQty', m).value } });
-      const pics = [...($('#pfPics', m).files || [])];
+      const pics = [...(photo ? [photo] : []), ...($('#pfPics', m).files || [])];
       if (pics.length) { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, pics, this); } catch (e) { } }
       toast(`${S.part.part.name} added`);
     }
@@ -2004,6 +2058,16 @@ const ACT = {
   },
   goSets: () => { location.hash = '#/shipping'; },
   partNew: () => partForm(null),
+  goLowStock: () => {
+    S.inv = { q: '', category: '', location: '', sort: 'low', ...(S.inv || {}), low: '1' };
+    if (location.hash === '#/inventory') showInventory(); else location.hash = '#/inventory';
+  },
+  partPhotoFind: () => findPartByPhoto(),
+  partCam: () => cameraScan({ title: 'Scan a part number label', onCode: async t => {
+    const d = await api('/api/lookup?serial=' + encodeURIComponent(t));
+    if (d && d.part_id) return openPart(d.part_id);
+    S.inv.q = t; if ($('#invQ')) $('#invQ').value = t; loadParts(); toast(`No part number “${t}” - searching for it instead`, 'err');
+  } }),
   partOpen: el => openPart(+el.dataset.id),
   partEdit: () => partForm(S.part.part),
   partMove: el => partMove(el.dataset.k),

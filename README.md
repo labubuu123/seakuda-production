@@ -59,7 +59,9 @@ The first time each phone opens the https address, the browser warns that the co
 - **Add part**: name, part number, category, location, unit (pcs, m, kg…), quantity in stock, a low-stock level, description and photos (on a phone, Add photo can use the camera).
 - Search by name, part number, location or description; filter by category or location; **Low stock** shows the parts at or below their low-stock level (the menu shows how many).
 - Tap a part to see its photos, details and stock history. **Take out** (say what it is used for), **Add stock** (from which supplier / delivery), or **Count** (set the number really on the shelf). Every change keeps who, when and why.
-- Scanning or typing a part number in the main scan box opens that part.
+- Scanning or typing a part number in the main scan box opens that part. On a phone the camera button next to the inventory search reads a part number label (QR / barcode).
+- **Find by photo**: take a picture of a part and the PC compares it with the photos of every part (shape details, colours and outline - on this PC, no internet). The closest parts are shown with a match %; tap the right one, or add it as a new part with that picture. It works best when parts have a clear photo on a plain background.
+- **Low-stock alerts**: a red warning on the Summary page and at the top of Inventory lists the parts at or below their level, the menu shows how many (on phones a red number on *More*), and taking out stock that makes a part low shows a warning straight away.
 - **Export Excel** on the Inventory page downloads the inventory alone (an *Inventory* sheet and a *Stock Moves* sheet). The main Excel file has the same two sheets.
 - **Remove** takes a part off the list; its history stays in the Activity Log. Photos are kept in `data/attachments/parts/`.
 

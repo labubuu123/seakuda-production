@@ -770,7 +770,7 @@ async function openUnit(id, keepQueue = false, scanned = false) {
 // Slide the unit page in at once after a scan; it fills in when the details arrive
 function showUnitLoading(serial) {
   S.queue = null; S.unitId = null;
-  $('#drawer').innerHTML = `<div class="dr-head"><div class="dr-top"><div class="ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="24" fill="none" stroke="#eef1f6" stroke-width="6"/></svg><b></b></div>
+  $('#drawer').innerHTML = `<div class="dr-head"><div class="dr-top"><div class="ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="25" fill="none" stroke="#eef1f6" stroke-width="4.5"/></svg><b></b></div>
     <div class="grow"><div class="small muted">Opening…</div><h2>${esc(serial)}</h2></div>
     <button class="btn icon ghost" data-act="closeDrawer" title="Close">${IC.x}</button></div></div>
     <div class="dr-body"><div class="loading-steps">${'<i></i>'.repeat(4)}</div></div>`;
@@ -814,7 +814,7 @@ function renderDrawer() {
   const pc = prod(u.product);
   const pct = u.total_count ? u.done_count / u.total_count : 0;
   const col = u.status === 'Failed' ? '#dc2626' : pct === 1 ? '#059669' : pc.color;
-  const C = 2 * Math.PI * 24;
+  const C = 2 * Math.PI * 25;
   const locked = u.state === 'scrapped' || u.state === 'shipped' || (ub && ub.status === 'Closed');
   const banner = {
     'Failed': ['red', IC.alert, `FAILED at: <b>${esc(u.fail_step || '')}</b>. Fix the problem and press “Retest” on that step.`],
@@ -829,7 +829,7 @@ function renderDrawer() {
       ${q.ids.length > 1 ? `<button class="btn sm" data-act="queuePrev">‹ Prev</button><button class="btn sm pri" data-act="queueNext">Next ›</button>` : ''}</div>` : ''}
     <div class="dr-head">
       <div class="dr-top">
-        <div class="ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="24" fill="none" stroke="#eef1f6" stroke-width="6"/><circle cx="29" cy="29" r="24" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C * pct} ${C}"/></svg><b>${Math.round(pct * 100)}%</b></div>
+        <div class="ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="25" fill="none" stroke="#eef1f6" stroke-width="4.5"/><circle cx="29" cy="29" r="25" fill="none" stroke="${col}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${C * pct} ${C}"/></svg><b>${Math.round(pct * 100)}<small>%</small></b></div>
         <div class="grow"><div class="row"><span class="small" style="color:${pc.color};font-weight:700;text-transform:uppercase;letter-spacing:.08em">${esc(prodName(u.product))}</span>${pill(u.status)}</div>
           <h2>${esc(u.serial)}</h2></div>
         <button class="btn icon ghost" data-act="closeDrawer" title="Close (Esc)">${IC.x}</button>

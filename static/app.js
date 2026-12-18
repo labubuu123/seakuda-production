@@ -2288,7 +2288,7 @@ async function showInventory() {
       </div></div>
     <div id="invList"><div class="empty">Loading…</div></div>
     <div class="inv-foot"><button class="btn sm" data-act="labelsList">${IC.file}Print QR labels for this list</button></div>`}
-    ${S.invView === 'bom' ? '' : `<button class="inv-fab" data-act="partNew" aria-label="Add part" title="Add part">${IC.plus}</button>`}`;
+    ${S.invView === 'bom' ? '' : `<button class="inv-fab" data-act="partNewPhoto" aria-label="Take a photo to add a part" title="Take a photo to add a part">${IC.cam}</button>`}`;
   if (S.invView === 'bom') return loadBom();
   $('#invSort').value = f.sort;
   let tm; $('#invQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); loadParts(); }, 250); };
@@ -2745,8 +2745,9 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     <div class="be"><div class="be-tools">
         <div class="seg be-mode"><button class="on" data-m="erase">Remove</button><button data-m="keep">Bring back</button></div>
         <div class="seg be-size"><button data-s="10">S</button><button class="on" data-s="22">M</button><button data-s="44">L</button></div>
+        <div class="seg be-view"><button class="on" data-v="edit">Edit</button><button data-v="result">Result</button></div>
         ${auto ? '<button class="btn sm" id="beAuto" title="Work out the background again, with the newest method">Auto again</button>' : ''}<button class="btn sm" id="beUndo" disabled>↶ Undo</button></div>
-      <div class="be-stage"><canvas id="beCv"></canvas><div class="pls-wait" id="beWait">Loading…</div></div></div>
+      <div class="be-stage"><canvas id="beCv"></canvas><div class="be-pip" title="The result, live"><canvas id="bePip"></canvas><small>Result</small></div><div class="pls-wait" id="beWait">Loading…</div></div></div>
     <div class="be-foot"><button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn" id="beAll">Keep all</button><button class="btn pri" id="beSave">${IC.check}Save</button></div></div>`;
   document.body.appendChild(m);
   const close = () => m.remove();
@@ -2766,12 +2767,29 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   };
   setMask(mk);
   const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tg = tmp.getContext('2d');
-  const draw = () => {
-    g.globalCompositeOperation = 'source-over'; g.drawImage(img, 0, 0);
-    tg.globalCompositeOperation = 'source-over'; tg.clearRect(0, 0, W, H); tg.fillStyle = 'rgba(255,255,255,.82)'; tg.fillRect(0, 0, W, H);
-    tg.globalCompositeOperation = 'destination-out'; tg.drawImage(mask, 0, 0);
-    g.drawImage(tmp, 0, 0);
+  // live result: the part on white, as it will be saved - in the corner while editing, or full size in "Result"
+  const pip = $('#bePip', m), pk = Math.min(1, 150 / Math.max(W, H)); pip.width = Math.round(W * pk); pip.height = Math.round(H * pk); const pg = pip.getContext('2d');
+  const res = document.createElement('canvas'); res.width = W; res.height = H; const rg = res.getContext('2d');
+  let view = 'edit', frame = 0;
+  const result = () => {
+    rg.globalCompositeOperation = 'source-over'; rg.clearRect(0, 0, W, H); rg.drawImage(img, 0, 0);
+    rg.globalCompositeOperation = 'destination-in'; rg.drawImage(mask, 0, 0);
+    rg.globalCompositeOperation = 'destination-over'; rg.fillStyle = '#fff'; rg.fillRect(0, 0, W, H);
   };
+  const paintNow = () => {
+    frame = 0; result();
+    g.globalCompositeOperation = 'source-over';
+    if (view === 'result') g.drawImage(res, 0, 0);
+    else {
+      g.drawImage(img, 0, 0);
+      tg.globalCompositeOperation = 'source-over'; tg.clearRect(0, 0, W, H); tg.fillStyle = 'rgba(255,255,255,.82)'; tg.fillRect(0, 0, W, H);
+      tg.globalCompositeOperation = 'destination-out'; tg.drawImage(mask, 0, 0);
+      g.drawImage(tmp, 0, 0);
+      pg.drawImage(res, 0, 0, pip.width, pip.height);
+    }
+  };
+  const draw = () => { if (!frame) frame = requestAnimationFrame(paintNow); }; // once a frame, so painting stays smooth on a phone
+  m.querySelectorAll('.be-view button').forEach(b => b.onclick = () => { view = b.dataset.v; m.querySelectorAll('.be-view button').forEach(x => x.classList.toggle('on', x === b)); m.querySelector('.be-pip').hidden = view === 'result'; draw(); });
   draw();
   let mode = 'erase', size = 22, last = null;
   const undo = [], undoBtn = $('#beUndo', m);
@@ -2862,7 +2880,7 @@ function partMove(kind) {
 }
 const partsChanged = () => { if ($('#invList')) loadParts(); };
 // add / edit a part
-function partForm(p, photo, pre) {
+function partForm(p, photo, pre, check) {
   if (!requireWorker()) return;
   const d = S.invData || { categories: [], locations: [], units: ['pcs', 'm', 'kg', 'box', 'roll', 'set'] }, v = p || { unit: 'pcs', ...(pre || {}) };
   const list = (id, xs) => `<datalist id="${id}">${xs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
@@ -2882,13 +2900,33 @@ function partForm(p, photo, pre) {
       <div><label class="f">Diameter / width, mm <span class="muted">(optional)</span></label><input class="inp" id="pfDia" type="number" inputmode="decimal" min="0" step="any" value="${v.size_dia ?? ''}" placeholder="screw: thread, e.g. 3"></div>
       <div class="full small muted" style="margin-top:-6px">The size lets the measuring card tell parts that look alike apart (M3×8 and M3×10 screws).</div>
       <div class="full"><label class="f">Description</label><textarea class="inp" id="pfDesc" rows="3" placeholder="Size, supplier, which product it is for…">${esc(v.description || '')}</textarea></div>
-      ${p ? '' : `<div class="full"><label class="f">Photos <span class="muted">(optional)</span></label>
+      ${p ? '' : `<div class="full ${photo ? 'pf-first' : ''}"><label class="f">Photos <span class="muted">(optional)</span></label>
         <div class="pf-pics" id="pfPicList"><button type="button" class="pd-add pf-add" id="pfPicAdd">${IC.cam}<span>Add photo</span></button></div>
         <div class="small muted pf-pics-tip">The background is removed automatically. Tap <b>Original</b> on a photo to keep it as taken.</div></div>`}
     </div>`,
     foot: `<button class="btn" id="pfBack">Cancel</button><button class="btn pri" id="pfSave">${p ? 'Save' : 'Add part'}</button>`,
   });
-  setTimeout(() => $('#pfName', m).focus(), 50);
+  if (!photo) setTimeout(() => $('#pfName', m).focus(), 50); // from the camera: the keyboard would hide the photo
+  // from the camera: compare the photo with the parts already saved, and warn when it looks like one of them,
+  // so the same part is not added twice (tap it to open it and add stock there instead)
+  let dupe = null;
+  if (check && photo) identifyPhoto(photo).then(d => {
+    const good = d.matches.filter(x => x.label || x.match >= 25).slice(0, 3); // a soft question from 25%: it only asks
+    if (!good.length || !m.isConnected) return;
+    dupe = { ...good[0], sure: sureMatch(d.matches[0], 0) && d.matches[0].id === good[0].id, asked: false };
+    const sure = dupe.sure;
+    const box = document.createElement('div'); box.className = `full pf-dupe ${sure ? 'sure' : ''}`;
+    box.innerHTML = `<div class="pf-dh">${IC.alert}<div><b>${sure ? 'This part is already in the inventory' : 'Is it one of these parts?'}</b>
+        <span>${sure ? 'The photo matches a saved part. Tap it to open it and add stock there, instead of adding it twice.' : 'The photo looks a bit like these saved parts. If it is one of them, tap it.'}</span></div></div>
+      <div class="fp-list">${good.map(x => `<button type="button" class="fp-i" data-id="${x.id}"><span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
+        <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${x.location ? '📍 ' + esc(x.location) + ' · ' : ''}<b class="fp-q2 ${x.low ? 'low' : ''}">${fmtQ(x.qty)} ${esc(x.unit || '')}</b> in stock</small></span>
+        <span class="fp-m ${x.label || sureMatch(x, good.indexOf(x)) ? 'good' : 'ok'}">${x.label ? 'Label read' : x.match + '%'}</span></button>`).join('')}</div>
+      <button type="button" class="btn sm pf-dnew">It is a different part – add it as new</button>`;
+    box.querySelectorAll('.fp-i').forEach(b => b.onclick = () => openPart(+b.dataset.id));
+    box.querySelector('.pf-dnew').onclick = () => { dupe = null; box.remove(); $('#pfName', m).focus(); };
+    $('.pf-grid', m).prepend(box);
+    if (sure && navigator.vibrate) navigator.vibrate(200);
+  }).catch(() => { });
   // photos: each one shown with its background removed (worked out on the server), or as taken
   const pics = [];
   const picList = $('#pfPicList', m);
@@ -2935,6 +2973,12 @@ function partForm(p, photo, pre) {
     const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: $('#pfCat', m).value, location: $('#pfLoc', m).value,
       unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value, size_len: $('#pfLen', m).value, size_dia: $('#pfDia', m).value };
     if (!body.name.trim()) { $('#pfName', m).focus(); return toast('Please enter the part name', 'err'); }
+    if (dupe && (dupe.sure || !dupe.asked)) { // it looks like a part that is already there: say so before adding (a sure match: until answered)
+      dupe.asked = true;
+      const box = $('.pf-dupe', m); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake');
+      return toast(dupe.sure ? `It looks like ${dupe.name} is already in the inventory. Tap it to add stock, or tap “It is a different part”.`
+        : `Check first: it may be ${dupe.name}, already in the inventory. Press “Add part” again to add it as new.`, 'err');
+    }
     if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); toast('Part saved'); }
     else {
       S.part = await api('/api/parts', { method: 'POST', body: { ...body, qty: $('#pfQty', m).value } });
@@ -3222,6 +3266,13 @@ const ACT = {
   },
   goSets: () => { location.hash = '#/shipping'; },
   partNew: () => partForm(null),
+  // phone: the camera button takes the photo first, then opens Add part with it (background removed, editable there)
+  partNewPhoto: () => {
+    if (!requireWorker()) return;
+    const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+    inp.onchange = async () => { const f = inp.files[0]; if (f) partForm(null, await smallPhoto(f, 1600), null, true); }; // smaller: the background comes off faster
+    inp.click();
+  },
   invMenu: () => modal({
     title: 'Inventory', body: `<div class="mm">
       <a class="mm-row" href="/download/inventory" onclick="closeModal()"><i class="mi">${IC.xl}</i><span><b>Export Excel</b><small>Parts, parts lists and stock history</small></span></a>

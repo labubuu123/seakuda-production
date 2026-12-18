@@ -1935,3 +1935,19 @@ a.lw-card{display:block;text-decoration:none;color:inherit}a.lw-card:hover{borde
 @media (max-width:700px){.ln-fbar{padding:0 12px}}
 .tr-fbar{padding:12px 16px 2px}.tr-runw[hidden],.tr-row[hidden]{display:none!important}
 @media (max-width:700px){.tr-fbar{padding:10px 12px 2px}}
+.pf-grid .pf-first{order:-1}
+/* Add part from the camera: it looks like a saved part */
+.pf-dupe{order:-2;background:var(--amber-s);border:1.5px solid #fcd34d;border-radius:12px;padding:12px;display:grid;gap:10px}
+.pf-dupe.sure{background:#fef2f2;border-color:#fca5a5}
+.pf-dh{display:flex;gap:10px;align-items:flex-start;color:#92400e}.pf-dupe.sure .pf-dh{color:#b91c1c}
+.pf-dh svg{flex:none;width:20px;height:20px;margin-top:1px}.pf-dh b{display:block;font-size:14.5px}.pf-dh span{font-size:13px;line-height:1.4;color:var(--ink2)}
+.pf-dupe .fp-list{margin:0}.pf-dupe .fp-i{background:#fff}.pf-dupe .pf-dnew{justify-self:start;background:#fff}
+.pf-dupe.shake{animation:pfShake .4s}
+@keyframes pfShake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+/* background editor: live result */
+.be-stage{position:relative}
+.be-pip{position:absolute;right:8px;bottom:8px;background:#fff;border-radius:10px;padding:4px;box-shadow:0 4px 14px rgba(15,23,42,.25);display:grid;justify-items:center;gap:1px;pointer-events:none}
+.be-pip canvas{display:block;max-width:110px;max-height:110px;border-radius:6px;cursor:default}
+.be-pip small{font-size:10.5px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.04em}
+.be-pip[hidden]{display:none}
+@media (max-width:700px){.be-pip canvas{max-width:84px;max-height:84px}}

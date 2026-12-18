@@ -1911,3 +1911,18 @@ form.busy button{opacity:.6}
 .tr-chip small{font-weight:500}
 @media (max-width:700px){.lw-list{padding:8px;gap:8px}.lw-card{padding:10px 11px}.lw-kids{padding-left:9px;margin-left:3px}}
 .tr-h1 a.tr-sn{color:var(--blue,#2f5cb8)}
+/* plain status sentence, help */
+.ln-say{display:flex;align-items:flex-start;gap:7px;margin-top:7px;font-size:13px;font-weight:600;color:var(--ink2);background:#f1f5f9;border-radius:8px;padding:5px 9px;line-height:1.35}
+.ln-say i{font-style:normal;font-weight:800;flex:none}
+.ln-say.ok{background:#ecfdf3;color:#166534}.ln-say.bad{background:#fef2f2;color:#b91c1c}.ln-say.wait{background:#fff7e6;color:#92400e}
+.ln-help{border:0;background:none;color:var(--blue,#2f5cb8);font-weight:600;font-size:13px;cursor:pointer;padding:4px 6px;margin-left:auto}
+.ln-more{display:block;width:100%;border:0;border-top:1px solid var(--line2);background:none;padding:11px;color:var(--ink2);font-weight:600;cursor:pointer}
+.ln-more:hover{background:#f8fafc}
+a.lw-card{display:block;text-decoration:none;color:inherit}a.lw-card:hover{border-color:#c7d2fe}
+.lw-card.ln-fail{box-shadow:inset 3px 0 0 var(--red)}.lw-card.ln-fail.fixed{box-shadow:inset 3px 0 0 #86efac}
+.ln-cols .lw-list{border-radius:0 0 var(--r) var(--r);margin-top:12px}
+.lh{display:grid;gap:10px}
+.lh-row{display:grid;grid-template-columns:96px 1fr;gap:10px;font-size:13.5px;line-height:1.45}.lh-row b{font-size:13px}
+.lh-k{display:grid;gap:5px;font-size:13px;color:var(--ink2);padding-top:10px;border-top:1px solid var(--line2)}.lh-k>.tr-chip,.lh-k>.ln-say{justify-self:start}
+@media (max-width:700px){.ln-help{margin-left:0;order:3}.lh-row{grid-template-columns:1fr;gap:1px}}
+.tr-runs.fold .tr-old{display:none}.tr-old .tr-run{opacity:.75}

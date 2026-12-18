@@ -527,6 +527,7 @@ async function traceLoad(q) {
   try { d = await api('/api/line/trace?q=' + encodeURIComponent(q)); }
   catch (e) { if (my === S.trSeq) out.innerHTML = `<div class="card tr-off">${IC.alert}<div><b>The production line records cannot be read right now</b><p>${esc(e.message)}</p></div></div>`; return; }
   if (my !== S.trSeq || !$('#trOut')) return;
+  S.trRoutes = d.routes || {};
   const link = (sn, txt) => `<a class="tr-link mono" href="#/trace/${encodeURIComponent(sn)}">${esc(txt || sn)}</a>`;
   if (d.item) {
     const it = d.item;
@@ -556,16 +557,21 @@ function traceItem(it, depth) {
   const by = {}; it.results.forEach(r => (by[r.station] = by[r.station] || []).push(r));
   const strip = Object.entries(by).map(([k, rs]) => { const last = rs[rs.length - 1];
     return `<span class="tr-chip ${last.pass === true ? 'ok' : last.pass === false ? 'bad' : ''}"><b>${esc(TR_ST[k] || k)}</b>${last.pass === true ? 'PASS' : last.pass === false ? 'FAIL' : 'Done'}${rs.length > 1 ? `<small>${rs.length}×</small>` : ''}</span>`; }).join('');
-  const runs = it.results.slice().reverse().map(r => `<div class="tr-runw"><button class="tr-run" ${r.detail ? `data-d="${r.station}/${r.id}"` : 'disabled'}>
+  const seen = new Set(), latest = r => { const k = r.station + r.label; if (seen.has(k)) return false; seen.add(k); return true; };
+  const ordered = it.results.slice().reverse(), older = ordered.filter(r => !latest(r)).length;
+  seen.clear();
+  const runs = ordered.map(r => `<div class="tr-runw ${latest(r) ? '' : 'tr-old'}"><button class="tr-run" ${r.detail ? `data-d="${r.station}/${r.id}"` : 'disabled'}>
       ${v(r.pass)}<span class="tr-rl"><b>${esc(r.label)}</b><small>${esc(r.summary)}</small></span>
       <span class="tr-rt">${esc(r.when)}${r.who ? `<small>${esc(r.who)}</small>` : ''}</span>${r.detail ? '<i class="tr-chev">›</i>' : '<i class="tr-chev"></i>'}</button><div class="tr-det" hidden></div></div>`).join('');
+  const stOf = {}; it.results.forEach(r => { const k = r.station === 'FT' && /PCBA/.test(r.label) ? 'PCBA' : r.station; stOf[k] = { when: r.when, pass: r.pass }; });
+  const say = lineStatusHtml({ model: it.model, kind: it.kind, st: stOf }, S.trRoutes);
   const meta = [it.model && 'Model ' + esc(it.model), it.work_order && 'WO ' + esc(it.work_order),
     it.installed ? 'Fitted ' + esc(it.installed.when) + (it.installed.who ? ' · ' + esc(it.installed.who) : '')
       : it.registered && 'Registered ' + esc(it.registered) + (it.registered_by ? ' · ' + esc(it.registered_by) : '')].filter(Boolean).join(' · ');
   const head = `<div class="tr-head"><div class="tr-h1"><span class="tr-type k-${esc(it.kind)}">${esc(it.type)}</span><b class="tr-name">${esc(it.name || it.model)}</b>
       <span class="tr-sn mono">${depth ? `<a class="tr-link" href="#/trace/${encodeURIComponent(it.serial)}" onclick="event.stopPropagation()">${esc(it.serial)}</a>` : esc(it.serial)}</span></div>
-      <div class="tr-meta">${meta}</div>${strip ? `<div class="tr-strip">${strip}</div>` : ''}</div>`;
-  const body = `${runs ? `<div class="tr-runs">${runs}</div>` : '<div class="tr-none">No station results</div>'}
+      <div class="tr-meta">${meta}</div>${say}${strip ? `<div class="tr-strip">${strip}</div>` : ''}</div>`;
+  const body = `${runs ? `<div class="tr-runs${older ? ' fold' : ''}">${runs}${older ? `<button class="ln-more tr-oldb" onclick="this.parentNode.classList.toggle('fold');this.textContent=this.parentNode.classList.contains('fold')?this.dataset.s:this.dataset.h" data-s="Show ${older} earlier tries" data-h="Hide earlier tries">Show ${older} earlier tries</button>` : ''}</div>` : '<div class="tr-none">No station results</div>'}
     ${it.parts.length ? `<div class="tr-parts"><div class="tr-ph">Inside · ${it.parts.length}</div>${it.parts.map(p => traceItem(p, depth + 1)).join('')}</div>` : ''}`;
   if (!depth) return `<div class="tr-top">${head}</div>${body}`;
   return `<details class="tr-item"><summary>${head}</summary><div class="tr-ib">${body}</div></details>`;
@@ -593,10 +599,48 @@ async function traceDetail(b) {
 // The station programs' own records (sorting, polarity, welding, assembly, functional test, HiPot). Kept apart
 // from Seakuda's own products and batches: their own section, a "read only" note on every page, and nothing here
 // ever writes to that database.
-const LINE_ST = [['BS', 'Sorting'], ['PC', 'Polarity'], ['WD', 'Welding'], ['BC', 'Assembly'], ['FT', 'Functional'], ['PCBA', 'PCBA test'], ['HP', 'HiPot']];
+const LINE_ST = [['BS', 'Sorting'], ['PC', 'Polarity'], ['WD', 'Welding'], ['BC', 'Assembly'], ['PCBA', 'Board test'], ['FT', 'Functional'], ['HP', 'HiPot']];
+const LINE_NAME = { BS: 'battery sorting', PC: 'polarity check', WD: 'welding', BC: 'assembly', PCBA: 'board test', FT: 'functional test', HP: 'HiPot safety test' };
+// One plain sentence a worker can act on: where this unit stands on its own route. The route is what the line has
+// recorded for that model (a UPS goes through HiPot, a battery through sorting and welding, a board through its test).
+function lineStatus(r, routes) {
+  const route = (routes || {})[r.model] || [], st = r.st || {};
+  const bad = [...route, 'BC'].find(k => st[k] && st[k].pass === false);
+  if (bad) return { c: 'bad', t: `Failed the ${LINE_NAME[bad]} (${st[bad].when.slice(5)}) – needs repair and a retest` };
+  const next = route.find(k => !st[k]);
+  if (next === 'PCBA') return { c: '', t: 'No board test result here – board tests since 9 Dec are kept at the test station' };
+  if (next) return { c: 'wait', t: `Next: ${LINE_NAME[next]}` };
+  if (!route.length) return { c: '', t: r.kind === 'part' ? 'This kind of part is not tested on the line' : 'No test results yet' };
+  return { c: 'ok', t: route.length > 1 ? `Passed all its tests (${route.map(k => LINE_NAME[k]).join(', ')})` : `Passed the ${LINE_NAME[route[0]]}` };
+}
+const lineStatusHtml = (r, routes) => { const x = lineStatus(r, routes); return `<div class="ln-say ${x.c}"><i>${x.c === 'ok' ? '✓' : x.c === 'bad' ? '✕' : x.c === 'wait' ? '⏳' : 'ⓘ'}</i>${esc(x.t)}</div>`; };
+const lineChips = r => LINE_ST.filter(([k]) => r.st[k]).map(([k, l]) => { const x = r.st[k];
+  return `<span class="tr-chip ${x.pass === true ? 'ok' : x.pass === false ? 'bad' : ''}" title="${esc(x.when + (x.note ? ' · ' + x.note : '') + (x.runs > 1 ? ' · tested ' + x.runs + ' times, the latest counts' : ''))}"><b>${l}</b>${x.pass === true ? 'PASS' : x.pass === false ? 'FAIL' : 'Done'}<small>${esc(x.when.slice(5, 10))}${x.runs > 1 ? ' · ' + x.runs + '×' : ''}</small></span>`; }).join('');
+// the head of one unit / battery / board card: type, name, serial; model; the plain sentence; the station chips
+function lineUnitHead(r, routes, meta = []) {
+  return `<div class="tr-head"><div class="tr-h1"><span class="tr-type k-${esc(r.kind || '')}">${esc(r.type)}</span><b class="tr-name">${esc(r.name || r.model)}</b>
+      <a class="tr-sn tr-link mono" href="#/trace/${encodeURIComponent(r.serial)}" onclick="event.stopPropagation()">${esc(r.serial)}</a></div>
+    <div class="tr-meta">${[r.model && 'Model ' + esc(r.model), ...meta].filter(Boolean).join(' · ')}</div>
+    ${lineStatusHtml(r, routes)}${lineChips(r) ? `<div class="tr-strip">${lineChips(r)}</div>` : ''}</div>`;
+}
+function lineHelp() {
+  const row = (k, t) => `<div class="lh-row"><b>${k}</b><span>${t}</span></div>`;
+  modal({ title: 'What do these mean?', sub: 'The production line, in the order a product goes through it.', body: `<div class="lh">
+    ${row('Sorting', 'Each battery cell is measured (voltage, resistance) so matching cells go together. No pass or fail: it is recorded as Done.')}
+    ${row('Polarity', 'A camera checks every cell faces the right way (28-cell battery only).')}
+    ${row('Welding', 'The cells are welded together; every weld is checked. NG = a bad weld.')}
+    ${row('Assembly', 'Each part is scanned into the product, so we know which board and battery are inside which unit.')}
+    ${row('Board test', 'The circuit board (PCBA) is tested on its own before it is built in.')}
+    ${row('Functional', 'The finished product is switched on and tested step by step (the 48V Battery also has Final 1 and Final 2 tests).')}
+    ${row('HiPot', 'High-voltage safety test of the finished UPS.')}
+    <div class="lh-k"><span class="tr-chip ok"><b>Functional</b>PASS<small>12-11 · 3×</small></span><span>The latest result, its date, and how many times it was tested. Only the latest counts: a unit that failed and then passed is fine.</span></div>
+    <div class="lh-k"><span class="ln-say ok" style="margin:0"><i>✓</i>Passed all its tests</span><span>Each item says in one line where it stands: passed, failed (needs repair and a retest), or the next step it is waiting for.</span></div>
+    <p class="faint small">These pages only show what the production line recorded. Nothing here can change it.</p></div>`, foot: `<button class="btn pri" onclick="closeModal()">OK</button>` });
+}
+
 function lineTabs(on) {
   const t = (k, href, label) => `<a class="ln-tab ${on === k ? 'on' : ''}" href="${href}">${label}</a>`;
-  return `<div class="ln-bar"><span class="ln-src">${IC.layers}<span>Production line records · read only</span></span>
+  return `<div class="ln-bar"><span class="ln-src">${IC.layers}<span>Production line records · read only</span></span><button class="ln-help" onclick="lineHelp()">? What do these mean?</button>
     <div class="ln-tabs">${t('ov', '#/line', 'Overview')}${t('wo', '#/line/wo', 'Work orders')}${t('trace', '#/trace', 'Trace')}${t('ft', '#/line/ft', 'FT export')}</div></div>`;
 }
 const lineErr = e => `<div class="card tr-off">${IC.alert}<div><b>The production line records cannot be read right now</b><p>${esc(e.message)}</p></div></div>`;
@@ -637,13 +681,14 @@ function lineOverviewDraw(d) {
     <div class="card ln-card"><div class="card-h ln-ch"><h3>Last 14 days</h3><span class="faint small">${esc(day(d.days[0].d))} – ${esc(day(d.days[13].d))} · the darker bar is today</span></div>
       <div class="card-b ln-days">${rows}</div></div>
     <div class="ln-cols">
-      <div class="card"><div class="card-h"><h3>Recent finished products</h3></div><div class="ln-list">${d.recent.length ? d.recent.map(x => `<a class="ln-li" href="#/trace/${encodeURIComponent(x.serial)}">
-          <span class="grow"><b class="mono">${esc(x.serial)}</b><small>${esc(x.name)}${x.work_order ? ' · ' + esc(x.work_order) : ''} · ${esc(x.when)}</small></span>
-          ${x.hipot === true ? '<span class="tr-v ok">HiPot PASS</span>' : x.hipot === false ? '<span class="tr-v bad">HiPot FAIL</span>' : '<span class="tr-v">No HiPot</span>'}</a>`).join('') : '<div class="empty">None yet</div>'}</div></div>
-      <div class="card"><div class="card-h"><h3>Recent failures</h3></div><div class="ln-list">${d.defects.length ? d.defects.map(x => `<a class="ln-li" href="#/trace/${encodeURIComponent(x.serial)}">
-          <span class="ln-stc">${esc(x.station)}</span><span class="grow"><b>${esc(x.what)}</b><small class="mono">${esc(x.serial)}</small><small>${esc(x.when)}</small></span></a>`).join('') : '<div class="empty">No failures</div>'}</div></div>
+      <div class="card"><div class="card-h"><h3>Recent finished products</h3></div><div class="lw-list">${d.recent.length ? d.recent.map(x => `<div class="lw-card">${lineUnitHead(x, d.routes, [x.registered && 'Built ' + esc(x.registered)])}</div>`).join('') : '<div class="empty">None yet</div>'}</div></div>
+      <div class="card"><div class="card-h"><h3>Recent failures</h3><span class="grow"></span><span class="faint small">grouped per unit</span></div><div class="lw-list">${d.defects.length ? d.defects.map(x => `<a class="lw-card ln-fail ${x.fixed ? 'fixed' : ''}" href="#/trace/${encodeURIComponent(x.serial)}">
+          <div class="tr-h1"><b class="tr-name">${esc(x.name || '')}</b><span class="tr-sn tr-link mono">${esc(x.serial)}</span></div>
+          <div class="ln-say ${x.fixed ? 'ok' : 'bad'}"><i>${x.fixed ? '✓' : '✕'}</i>${x.fixed ? 'Passed when tested again – fixed' : 'Still failing – needs repair and a retest'}</div>
+          <div class="tr-meta">Failed the ${esc(LINE_NAME[x.station] || x.station)} ${x.times === 1 ? 'once' : x.times + ' times'} · last ${esc(x.when.slice(5))}</div>
+          ${x.what ? `<div class="tr-meta">What failed: ${esc(x.what)}</div>` : ''}</a>`).join('') : '<div class="empty">No failures</div>'}</div></div>
     </div>
-    <div class="card"><div class="card-h"><h3>Work orders</h3><span class="grow"></span><a class="btn sm ghost" href="#/line/wo">View all</a></div><div class="ln-list">${lineWoRows(d.work_orders.slice(0, 6))}</div></div>`;
+    <div class="card"><div class="card-h"><h3>Work orders</h3><span class="grow"></span><a class="btn sm ghost" href="#/line/wo">View all</a></div><div class="ln-list">${lineWoRows(d.work_orders.filter(w => !w.test).slice(0, 6))}</div></div>`;
 }
 function lineWoRows(ws) {
   return ws.length ? ws.map(w => `<a class="ln-li" href="#/line/wo/${encodeURIComponent(w.id)}"><span class="grow"><b class="mono">${esc(w.id)}</b><small>${esc(w.name || w.model || '')}${w.last ? ' · last ' + esc(w.last) : ''}</small></span>
@@ -655,7 +700,11 @@ async function showLineWos() {
     <div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search work order or product" aria-label="Search work orders"></div></div><div class="ln-list" id="lwList"><div class="empty">Loading…</div></div></div>`;
   let ws; try { ws = await api('/api/line/workorders'); } catch (e) { if (seq === S.navSeq) $('#lwList').outerHTML = lineErr(e); return; }
   if (seq !== S.navSeq) return;
-  const draw = () => { const q = $('#lwQ').value.trim().toLowerCase(); $('#lwList').innerHTML = lineWoRows(ws.filter(w => !q || (w.id + ' ' + w.name + ' ' + w.model).toLowerCase().includes(q))); };
+  const nt = ws.filter(w => w.test).length;
+  const draw = () => { const q = $('#lwQ').value.trim().toLowerCase(), all = S.lineShowTest || q;
+    $('#lwList').innerHTML = lineWoRows(ws.filter(w => (all || !w.test) && (!q || (w.id + ' ' + w.name + ' ' + w.model).toLowerCase().includes(q))))
+      + (nt && !q ? `<button class="ln-more" id="lwT">${S.lineShowTest ? 'Hide' : 'Show'} ${nt} trial / empty work orders</button>` : '');
+    const b = $('#lwT'); if (b) b.onclick = () => { S.lineShowTest = !S.lineShowTest; draw(); }; };
   $('#lwQ').oninput = draw; draw();
 }
 async function showLineWo(id) {
@@ -671,12 +720,7 @@ async function showLineWo(id) {
   const kids = {}, tops = [];
   rows.forEach(r => { if (r.depth && r.in) (kids[r.in] = kids[r.in] || []).push(r); else tops.push(r); });
   const sub = r => (kids[r.serial] || []).flatMap(k => [k, ...sub(k)]);
-  const chips = r => cols.filter(([k]) => r.st[k]).map(([k, l]) => { const x = r.st[k];
-    return `<span class="tr-chip ${x.pass === true ? 'ok' : x.pass === false ? 'bad' : ''}" title="${esc(x.when + (x.note ? ' · ' + x.note : '') + (x.runs > 1 ? ' · ' + x.runs + ' runs' : ''))}"><b>${l}</b>${x.pass === true ? 'PASS' : x.pass === false ? 'FAIL' : 'Done'}<small>${esc(x.when.slice(5, 10))}${x.runs > 1 ? ' · ' + x.runs + '×' : ''}</small></span>`; }).join('');
-  const head = (r, top) => `<div class="tr-head"><div class="tr-h1"><span class="tr-type k-${esc(r.type === 'Sub-product' ? 'product' : (r.type || '').toLowerCase())}">${esc(r.type)}</span><b class="tr-name">${esc(r.name || r.model)}</b>
-      <a class="tr-sn tr-link mono" href="#/trace/${encodeURIComponent(r.serial)}" onclick="event.stopPropagation()">${esc(r.serial)}</a></div>
-      <div class="tr-meta">${[r.model && 'Model ' + esc(r.model), top && r.registered && 'Registered ' + esc(r.registered), top && r.in && 'fitted in ' + esc(r.in)].filter(Boolean).join(' · ')}</div>
-      ${chips(r) ? `<div class="tr-strip">${chips(r)}</div>` : '<div class="tr-meta">No station results</div>'}</div>`;
+  const head = (r, top) => lineUnitHead(r, d.routes, [top && r.registered && 'Registered ' + esc(r.registered), top && r.in && 'fitted in ' + esc(r.in)]);
   const inside = r => { const ks = kids[r.serial] || []; if (!ks.length) return '';
     const bad = sub(r).filter(failed).length;
     return `<details class="lw-in"><summary>Inside · ${ks.length}${bad ? ` <span class="lw-bad">${bad} failed</span>` : ''}</summary><div class="lw-kids">${ks.map(k => `<div class="lw-kid">${head(k)}${inside(k)}</div>`).join('')}</div></details>`; };

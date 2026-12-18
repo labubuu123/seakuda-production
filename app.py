@@ -951,7 +951,7 @@ class _LineDb:
 
     def all(self, sql, args=()):
         cur = self.c.cursor()
-        cur.execute(sql.replace("%s", self.ph), args)
+        cur.execute(sql.replace("%s", self.ph), args or None)
         return cur.fetchall()
 
     def one(self, sql, args=()):
@@ -1082,7 +1082,7 @@ def line_trace():
             removed = [{"serial": r[0], "name": r[1] or "", "removed": _lt(r[2])} for r in L.all(
                 "SELECT i.serial, m.name, c.removed_at FROM composition c JOIN item i ON i.id = c.parent_item_id JOIN model m ON m.id = i.model_id "
                 "WHERE c.component_item_id = %s AND c.removed_at IS NOT NULL ORDER BY c.removed_at", (row[0],))]
-            return jsonify({"item": node, "inside": inside, "removed_from": removed})
+            return jsonify({"item": node, "inside": inside, "removed_from": removed, "routes": _line_routes(L)})
         wo = L.one("SELECT w.id, w.product_model_id, m.name, w.status, w.created_time FROM work_order w "
                    "LEFT JOIN model m ON m.id = w.product_model_id WHERE w.id = %s", (q,))
         if wo:
@@ -1163,34 +1163,60 @@ def _line_overview():
             f"(SELECT count(*) FROM wd_result WHERE produced_on = d::date), (SELECT count(*) FROM ft_result WHERE produced_on = d::date), "
             f"(SELECT count(*) FROM hp_result WHERE produced_on = d::date) "
             f"FROM generate_series({t} - 13, {t}, interval '1 day') d ORDER BY 1")
-        recent = L.all(
-            "SELECT i.serial, m.name, i.work_order_id, i.registered_at, "
-            "(SELECT h.pass FROM hp_result h WHERE h.product_serial = i.serial ORDER BY h.produced_time DESC LIMIT 1) "
-            "FROM item i JOIN model m ON m.id = i.model_id WHERE m.kind = 'product' ORDER BY i.registered_at DESC LIMIT 12")
+        recent = sorted(_line_rows(L, "SELECT x.id, x.serial AS root_serial FROM (SELECT i.id, i.serial FROM item i JOIN model m ON m.id = i.model_id "
+                                      "WHERE m.kind = 'product' ORDER BY i.registered_at DESC LIMIT 8) x", (), depth=0),
+                        key=lambda r: r["registered"], reverse=True)
         defects = L.all(
             "SELECT * FROM ("
-            " SELECT 'WD' AS st, d.welding_time AS ts, r.battery_id AS serial, 'Weld ' || d.wd_num || ' ' || coalesce(d.welding_location, '') AS what "
+            " SELECT 'WD' AS st, d.welding_time AS ts, r.battery_id AS serial, 'Weld ' || d.wd_num || ' ' || coalesce(d.welding_location, '') AS what, r.id AS run "
             " FROM wd_detail d JOIN wd_result r ON r.id = d.wd_result_id WHERE d.result = 'NG' "
-            " UNION ALL SELECT 'FT', coalesce(d.tested_at, r.produced_time), i.serial, coalesce(d.test_item, d.test_description, 'step ' || d.step) "
+            " UNION ALL SELECT 'FT', coalesce(d.tested_at, r.produced_time), i.serial, coalesce(d.test_item, d.test_description, 'step ' || d.step), r.id "
             " FROM ft_detail d JOIN ft_result r ON r.id = d.ft_result_id JOIN item i ON i.id = r.item_id WHERE d.result = 'FAIL' "
-            " UNION ALL SELECT 'HP', r.produced_time, r.product_serial, d.test_kind || ' step ' || d.step "
+            " UNION ALL SELECT 'HP', r.produced_time, r.product_serial, d.test_kind || ' step ' || d.step, r.id "
             " FROM hp_detail d JOIN hp_result r ON r.id = d.hp_result_id WHERE d.pass = false"
-            ") x ORDER BY ts DESC NULLS LAST LIMIT 12")
+            ") x ORDER BY ts DESC NULLS LAST LIMIT 200")
         return {
             "today": dict(zip(["products", "BS", "PC", "WD", "FT", "HP", "WD_ng", "FT_ng", "HP_ng", "no_hipot"], today[:10])),
             "date": str(today[10]),
             "days": [{"d": str(r[0]), "products": r[1], "BS": r[2], "PC": r[3], "WD": r[4], "FT": r[5], "HP": r[6]} for r in days],
-            "recent": [{"serial": r[0], "name": r[1] or "", "work_order": r[2] or "", "when": _lt(r[3]),
-                        "hipot": None if r[4] is None else bool(r[4])} for r in recent],
-            "defects": [{"station": r[0], "when": _lt(r[1]), "serial": r[2], "what": (r[3] or "").strip()} for r in defects],
+            "recent": recent,
+            "defects": _line_group_defects(L, defects),
+            "routes": _line_routes(L),
             "work_orders": _line_work_orders(L),
         }
     finally:
         L.close()
 
 
+def _line_group_defects(L, rows):
+    """The same unit failing the same check again and again is one line with a count, not ten lines."""
+    groups = {}
+    for st, ts, serial, what, run in rows:
+        g = groups.setdefault((st, serial), {"station": st, "serial": serial, "runs": set(), "when": _lt(ts), "what": []})
+        g["runs"].add(run)
+        w = (what or "").strip()
+        if w and w not in g["what"]:
+            g["what"].append(w)
+    out = list(groups.values())[:10]
+    names = dict(L.all("SELECT i.serial, m.name FROM item i JOIN model m ON m.id = i.model_id WHERE i.serial IN (" +
+                       ",".join(["%s"] * len(out)) + ")", [g["serial"] for g in out])) if out else {}
+    latest = {  # has it passed since? (the newest run at that station)
+        "FT": "SELECT f.pass FROM ft_result f JOIN item i ON i.id = f.item_id WHERE i.serial = %s AND f.test_type <> 'PCBA' ORDER BY f.produced_time DESC, f.id DESC LIMIT 1",
+        "HP": "SELECT pass FROM hp_result WHERE product_serial = %s ORDER BY produced_time DESC, id DESC LIMIT 1",
+        "WD": "SELECT pass FROM wd_result WHERE battery_id = %s ORDER BY produced_time DESC, id DESC LIMIT 1"}
+    for g in out:
+        g["times"] = len(g.pop("runs"))
+        r = L.one(latest[g["station"]], (g["serial"],))
+        g["fixed"] = bool(r and r[0])
+        g["name"] = names.get(g["serial"], "")
+        g["what"] = ", ".join(g["what"][:3]) + (f" and {len(g['what']) - 3} more" if len(g["what"]) > 3 else "")
+    return out
+
+
 def _line_work_orders(L):
-    return [{"id": r[0], "model": r[1] or "", "name": r[2] or "", "status": r[3] or "", "made": r[4], "items": r[5], "last": _lt(r[6])}
+    # a trial work order ("Test_...") or one with nothing in it is tucked away by default, so workers see real ones
+    return [{"id": r[0], "model": r[1] or "", "name": r[2] or "", "status": r[3] or "", "made": r[4], "items": r[5], "last": _lt(r[6]),
+             "test": "test" in r[0].lower() or not r[5]}
             for r in L.all(
                 "SELECT w.id, w.product_model_id, m.name, w.status, "
                 "(SELECT count(*) FROM item i WHERE i.work_order_id = w.id AND i.model_id = w.product_model_id), "
@@ -1217,17 +1243,16 @@ def line_work_orders():
 
 # Every serial a work order covers, with the latest run at each station (the same query as the station
 # programs' own Work order page): the items it registered, then the parts fitted inside them.
-_LINE_WO_SQL = """
-WITH RECURSIVE root AS (
-    SELECT i.id, i.serial AS root_serial FROM item i
+_LINE_WO_ROOT = """SELECT i.id, i.serial AS root_serial FROM item i
     WHERE i.work_order_id = %s
       AND NOT EXISTS (SELECT 1 FROM composition c JOIN item p ON p.id = c.parent_item_id
-                      WHERE c.component_item_id = i.id AND c.removed_at IS NULL AND p.work_order_id = i.work_order_id)
-), tree AS (
+                      WHERE c.component_item_id = i.id AND c.removed_at IS NULL AND p.work_order_id = i.work_order_id)"""
+_LINE_ROWS_SQL = """
+WITH RECURSIVE root AS ({root}), tree AS (
     SELECT r.id, r.root_serial, 0 AS depth FROM root r
     UNION ALL
     SELECT c.component_item_id, t.root_serial, t.depth + 1 FROM tree t
-    JOIN composition c ON c.parent_item_id = t.id AND c.removed_at IS NULL WHERE t.depth < 6
+    JOIN composition c ON c.parent_item_id = t.id AND c.removed_at IS NULL WHERE t.depth < {depth}
 )
 SELECT i.serial, i.model_id, m.name, m.kind, t.depth, i.registered_at, par.serial,
        (SELECT count(*) FROM composition c2 WHERE c2.parent_item_id = i.id AND c2.removed_at IS NULL),
@@ -1261,18 +1286,9 @@ ORDER BY t.root_serial, t.depth, i.serial
 """
 
 
-@app.get("/api/line/workorder/<path:wo>")
-def line_work_order(wo):
-    L = _LineDb()
-    try:
-        head = L.one("SELECT w.id, w.product_model_id, m.name, w.status, w.created_time FROM work_order w "
-                     "LEFT JOIN model m ON m.id = w.product_model_id WHERE w.id = %s", (wo,))
-        if not head:
-            raise ApiError("Work order not found.", 404)
-        rows = L.all(_LINE_WO_SQL, (wo,))
-    finally:
-        L.close()
-
+def _line_rows(L, root, args, depth=6):
+    """Items (from `root`, then the parts inside them) with the latest result at each station."""
+    rows = L.all(_LINE_ROWS_SQL.format(root=root, depth=int(depth)), args)
     def st(when, runs, ok, note):
         return None if when is None else {"when": _lt(when), "runs": runs or 0, "pass": ok, "note": note}
     out = []
@@ -1280,7 +1296,7 @@ def line_work_order(wo):
         (serial, model, name, kind, depth, reg, parent, inside, bs_t, bs_n, bs_v, pc_t, pc_n, pc_f, wd_t, wd_n, wd_p, wd_w,
          ft_t, ft_n, ft_p, ft_s, ft_f, pb_t, pb_n, pb_p, pb_s, pb_f, hp_t, hp_n, hp_p) = r
         out.append({
-            "serial": serial, "model": model, "name": name or "", "type": "Sub-product" if depth and kind == "product" else LINE_KIND.get(kind, kind),
+            "serial": serial, "model": model, "name": name or "", "kind": kind, "type": "Sub-product" if depth and kind == "product" else LINE_KIND.get(kind, kind),
             "depth": depth, "registered": _lt(reg), "in": parent or "",
             "st": {
                 "BS": st(bs_t, bs_n, None, f"mean {_ln(bs_v):g} V" if bs_v is not None else ""),
@@ -1291,8 +1307,41 @@ def line_work_order(wo):
                 "PCBA": st(pb_t, pb_n, bool(pb_p), f"{pb_s} steps" + (f", {pb_f} failed" if pb_f else "")),
                 "HP": st(hp_t, hp_n, bool(hp_p), ""),
             }})
+    return out
+
+
+def _line_routes(L):
+    """Which stations each model goes through, read from what the line has actually recorded for it. The plain
+    "next step" sentence follows this, so a battery is never told to wait for HiPot (only the UPS gets HiPot)."""
+    def make():
+        got = {}
+        for m, st in L.all(
+                "SELECT DISTINCT i.model_id, 'BS' FROM bs_result b JOIN item i ON i.serial = b.battery_id "
+                "UNION SELECT DISTINCT i.model_id, 'PC' FROM pc_result b JOIN item i ON i.serial = b.battery_id "
+                "UNION SELECT DISTINCT i.model_id, 'WD' FROM wd_result b JOIN item i ON i.serial = b.battery_id "
+                "UNION SELECT DISTINCT i.model_id, CASE WHEN f.test_type = 'PCBA' THEN 'PCBA' ELSE 'FT' END FROM ft_result f JOIN item i ON i.id = f.item_id "
+                "UNION SELECT DISTINCT i.model_id, 'HP' FROM hp_result h JOIN item i ON i.serial = h.product_serial"):
+            got.setdefault(m, set()).add(st)
+        order = ["BS", "PC", "WD", "PCBA", "FT", "HP"]
+        return {m: [k for k in order if k in v] for m, v in got.items()}
+    return _line_cached("routes", 600, make)
+
+
+@app.get("/api/line/workorder/<path:wo>")
+def line_work_order(wo):
+    L = _LineDb()
+    try:
+        head = L.one("SELECT w.id, w.product_model_id, m.name, w.status, w.created_time FROM work_order w "
+                     "LEFT JOIN model m ON m.id = w.product_model_id WHERE w.id = %s", (wo,))
+        if not head:
+            raise ApiError("Work order not found.", 404)
+        rows = _line_rows(L, _LINE_WO_ROOT, (wo,))
+        routes = _line_routes(L)
+    finally:
+        L.close()
+
     return jsonify({"work_order": {"id": head[0], "model": head[1] or "", "name": head[2] or "", "status": head[3] or "", "created": _lt(head[4])},
-                    "rows": out})
+                    "rows": rows, "routes": routes})
 
 
 # FT result export: one CSV per test run, the same columns and file names as the station programs' own export

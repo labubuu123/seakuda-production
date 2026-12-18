@@ -3834,8 +3834,10 @@ def _orig_of(pid, stored):
 
 def _forget_photo(pid, fid, stored):
     _part_feat.pop(fid, None)
+    _part_feat.pop(("views", fid), None)
     base = os.path.splitext(stored)[0]
-    for name in (stored, f"thumb_{base}.jpg", f"feat_{base}.npz", f"mask_{base}.png", _orig_of(pid, stored)):
+    for name in (stored, f"thumb_{base}.jpg", f"feat_{base}.npz", f"feat_orig_{base}.npz", f"feat_cut_{base}.npz", f"mask_{base}.png",
+                 _orig_of(pid, stored)):
         if not name:
             continue
         try:
@@ -3982,14 +3984,77 @@ def _img_features(src):
 
 def _photo_features(fid, pid, stored):
     """Features of a part photo: from memory, else from its file next to the photo, else worked out (and saved)."""
-    import numpy as np
     if fid in _part_feat:
         return _part_feat[fid]
     base = os.path.splitext(stored)[0]
-    fpath = os.path.join(part_folder(pid), f"feat_{base}.npz")
+    feat = _file_features(os.path.join(part_folder(pid), stored), os.path.join(part_folder(pid), f"feat_{base}.npz"))
+    if feat is not None:
+        _part_feat[fid] = feat
+    return feat
+
+
+def _photo_views(fid, pid, stored):
+    """Every way a saved part photo can be compared: the photo as kept, and the same shot the other way round - its
+    original with the background (when the kept one is cut out), or a cut-out of it (an older photo kept with its
+    background). A new photo is compared both with and without its background, each with its like."""
+    key = ("views", fid)
+    if key in _part_feat:
+        return _part_feat[key]
+    main = _photo_features(fid, pid, stored)
+    if main is None:
+        return []
+    views = [main]
+    folder, base = part_folder(pid), os.path.splitext(stored)[0]
+    orig = _orig_of(pid, stored)
+    if orig:
+        f = _file_features(os.path.join(folder, orig), os.path.join(folder, f"feat_orig_{base}.npz"))
+    else:
+        f = _file_features(None, os.path.join(folder, f"feat_cut_{base}.npz"), make=lambda: _cut_copy(os.path.join(folder, stored)))
+    if f is not None:
+        views.append(f)
+    _part_feat[key] = views
+    return views
+
+
+def _cut_copy(path):
+    """Features of a photo with its background removed, worked out on a copy (the photo itself is not changed)."""
+    import shutil
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="seakuda_feat_")
+    try:
+        q = os.path.join(tmp, "p" + (os.path.splitext(path)[1][:8] or ".jpg"))
+        shutil.copy(path, q)
+        name = cut_background(q)
+        return _img_features(os.path.join(tmp, name)) if name else None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _cut_bytes(data):
+    """Features of a new photo (bytes) with its background removed, or None."""
+    import tempfile
+    fd, path = tempfile.mkstemp(suffix=".jpg", prefix="seakuda_q_")
+    os.close(fd)
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+        return _cut_copy(path)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _file_features(src, fpath, make=None):
+    """Features of one picture, kept in `fpath` (.npz) so they are worked out only once. `make` instead of `src`:
+    a function that works them out (None = it could not)."""
+    import numpy as np
     feat = None
     try:
         z = np.load(fpath, allow_pickle=False)
+        if int(z["v"]) == FEAT_VERSION and "none" in z:
+            return None  # tried before: this picture could not be cut
         if int(z["v"]) == FEAT_VERSION:
             feat = {"hist": z["hist"], "shape": z["shape"] if z["shape"].size else None,
                     "des": z["des"].astype("float32") if z["des"].size else None, "pts": z["pts"] if z["pts"].size else None,
@@ -3999,8 +4064,15 @@ def _photo_features(fid, pid, stored):
         pass
     if feat is None:
         try:
-            feat = _img_features(os.path.join(part_folder(pid), stored))
+            feat = make() if make else _img_features(src)
         except Exception:
+            feat = None
+        if feat is None:
+            if make:  # could not be cut: remember that, so it is not tried again every time
+                try:
+                    np.savez_compressed(fpath, v=FEAT_VERSION, none=1)
+                except Exception:
+                    pass
             return None
         try:
             e = np.zeros(0, "float32")
@@ -4011,7 +4083,6 @@ def _photo_features(fid, pid, stored):
                                 emb=feat["emb"].astype("float16") if feat.get("emb") is not None else e)
         except Exception:
             pass
-    _part_feat[fid] = feat
     return feat
 
 
@@ -4098,7 +4169,7 @@ def warm_part_features():
     try:
         conn = connect()
         for r in conn.execute("SELECT f.id, f.part_id, f.stored FROM part_photos f JOIN parts p ON p.id=f.part_id WHERE p.active=1").fetchall():
-            _photo_features(r["id"], r["part_id"], r["stored"])
+            _photo_views(r["id"], r["part_id"], r["stored"])
         conn.close()
     except Exception:
         pass
@@ -4125,41 +4196,55 @@ def identify_part():
                 return jsonify({"matches": [{**part_row(p, photo), "match": 100, "label": True}], "parts_with_photos": 1, "warn": []})
     except Exception:
         pass
-    # 2. compare with the photos
+    # 2. compare with the photos: the new photo as taken, and (worked out at the same time) without its background,
+    # since part photos are kept cut out - like is compared with like
+    cut = {}
+    th = threading.Thread(target=lambda: cut.update(f=_cut_bytes(data)), daemon=True)
+    th.start()
     try:
         q = _img_features(data)
     except Exception:
         raise ApiError("That picture could not be read. Please take it again.")
+    th.join(timeout=25)
     if q.get("sharp") is not None and q["sharp"] < 40:
         warn.append("blurry")
     if q.get("bright") is not None and q["bright"] < 55:
         warn.append("dark")
-    out, n = photo_matches(c, q)
+    out, n = photo_matches(c, [q] + ([cut["f"]] if cut.get("f") is not None else []))
     return jsonify({"matches": out, "parts_with_photos": n, "warn": warn})
 
 
 def photo_matches(c, q, limit=5):
-    """The parts whose photos look most like the features `q`: [(part + match %), ...], and how many parts have photos."""
-    quick = {}  # part -> (score, colour, photo id, features)
+    """The parts whose photos look most like the features `q` (or the best of a list of them: the same photo with and
+    without its background): [(part + match %), ...], and how many parts have photos.
+    Tested on the store's photos (3 shots of a PCB, 2 of a screw): the same part from another shot scored 5-33% when
+    a photo with its background was compared only with a cut-out one; 73-89% comparing like with like."""
+    qs_all = q if isinstance(q, list) else [q]
+    quick = {}  # part -> [(score, photo id, [(query, view)])]
     for ph in c.execute("""SELECT f.id, f.part_id, f.stored, f.ref FROM part_photos f JOIN parts p ON p.id=f.part_id
                            WHERE p.active=1""").fetchall():
-        feat = _photo_features(ph["id"], ph["part_id"], ph["stored"])
-        if feat is None:
+        views = _photo_views(ph["id"], ph["part_id"], ph["stored"])
+        if not views:
             continue
-        qs, col = _quick_similarity(q, feat)
-        ai = _ai_look(q, feat)
-        if ai is not None:
-            qs = 0.5 * qs + 0.5 * ai
-        quick.setdefault(ph["part_id"], []).append((qs, ph["id"], feat))
+        best = 0.0
+        for qq in qs_all:
+            for feat in views:
+                qs, col = _quick_similarity(qq, feat)
+                ai = _ai_look(qq, feat)
+                if ai is not None:
+                    qs = 0.5 * qs + 0.5 * ai
+                best = max(best, qs)
+        quick.setdefault(ph["part_id"], []).append((best, ph["id"], [(qq, f) for qq in qs_all for f in views]))
     # the 25 closest parts by colour / outline (and every part with few photos) get the detailed check
     rank = sorted(quick, key=lambda pid: -max(x[0] for x in quick[pid]))
     scores = {}
     for k, pid in enumerate(rank):
         best = (0.0, None)
-        for qs, fid, feat in quick[pid]:
-            sc = _part_score(q, feat, detailed=k < 25)
-            if sc > best[0]:
-                best = (sc, fid)
+        for qs, fid, pairs in quick[pid]:
+            for qq, feat in pairs:
+                sc = _part_score(qq, feat, detailed=k < 25)
+                if sc > best[0]:
+                    best = (sc, fid)
         scores[pid] = best
     top = sorted(scores.items(), key=lambda kv: -kv[1][0])[:limit]
     out = []
@@ -4223,7 +4308,7 @@ def add_part_photos(pid):
                 size = os.path.getsize(os.path.join(folder, stored))
         cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,?)",
                         (pid, name, stored, size, mime, w, now(), ref))
-        threading.Thread(target=_photo_features, args=(cur.lastrowid, pid, stored), daemon=True).start()  # ready for photo search
+        threading.Thread(target=_photo_views, args=(cur.lastrowid, pid, stored), daemon=True).start()  # ready for photo search
         names.append(name)
     if ref:  # keep the 12 newest learned pictures of a part
         for old in c.execute("SELECT id, stored FROM part_photos WHERE part_id=? AND ref=1 ORDER BY id DESC LIMIT -1 OFFSET 12", (pid,)).fetchall():
@@ -4284,7 +4369,7 @@ def part_photo_original(fid):
                     (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), mime, f["uploaded_by"], f["uploaded_at"]))
     c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
     _forget_photo(f["part_id"], fid, f["stored"])
-    threading.Thread(target=_photo_features, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()
+    threading.Thread(target=_photo_views, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()
     log(c, w, "Part photo changed", f"{part_label(p)}: {f['name']} - original with background put back")
     changed()
     return jsonify(part_payload(c, f["part_id"]))
@@ -4411,7 +4496,7 @@ def part_photo_mask(fid):
                     (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), "image/jpeg", f["uploaded_by"], f["uploaded_at"]))
     c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
     _forget_photo(f["part_id"], fid, f["stored"])  # the original was moved away first, so it stays
-    threading.Thread(target=_photo_features, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()
+    threading.Thread(target=_photo_views, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()
     log(c, w, "Part photo changed", f"{part_label(p)}: {f['name']} - background removed by hand")
     changed()
     return jsonify(part_payload(c, f["part_id"]))

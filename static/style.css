@@ -1962,3 +1962,15 @@ html.kb-open .toasts{top:calc(var(--vvt,0px) + 12px);bottom:auto}
   html.kb-open .modal-h{padding-top:12px}
   html.kb-open .modal-f{padding-bottom:10px}
 }
+/* background editor, simple */
+.be-tools{flex-wrap:nowrap}
+.be-tools .be-mode{flex:1}.be-tools .be-mode button{flex:1}
+.be-ib{flex:none;width:42px;height:40px;border:1px solid var(--line);border-radius:12px;background:#fff;display:grid;place-items:center;font-size:19px;font-weight:700;color:var(--ink);cursor:pointer}
+.be-ib:disabled{color:var(--ink3);opacity:.5;cursor:default}
+.be-dot{width:var(--d);height:var(--d);border-radius:50%;background:var(--ink);display:block}
+button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
+.be-pip.back{background:var(--blue)}.be-pip.back small{color:#fff}.be-pip.back canvas{display:none}
+.be-more{font-size:13px;color:var(--ink3);padding:8px 2px 12px;line-height:1.6}
+.be-more .lnk{border:0;background:none;padding:0;font:inherit;color:var(--blue);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.be-more .lnk:disabled{color:var(--ink3)}
+@media (max-width:700px){.be-head{padding:14px 16px 6px}.be-box .be{padding:0 14px}.be-stage canvas{max-height:58vh}.be-tools #beUndo{margin-left:0}}

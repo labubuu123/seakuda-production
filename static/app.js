@@ -452,17 +452,18 @@ function moreMenu() {
     title: 'More',
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
+      <div class="mm-h">Production line <small>· read only</small></div>
+      ${row('', IC.chart, 'Line overview', 'Today and the last 14 days at every station', '#/line')}
+      ${row('', IC.clip, 'Work orders', 'Every serial number and its station results', '#/line/wo')}
+      ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
+      ${row('', IC.xl, 'FT export', 'Functional test results as CSV files', '#/line/ft')}
+      <div class="mm-h">Production records</div>
       ${row('', IC.layers, 'Batches', 'Production runs: start, close, old batches', '#/batches')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
       ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
       ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
-      <div class="mm-h">Production line <small>· read only</small></div>
-      ${row('', IC.chart, 'Line overview', 'Today and the last 14 days at every station', '#/line')}
-      ${row('', IC.clip, 'Work orders', 'Every serial number and its station results', '#/line/wo')}
-      ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
-      ${row('', IC.xl, 'FT export', 'Functional test results as CSV files', '#/line/ft')}
       <div class="mm-h">This device</div>
       ${row('pickLang', IC.globe, 'Language', (LANGS.find(l => l[0] === LANG.cur) || LANGS[0])[1] + ' · English / 中文 / Melayu')}
       ${row('logout', IC.logout, 'Log out this device')}
@@ -2765,14 +2766,16 @@ function photoBgEdit(fid) {
 async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
   const m = document.createElement('div'); m.className = 'be-wrap';
-  m.innerHTML = `<div class="be-box"><div class="be-head"><b>Edit background</b><small>Paint over what is not part of the part. Faded = removed.</small></div>
+  // kept simple for a phone: one row of tools, the picture as big as it fits, the live result in its corner
+  // (tap it to see the whole result), and "start over" choices in one small line under the picture
+  m.innerHTML = `<div class="be-box"><div class="be-head"><b>Edit background</b><small>Paint over the background to remove it.</small></div>
     <div class="be"><div class="be-tools">
         <div class="seg be-mode"><button class="on" data-m="erase">Remove</button><button data-m="keep">Bring back</button></div>
-        <div class="seg be-size"><button data-s="10">S</button><button class="on" data-s="22">M</button><button data-s="44">L</button></div>
-        <div class="seg be-view"><button class="on" data-v="edit">Edit</button><button data-v="result">Result</button></div>
-        ${auto ? '<button class="btn sm" id="beAuto" title="Work out the background again, with the newest method">Auto again</button>' : ''}<button class="btn sm" id="beUndo" disabled>↶ Undo</button></div>
-      <div class="be-stage"><canvas id="beCv"></canvas><div class="be-pip" title="The result, live"><canvas id="bePip"></canvas><small>Result</small></div><div class="pls-wait" id="beWait">Loading…</div></div></div>
-    <div class="be-foot"><button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn" id="beAll">Keep all</button><button class="btn pri" id="beSave">${IC.check}Save</button></div></div>`;
+        <button class="be-ib" id="beSize" title="Brush size" aria-label="Brush size: medium"><i class="be-dot" style="--d:12px"></i></button>
+        <button class="be-ib" id="beUndo" disabled title="Undo" aria-label="Undo">↶</button></div>
+      <div class="be-stage"><canvas id="beCv"></canvas><button class="be-pip" title="Tap to see the whole result"><canvas id="bePip"></canvas><small>Result</small></button><div class="pls-wait" id="beWait">Loading…</div></div>
+      <div class="be-more">Start over: <button class="lnk" id="beAll">keep everything</button>${auto ? ' · <button class="lnk" id="beAuto" title="Work out the background again, with the newest method">remove it again automatically</button>' : ''}</div></div>
+    <div class="be-foot"><button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn pri" id="beSave">${IC.check}Save</button></div></div>`;
   document.body.appendChild(m);
   const close = () => m.remove();
   $('#beCancel', m).onclick = close;
@@ -2813,16 +2816,19 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     }
   };
   const draw = () => { if (!frame) frame = requestAnimationFrame(paintNow); }; // once a frame, so painting stays smooth on a phone
-  m.querySelectorAll('.be-view button').forEach(b => b.onclick = () => { view = b.dataset.v; m.querySelectorAll('.be-view button').forEach(x => x.classList.toggle('on', x === b)); m.querySelector('.be-pip').hidden = view === 'result'; draw(); });
+  const pipB = m.querySelector('.be-pip');
+  pipB.onclick = () => { view = view === 'result' ? 'edit' : 'result'; pipB.classList.toggle('back', view === 'result'); pipB.querySelector('small').textContent = view === 'result' ? 'Back to edit' : 'Result'; draw(); };
   draw();
   let mode = 'erase', size = 22, last = null;
   const undo = [], undoBtn = $('#beUndo', m);
   m.querySelectorAll('.be-mode button').forEach(b => b.onclick = () => { mode = b.dataset.m; m.querySelectorAll('.be-mode button').forEach(x => x.classList.toggle('on', x === b)); });
-  m.querySelectorAll('.be-size button').forEach(b => b.onclick = () => { size = +b.dataset.s; m.querySelectorAll('.be-size button').forEach(x => x.classList.toggle('on', x === b)); });
+  const SIZES = [[10, 7, 'small'], [22, 12, 'medium'], [44, 20, 'large']];
+  $('#beSize', m).onclick = function () { const k = (SIZES.findIndex(x => x[0] === size) + 1) % 3; size = SIZES[k][0];
+    this.firstChild.style.setProperty('--d', SIZES[k][1] + 'px'); this.setAttribute('aria-label', 'Brush size: ' + SIZES[k][2]); };
   const snap = () => { undo.push(mg.getImageData(0, 0, W, H)); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
   undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u, 0, 0); draw(); } undoBtn.disabled = !undo.length; };
   if (auto) $('#beAuto', m).onclick = once(async function () {
-    const lbl = this.innerHTML; this.disabled = true; this.innerHTML = 'Working…';
+    const lbl = this.innerHTML; this.disabled = true; this.innerHTML = 'working…';
     try { const nm = await load(URL.createObjectURL(await auto())); snap(); setMask(nm); draw(); }
     catch (e) { toast(e.message || 'Could not work it out', 'err'); }
     this.disabled = false; this.innerHTML = lbl;

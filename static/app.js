@@ -366,6 +366,30 @@ function modal({ title, sub = '', body = '', foot = '', wide = false, onOpen }) 
   onOpen && onOpen($('.modal', w));
   return $('.modal', w);
 }
+// The phone keyboard. Android (Chrome) shrinks the page for it (interactive-widget in index.html). An iPhone
+// does not: it slides the keyboard over the page, hiding pop-ups that sit at the bottom. So the part of the screen
+// still visible is measured, pop-ups are fitted into it (html.kb-open + --vvh / --vvt / --kb in style.css), and
+// the box being typed in is scrolled to the middle of what is visible.
+(function keyboardFit() {
+  const vv = window.visualViewport, root = document.documentElement;
+  const typing = el => el && el.matches && el.matches('textarea, select, [contenteditable="true"], input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=button]):not([type=submit]):not([type=color])');
+  const show = el => { if (document.activeElement !== el) return;
+    const box = el.closest('.modal-b, .be .be-box, .drawer') || null;
+    if (box || !vv) return el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    const r = el.getBoundingClientRect(); if (r.top < vv.offsetTop + 70 || r.bottom > vv.offsetTop + vv.height - 16) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+  if (vv) {
+    const fit = () => {
+      if (vv.scale > 1.05) return; // zoomed in with two fingers: leave it
+      const kb = Math.max(0, root.clientHeight - vv.height - vv.offsetTop);
+      root.style.setProperty('--vvh', vv.height + 'px'); root.style.setProperty('--vvt', vv.offsetTop + 'px'); root.style.setProperty('--kb', kb + 'px');
+      const open = kb > 120 || (typing(document.activeElement) && vv.height < root.clientHeight - 120);
+      if (open !== root.classList.contains('kb-open')) { root.classList.toggle('kb-open', open); if (open && typing(document.activeElement)) setTimeout(() => show(document.activeElement), 60); }
+    };
+    vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
+  }
+  document.addEventListener('focusin', e => { if (typing(e.target)) { setTimeout(() => show(e.target), 320); setTimeout(() => show(e.target), 700); } }); // after the keyboard has slid up
+  document.addEventListener('focusout', () => setTimeout(() => { if (!typing(document.activeElement) && root.classList.contains('kb-open') && (!vv || root.clientHeight - vv.height < 120)) root.classList.remove('kb-open'); }, 200));
+})();
 function closeModal() { $('#modalWrap').classList.remove('open'); $('#modalWrap').innerHTML = ''; }
 $('#modalWrap').addEventListener('mousedown', e => { if (e.target.id === 'modalWrap') closeModal(); });
 

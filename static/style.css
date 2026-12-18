@@ -1951,3 +1951,14 @@ a.lw-card{display:block;text-decoration:none;color:inherit}a.lw-card:hover{borde
 .be-pip small{font-size:10.5px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.04em}
 .be-pip[hidden]{display:none}
 @media (max-width:700px){.be-pip canvas{max-width:84px;max-height:84px}}
+/* phone keyboard open: fit pop-ups into the part of the screen still visible (see keyboardFit in app.js) */
+html.kb-open .modal-wrap,html.kb-open .be-wrap{top:var(--vvt,0);bottom:auto;height:var(--vvh,100%)}
+html.kb-open .modal{max-height:calc(var(--vvh,100vh) - 6px)}
+html.kb-open .be-box{max-height:var(--vvh,100vh)}
+html.kb-open .modal-h p{display:none} /* the small line under the title: room for the form */
+html.kb-open .tabbar,html.kb-open .inv-fab,html.kb-open .scan-status{display:none}
+html.kb-open .toasts{top:calc(var(--vvt,0px) + 12px);bottom:auto}
+@media (max-width:700px){
+  html.kb-open .modal-h{padding-top:12px}
+  html.kb-open .modal-f{padding-bottom:10px}
+}

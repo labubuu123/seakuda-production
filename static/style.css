@@ -1926,3 +1926,10 @@ a.lw-card{display:block;text-decoration:none;color:inherit}a.lw-card:hover{borde
 .lh-k{display:grid;gap:5px;font-size:13px;color:var(--ink2);padding-top:10px;border-top:1px solid var(--line2)}.lh-k>.tr-chip,.lh-k>.ln-say{justify-self:start}
 @media (max-width:700px){.ln-help{margin-left:0;order:3}.lh-row{grid-template-columns:1fr;gap:1px}}
 .tr-runs.fold .tr-old{display:none}.tr-old .tr-run{opacity:.75}
+/* production line filter chips */
+.ln-fbar{display:grid;gap:8px;padding:0 16px}.ln-fbar:not(:has(.chips)){display:none}
+#lwF .ln-fbar,#lnRf .ln-fbar,#lnDf .ln-fbar{padding-top:2px}
+.ln-chips{gap:6px}
+.ln-chips .chip{flex:none;height:30px;padding:0 11px}
+#lwF .ln-fbar{padding-bottom:4px}
+@media (max-width:700px){.ln-fbar{padding:0 12px}}

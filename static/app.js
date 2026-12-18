@@ -681,15 +681,35 @@ function lineOverviewDraw(d) {
     <div class="card ln-card"><div class="card-h ln-ch"><h3>Last 14 days</h3><span class="faint small">${esc(day(d.days[0].d))} – ${esc(day(d.days[13].d))} · the darker bar is today</span></div>
       <div class="card-b ln-days">${rows}</div></div>
     <div class="ln-cols">
-      <div class="card"><div class="card-h"><h3>Recent finished products</h3></div><div class="lw-list">${d.recent.length ? d.recent.map(x => `<div class="lw-card">${lineUnitHead(x, d.routes, [x.registered && 'Built ' + esc(x.registered)])}</div>`).join('') : '<div class="empty">None yet</div>'}</div></div>
-      <div class="card"><div class="card-h"><h3>Recent failures</h3><span class="grow"></span><span class="faint small">grouped per unit</span></div><div class="lw-list">${d.defects.length ? d.defects.map(x => `<a class="lw-card ln-fail ${x.fixed ? 'fixed' : ''}" href="#/trace/${encodeURIComponent(x.serial)}">
+      <div class="card"><div class="card-h"><h3>Recent finished products</h3></div><div id="lnRf"></div><div class="lw-list" id="lnR"></div></div>
+      <div class="card"><div class="card-h"><h3>Recent failures</h3><span class="grow"></span><span class="faint small">grouped per unit</span></div><div id="lnDf"></div><div class="lw-list" id="lnD"></div></div>
+    </div>
+    <div class="card"><div class="card-h"><h3>Work orders</h3><span class="grow"></span><a class="btn sm ghost" href="#/line/wo">View all</a></div><div class="ln-list">${lineWoRows(d.work_orders.filter(w => !w.test).slice(0, 6))}</div></div>`;
+  const F = S.lnF = S.lnF || { p: '', f: '', st: '' };
+  const draw = () => {
+    const rs = d.recent.filter(x => !F.p || x.name === F.p);
+    $('#lnRf').innerHTML = `<div class="ln-fbar">${lineChipRow('p', [['', 'All', d.recent.length], ...lineCountBy(d.recent, x => x.name).map(([k, n]) => [k, k, n])], F.p)}</div>`;
+    $('#lnR').innerHTML = rs.length ? rs.map(x => `<div class="lw-card">${lineUnitHead(x, d.routes, [x.registered && 'Built ' + esc(x.registered)])}</div>`).join('') : '<div class="empty">None yet</div>';
+    const byS = d.defects.filter(x => !F.st || x.station === F.st), byF = d.defects.filter(x => !F.f || (F.f === 'fixed') === x.fixed);
+    $('#lnDf').innerHTML = `<div class="ln-fbar">${lineChipRow('f', [['', 'All', byS.length], ['open', 'Still failing', byS.filter(x => !x.fixed).length], ['fixed', 'Fixed', byS.filter(x => x.fixed).length]], F.f)}
+      ${lineChipRow('st', [['', 'Any test', byF.length], ...lineCountBy(byF, x => x.station).map(([k, n]) => [k, LINE_NAME[k] ? LINE_NAME[k][0].toUpperCase() + LINE_NAME[k].slice(1) : k, n])], F.st)}</div>`;
+    const ds = byS.filter(x => !F.f || (F.f === 'fixed') === x.fixed);
+    $('#lnD').innerHTML = ds.length ? ds.map(x => `<a class="lw-card ln-fail ${x.fixed ? 'fixed' : ''}" href="#/trace/${encodeURIComponent(x.serial)}">
           <div class="tr-h1"><b class="tr-name">${esc(x.name || '')}</b><span class="tr-sn tr-link mono">${esc(x.serial)}</span></div>
           <div class="ln-say ${x.fixed ? 'ok' : 'bad'}"><i>${x.fixed ? '✓' : '✕'}</i>${x.fixed ? 'Passed when tested again – fixed' : 'Still failing – needs repair and a retest'}</div>
           <div class="tr-meta">Failed the ${esc(LINE_NAME[x.station] || x.station)} ${x.times === 1 ? 'once' : x.times + ' times'} · last ${esc(x.when.slice(5))}</div>
-          ${x.what ? `<div class="tr-meta">What failed: ${esc(x.what)}</div>` : ''}</a>`).join('') : '<div class="empty">No failures</div>'}</div></div>
-    </div>
-    <div class="card"><div class="card-h"><h3>Work orders</h3><span class="grow"></span><a class="btn sm ghost" href="#/line/wo">View all</a></div><div class="ln-list">${lineWoRows(d.work_orders.filter(w => !w.test).slice(0, 6))}</div></div>`;
+          ${x.what ? `<div class="tr-meta">What failed: ${esc(x.what)}</div>` : ''}</a>`).join('') : `<div class="empty">${d.defects.length ? 'Nothing matches' : 'No failures'}</div>`;
+    lineChipBind($('#lnRf'), F, draw); lineChipBind($('#lnDf'), F, draw);
+  };
+  draw();
 }
+function lineChipRow(key, opts, cur) {
+  return opts.length > 2 ? `<div class="chips ln-chips" data-k="${key}">${opts.map(([v, l, n]) => `<button class="chip ${cur === v ? 'on' : ''}" data-v="${esc(v)}">${esc(l)} <span class="c">${n}</span></button>`).join('')}</div>` : '';
+}
+function lineChipBind(root, F, draw) {
+  root.querySelectorAll('.ln-chips').forEach(row => row.onclick = e => { const b = e.target.closest('.chip'); if (!b) return; F[row.dataset.k] = b.dataset.v; draw(); });
+}
+const lineCountBy = (list, f) => { const m = new Map(); list.forEach(x => { const k = f(x); if (k) m.set(k, (m.get(k) || 0) + 1); }); return [...m].sort((a, b) => b[1] - a[1]); };
 function lineWoRows(ws) {
   return ws.length ? ws.map(w => `<a class="ln-li" href="#/line/wo/${encodeURIComponent(w.id)}"><span class="grow"><b class="mono">${esc(w.id)}</b><small>${esc(w.name || w.model || '')}${w.last ? ' · last ' + esc(w.last) : ''}</small></span>
     <span class="ln-made"><b>${w.made}</b><small>made</small></span>${lineWoStatus(w.status)}<i class="tr-chev">›</i></a>`).join('') : '<div class="empty">No work orders</div>';
@@ -697,12 +717,18 @@ function lineWoRows(ws) {
 async function showLineWos() {
   const seq = S.navSeq;
   view().innerHTML = `${lineTabs('wo')}<div class="page-h"><div><h1>Work orders</h1><p>The production line's work orders. Open one to see every serial number and its result at each station.</p></div></div>
-    <div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search work order or product" aria-label="Search work orders"></div></div><div class="ln-list" id="lwList"><div class="empty">Loading…</div></div></div>`;
+    <div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search work order or product" aria-label="Search work orders"></div></div><div id="lwF"></div><div class="ln-list" id="lwList"><div class="empty">Loading…</div></div></div>`;
   let ws; try { ws = await api('/api/line/workorders'); } catch (e) { if (seq === S.navSeq) $('#lwList').outerHTML = lineErr(e); return; }
   if (seq !== S.navSeq) return;
   const nt = ws.filter(w => w.test).length;
+  const F = S.lwListF = S.lwListF || { p: '', s: '' }, prod = w => w.name || w.model;
   const draw = () => { const q = $('#lwQ').value.trim().toLowerCase(), all = S.lineShowTest || q;
-    $('#lwList').innerHTML = lineWoRows(ws.filter(w => (all || !w.test) && (!q || (w.id + ' ' + w.name + ' ' + w.model).toLowerCase().includes(q))))
+    const base = ws.filter(w => (all || !w.test) && (!q || (w.id + ' ' + w.name + ' ' + w.model).toLowerCase().includes(q)));
+    const byP = base.filter(w => !F.p || prod(w) === F.p), byS = base.filter(w => !F.s || w.status === F.s);
+    $('#lwF').innerHTML = `<div class="ln-fbar">${lineChipRow('p', [['', 'All products', byS.length], ...lineCountBy(byS, prod).map(([k, n]) => [k, k, n])], F.p)}
+      ${lineChipRow('s', [['', 'Any status', byP.length], ...lineCountBy(byP, w => w.status).map(([k, n]) => [k, k, n])], F.s)}</div>`;
+    lineChipBind($('#lwF'), F, draw);
+    $('#lwList').innerHTML = lineWoRows(base.filter(w => (!F.p || prod(w) === F.p) && (!F.s || w.status === F.s)))
       + (nt && !q ? `<button class="ln-more" id="lwT">${S.lineShowTest ? 'Hide' : 'Show'} ${nt} trial / empty work orders</button>` : '');
     const b = $('#lwT'); if (b) b.onclick = () => { S.lineShowTest = !S.lineShowTest; draw(); }; };
   $('#lwQ').oninput = draw; draw();
@@ -725,17 +751,27 @@ async function showLineWo(id) {
     const bad = sub(r).filter(failed).length;
     return `<details class="lw-in"><summary>Inside · ${ks.length}${bad ? ` <span class="lw-bad">${bad} failed</span>` : ''}</summary><div class="lw-kids">${ks.map(k => `<div class="lw-kid">${head(k)}${inside(k)}</div>`).join('')}</div></details>`; };
   $('#lwOut').innerHTML = `<div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search serial number" aria-label="Search serial number"></div>
-      <label class="ln-tick"><input type="checkbox" id="lwFail"> Only with a failed result</label><span class="grow"></span><span class="faint small" id="lwCnt"></span></div>
+      <span class="grow"></span><span class="faint small" id="lwCnt"></span></div><div id="lwF"></div>
     <div class="lw-list" id="lwRows"></div></div>`;
+  // where a whole unit stands, the parts inside included: failed somewhere / passed everything / not finished yet
+  const grp = r => [r, ...sub(r)].some(failed) ? 'bad' : lineStatus(r, d.routes).c === 'ok' ? 'ok' : 'wait';
+  tops.forEach(r => r._g = grp(r));
+  const F = { g: S.lwG && S.lwG.id === id ? S.lwG.g : '', p: '' };
   const draw = () => {
-    const q = $('#lwQ').value.trim(), onlyF = $('#lwFail').checked;
-    const list = tops.filter(r => { const all = [r, ...sub(r)]; return (!q || all.some(x => x.serial.includes(q))) && (!onlyF || all.some(failed)); });
+    S.lwG = { id, g: F.g };
+    const q = $('#lwQ').value.trim(), onlyF = F.g === 'bad';
+    const base = tops.filter(r => !q || [r, ...sub(r)].some(x => x.serial.includes(q)));
+    const byP = base.filter(r => !F.p || r.name === F.p), byG = base.filter(r => !F.g || r._g === F.g);
+    $('#lwF').innerHTML = `<div class="ln-fbar">${lineChipRow('g', [['', 'All', byP.length], ...[['bad', 'Failed'], ['wait', 'Not finished'], ['ok', 'Passed all']].map(([k, l]) => [k, l, byP.filter(r => r._g === k).length]).filter(x => x[2] || x[0] === F.g)], F.g)}
+      ${lineChipRow('p', [['', 'All products', byG.length], ...lineCountBy(byG, r => r.name).map(([k, n]) => [k, k, n])], F.p)}</div>`;
+    lineChipBind($('#lwF'), F, draw);
+    const list = base.filter(r => (!F.g || r._g === F.g) && (!F.p || r.name === F.p));
     $('#lwCnt').textContent = list.length === tops.length ? `${tops.length} units` : `${list.length} of ${tops.length} units`;
     $('#lwRows').innerHTML = list.length ? list.map(r => { const bad = [r, ...sub(r)].some(failed);
       return `<div class="lw-card ${bad ? 'lw-fail' : ''}">${head(r, true)}${inside(r)}</div>`; }).join('') : '<div class="empty">Nothing matches</div>';
     if (q || onlyF) $('#lwRows').querySelectorAll('details.lw-in').forEach(d => d.open = true); // show where the match / failure is
   };
-  $('#lwQ').oninput = draw; $('#lwFail').onchange = draw; draw();
+  $('#lwQ').oninput = draw; draw();
 }
 async function showLineFt() {
   const f = S.lineFt = S.lineFt || { wo: '', model: '', type: '', start: '', end: '' };

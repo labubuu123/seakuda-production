@@ -2764,6 +2764,12 @@ function photoBgEdit(fid) {
   });
 }
 async function bgEditor({ photo, mask: maskSrc, auto, save }) {
+  // automatic removal: the part photo's own, or else the photo sent to the PC to work it out (as Add part does)
+  auto = auto || (async () => {
+    const fd = new FormData(); fd.append('photo', await (await fetch(photo)).blob(), 'photo.jpg');
+    const d = await (await fetch('/api/photo/cut', { method: 'POST', body: fd })).json();
+    if (!d.mask) throw new Error('No part found in the picture'); return (await fetch(d.mask)).blob();
+  });
   const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
   const m = document.createElement('div'); m.className = 'be-wrap';
   // kept simple for a phone: one row of tools, the picture as big as it fits, the live result in its corner
@@ -2775,7 +2781,7 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
         <button class="be-ib" id="beSize" title="Brush size" aria-label="Brush size: medium"><i class="be-dot" style="--d:12px"></i></button>
         <button class="be-ib" id="beUndo" disabled title="Undo" aria-label="Undo">↶</button></div>
       <div class="be-stage"><canvas id="beCv"></canvas><div class="be-busy" id="beBusy" hidden>Finding the area…</div><div class="pls-wait" id="beWait">Loading…</div></div>
-      <div class="be-more">Start over: <button class="lnk" id="beAll">keep everything</button>${auto ? ' · <button class="lnk" id="beAuto" title="Work out the background again, with the newest method">remove it again automatically</button>' : ''}</div></div>
+      <div class="be-start"><button class="btn" id="beAll">↺ Keep everything</button><button class="btn" id="beAuto" title="Work out the background again, automatically">✨ <span class="be-l">Remove background</span><span class="be-s">Auto remove</span></button></div></div>
     <div class="be-foot"><button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn pri" id="beSave">${IC.check}Save</button></div></div>`;
   document.body.appendChild(m);
   const close = () => m.remove();
@@ -2812,7 +2818,9 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   const draw = () => { if (!frame) frame = requestAnimationFrame(paintNow); }; // once a frame, so painting stays smooth on a phone
   draw();
   let mode = 'erase', size = 22, last = null, smart = true, busy = false, token = '';
-  $('#beSmart', m).onclick = function () { smart = !smart; this.classList.toggle('on', smart); this.setAttribute('aria-pressed', smart); this.innerHTML = smart ? '✨<span> Smart</span>' : '✎<span> Exact</span>';
+  $('#beSmart', m).onclick = function () {
+    if (allKept) { if (!smart) { smart = true; this.classList.add('on'); this.setAttribute('aria-pressed', true); this.innerHTML = '✨<span> Smart</span>'; $('#beTip', m).textContent = 'Scribble roughly over the background – the whole area goes.'; } return runAuto(); }
+    smart = !smart; this.classList.toggle('on', smart); this.setAttribute('aria-pressed', smart); this.innerHTML = smart ? '✨<span> Smart</span>' : '✎<span> Exact</span>';
     $('#beTip', m).textContent = smart ? 'Scribble roughly over the background – the whole area goes.' : 'Exact brush: only where you paint.'; };
   const undo = [], undoBtn = $('#beUndo', m);
   m.querySelectorAll('.be-mode button').forEach(b => b.onclick = () => { mode = b.dataset.m; m.querySelectorAll('.be-mode button').forEach(x => x.classList.toggle('on', x === b)); });
@@ -2821,13 +2829,16 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     this.firstChild.style.setProperty('--d', SIZES[k][1] + 'px'); this.setAttribute('aria-label', 'Brush size: ' + SIZES[k][2]); };
   const snap = () => { undo.push([mg.getImageData(0, 0, W, H), hg.getImageData(0, 0, W, H)]); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
   undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u[0], 0, 0); hg.putImageData(u[1], 0, 0); draw(); } undoBtn.disabled = !undo.length; };
-  if (auto) $('#beAuto', m).onclick = once(async function () {
-    const lbl = this.innerHTML; this.disabled = true; this.innerHTML = 'working…';
-    try { const nm = await load(URL.createObjectURL(await auto())); snap(); setMask(nm); draw(); }
+  let allKept = !maskSrc; // nothing removed (just opened that way, or "Keep everything")
+  const autoBtn = $('#beAuto', m);
+  const runAuto = once(async function () {
+    const lbl = autoBtn.innerHTML; autoBtn.disabled = true; autoBtn.innerHTML = 'Removing…'; $('#beBusy', m).textContent = 'Removing the background…'; $('#beBusy', m).hidden = false;
+    try { const nm = await load(URL.createObjectURL(await auto())); snap(); setMask(nm); hg.clearRect(0, 0, W, H); allKept = false; draw(); }
     catch (e) { toast(e.message || 'Could not work it out', 'err'); }
-    this.disabled = false; this.innerHTML = lbl;
+    autoBtn.disabled = false; autoBtn.innerHTML = lbl; $('#beBusy', m).hidden = true; $('#beBusy', m).textContent = 'Finding the area…';
   });
-  $('#beAll', m).onclick = () => { snap(); setMask(null); hg.clearRect(0, 0, W, H); draw(); };
+  autoBtn.onclick = () => runAuto();
+  $('#beAll', m).onclick = () => { snap(); setMask(null); hg.clearRect(0, 0, W, H); allKept = true; draw(); };
   const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height, W / r.width]; };
   const line = (c, x, y, k, col, op) => {
     c.globalCompositeOperation = op; c.strokeStyle = c.fillStyle = col; c.lineWidth = size * 2 * k; c.lineCap = c.lineJoin = 'round';
@@ -2869,7 +2880,7 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     }
     cg.clearRect(0, 0, W, H); busy = false; $('#beBusy', m).hidden = true; draw();
   };
-  cv.onpointerdown = e => { if (busy) return; e.preventDefault(); cv.setPointerCapture(e.pointerId); snap(); last = null; const [x, y, k] = at(e); paint(x, y, k); };
+  cv.onpointerdown = e => { if (busy) return; e.preventDefault(); cv.setPointerCapture(e.pointerId); snap(); last = null; allKept = false; const [x, y, k] = at(e); paint(x, y, k); };
   cv.onpointermove = e => { if (busy || !cv.hasPointerCapture(e.pointerId)) return; const [x, y, k] = at(e); paint(x, y, k); };
   cv.onpointerup = cv.onpointercancel = () => { if (last && smart && !busy) smartStroke(); last = null; };
   $('#beSave', m).onclick = once(async function () {
@@ -2990,13 +3001,37 @@ function partForm(p, photo, pre, check) {
   const picList = $('#pfPicList', m);
   const showPic = pic => {
     const t = document.createElement('div'); t.className = 'pf-pic';
-    const url = URL.createObjectURL(pic.file);
+    let url = URL.createObjectURL(pic.file);
+    // a quarter turn to the right: the photo itself, and the cut-out / hand-painted background with it
+    // all or nothing: the turned photo, cut-out and background are all made first, then put in place together,
+    // so the photo and its background can never end up facing different ways
+    const turn = async () => {
+      const pic2img = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('picture')); i.src = src; });
+      const rot = async (src, type) => {
+        let im;
+        if (src instanceof Blob) { try { im = await createImageBitmap(src, { imageOrientation: 'from-image' }); } catch (e) { const u = URL.createObjectURL(src); im = await pic2img(u); } }
+        else im = await pic2img(src);
+        const w = im.width || im.naturalWidth, h = im.height || im.naturalHeight;
+        const c = document.createElement('canvas'); c.width = h; c.height = w; const x = c.getContext('2d');
+        x.translate(h, 0); x.rotate(Math.PI / 2); x.drawImage(im, 0, 0, w, h);
+        const b = await new Promise(r => c.toBlob(r, type, 0.92)); if (!b) throw new Error('turn'); return b;
+      };
+      const f = await rot(pic.file, 'image/jpeg');
+      const cut = pic.cut ? await new Promise(async (ok, no) => { try { const b = await rot(pic.cut, 'image/jpeg'); const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(b); } catch (e) { no(e); } }) : null;
+      const mask = pic.mask ? await rot(pic.mask, 'image/png') : null;
+      const maskUrl = mask ? URL.createObjectURL(mask) : pic.maskUrl ? URL.createObjectURL(await rot(pic.maskUrl, 'image/png')) : null;
+      pic.file = new File([f], (pic.file.name || 'photo').replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
+      URL.revokeObjectURL(url); url = URL.createObjectURL(pic.file);
+      pic.cut = cut; pic.mask = mask || undefined; pic.maskUrl = maskUrl;
+    };
     const paint = () => {
       t.innerHTML = `<img src="${!pic.keep && pic.cut ? pic.cut : url}" alt="">${pic.busy ? '<span class="pf-busy">Removing background…</span>' : ''}
-        <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>${pic.busy ? '' : `<button type="button" class="pf-ed" aria-label="Edit background" title="Remove the background by hand">${IC.edit}</button>`}
+        <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>${pic.busy ? '' : `<button type="button" class="pf-ed" aria-label="Edit background" title="Remove the background by hand">${IC.edit}</button><button type="button" class="pf-rot" aria-label="Turn the photo" title="Turn the photo a quarter to the right">↻</button>`}
         ${pic.busy ? '' : pic.cut ? `<button type="button" class="pf-bg ${pic.keep ? '' : 'on'}">${pic.keep ? 'Original' : 'No background'}</button>` : '<span class="pf-bg off">As taken</span>'}`;
       t.querySelector('.pf-x').onclick = () => { pics.splice(pics.indexOf(pic), 1); t.remove(); };
       const b = t.querySelector('button.pf-bg'); if (b) b.onclick = () => { pic.keep = !pic.keep; paint(); };
+      const rb = t.querySelector('.pf-rot');
+      if (rb) rb.onclick = async () => { rb.disabled = true; try { await turn(); } catch (e) { toast('This photo cannot be turned here', 'err'); } paint(); };
       const ed = t.querySelector('.pf-ed');
       if (ed) ed.onclick = () => bgEditor({
         photo: url, mask: pic.keep ? null : pic.maskUrl,

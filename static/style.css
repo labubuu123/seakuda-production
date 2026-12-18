@@ -1983,3 +1983,10 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .be-tools .be-mode button{white-space:nowrap}
 @media (max-width:420px){.be-tools .be-mode button{padding:0 6px;font-size:13px}.be-ib{width:38px}}
 @media (max-width:380px){.be-smart span{display:none}.be-smart{width:40px;padding:0;font-size:16px}}
+.pf-rot{position:absolute;top:4px;left:34px;width:26px;height:26px;border:0;border-radius:99px;background:rgba(15,23,42,.65);color:#fff;display:grid;place-items:center;cursor:pointer;font-size:16px;font-weight:700;line-height:1;padding:0}
+.pf-rot:disabled{opacity:.5}
+.be-start{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 0 12px}
+.be-start .btn{justify-content:center;font-weight:600;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#beAuto{color:#6b21a8;border-color:#d8b4fe;background:#faf5ff}
+@media (max-width:380px){.be-start .btn{font-size:13px;padding:0 8px}}
+.be-start .be-s{display:none}@media (max-width:380px){.be-start .be-l{display:none}.be-start .be-s{display:inline}}

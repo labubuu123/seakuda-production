@@ -1895,3 +1895,19 @@ form.busy button{opacity:.6}
   .tr-item>summary{padding:10px 30px 10px 10px}.tr-item>summary::after{right:10px}
   .tr-item .tr-run{padding-left:10px;padding-right:10px}.tr-item .tr-runw .tr-det{padding-left:8px;padding-right:8px}
 }
+/* work order page, in the Trace style */
+.lw-list{display:grid;gap:10px;padding:12px;background:#f8fafc;border-radius:0 0 var(--r) var(--r)}
+.lw-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 14px}
+.lw-card.lw-fail{box-shadow:inset 3px 0 0 var(--red)}
+.lw-card .tr-name{font-size:14.5px}
+.lw-in{margin-top:9px;border-top:1px solid var(--line2);padding-top:7px}
+.lw-in>summary{cursor:pointer;font-size:11.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--ink3);list-style:none;display:flex;align-items:center;gap:8px}
+.lw-in>summary::-webkit-details-marker{display:none}
+.lw-in>summary::before{content:"›";font-size:16px;transition:transform .15s;display:inline-block;width:10px}
+.lw-in[open]>summary::before{transform:rotate(90deg)}
+.lw-bad{text-transform:none;letter-spacing:0;color:#b91c1c;background:#fee2e2;border-radius:99px;padding:1px 8px;font-size:11.5px}
+.lw-kids{display:grid;gap:8px;margin:8px 0 2px 5px;padding-left:12px;border-left:2px solid #dbe5f3}
+.lw-kid .tr-name{font-size:14px}
+.tr-chip small{font-weight:500}
+@media (max-width:700px){.lw-list{padding:8px;gap:8px}.lw-card{padding:10px 11px}.lw-kids{padding-left:9px;margin-left:3px}}
+.tr-h1 a.tr-sn{color:var(--blue,#2f5cb8)}

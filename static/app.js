@@ -666,16 +666,30 @@ async function showLineWo(id) {
   const w = d.work_order, rows = d.rows, cols = LINE_ST.filter(([k]) => rows.some(r => r.st[k]));
   const failed = r => cols.some(([k]) => r.st[k] && r.st[k].pass === false);
   $('#lwSub').innerHTML = `${esc([w.name, w.model].filter(Boolean).join(' · '))} ${lineWoStatus(w.status)} · ${rows.length} serial numbers${rows.filter(failed).length ? ` · <b style="color:var(--red)">${rows.filter(failed).length} with a failed result</b>` : ''}`;
-  const chip = (k, x) => !x ? '<span class="ln-none">–</span>' : `<span class="ln-chip ${x.pass === true ? 'ok' : x.pass === false ? 'bad' : ''}"><b>${x.pass === true ? 'PASS' : x.pass === false ? 'FAIL' : 'Done'}</b><small>${esc(x.when.slice(5))}${x.note ? ' · ' + esc(x.note) : ''}${x.runs > 1 ? ' · ' + x.runs + ' runs' : ''}</small></span>`;
+  // the same look as Trace: one compact card per unit or battery the work order registered, a chip per station
+  // (latest result, its date, how many runs), and the parts fitted inside folded underneath
+  const kids = {}, tops = [];
+  rows.forEach(r => { if (r.depth && r.in) (kids[r.in] = kids[r.in] || []).push(r); else tops.push(r); });
+  const sub = r => (kids[r.serial] || []).flatMap(k => [k, ...sub(k)]);
+  const chips = r => cols.filter(([k]) => r.st[k]).map(([k, l]) => { const x = r.st[k];
+    return `<span class="tr-chip ${x.pass === true ? 'ok' : x.pass === false ? 'bad' : ''}" title="${esc(x.when + (x.note ? ' · ' + x.note : '') + (x.runs > 1 ? ' · ' + x.runs + ' runs' : ''))}"><b>${l}</b>${x.pass === true ? 'PASS' : x.pass === false ? 'FAIL' : 'Done'}<small>${esc(x.when.slice(5, 10))}${x.runs > 1 ? ' · ' + x.runs + '×' : ''}</small></span>`; }).join('');
+  const head = (r, top) => `<div class="tr-head"><div class="tr-h1"><span class="tr-type k-${esc(r.type === 'Sub-product' ? 'product' : (r.type || '').toLowerCase())}">${esc(r.type)}</span><b class="tr-name">${esc(r.name || r.model)}</b>
+      <a class="tr-sn tr-link mono" href="#/trace/${encodeURIComponent(r.serial)}" onclick="event.stopPropagation()">${esc(r.serial)}</a></div>
+      <div class="tr-meta">${[r.model && 'Model ' + esc(r.model), top && r.registered && 'Registered ' + esc(r.registered), top && r.in && 'fitted in ' + esc(r.in)].filter(Boolean).join(' · ')}</div>
+      ${chips(r) ? `<div class="tr-strip">${chips(r)}</div>` : '<div class="tr-meta">No station results</div>'}</div>`;
+  const inside = r => { const ks = kids[r.serial] || []; if (!ks.length) return '';
+    const bad = sub(r).filter(failed).length;
+    return `<details class="lw-in"><summary>Inside · ${ks.length}${bad ? ` <span class="lw-bad">${bad} failed</span>` : ''}</summary><div class="lw-kids">${ks.map(k => `<div class="lw-kid">${head(k)}${inside(k)}</div>`).join('')}</div></details>`; };
   $('#lwOut').innerHTML = `<div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search serial number" aria-label="Search serial number"></div>
       <label class="ln-tick"><input type="checkbox" id="lwFail"> Only with a failed result</label><span class="grow"></span><span class="faint small" id="lwCnt"></span></div>
-    <div class="ln-wo" id="lwRows"></div></div>`;
+    <div class="lw-list" id="lwRows"></div></div>`;
   const draw = () => {
-    const q = $('#lwQ').value.trim(), onlyF = $('#lwFail').checked, list = rows.filter(r => (!q || r.serial.includes(q) || (r.in || '').includes(q)) && (!onlyF || failed(r)));
-    $('#lwCnt').textContent = list.length === rows.length ? '' : `${list.length} of ${rows.length}`;
-    $('#lwRows').innerHTML = list.length ? `<table class="t ln-t"><thead><tr><th>Serial number</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>
-      ${list.map(r => `<tr class="${failed(r) ? 'ln-failrow' : ''} ln-d${Math.min(r.depth, 3)}"><td style="padding-left:${10 + r.depth * 18}px"><span class="tr-type k-${esc((r.type || '').toLowerCase().replace('sub-product', 'product'))}">${esc(r.type)}</span> ${lineLink(r.serial)}<div class="faint small">${esc(r.name)}${r.depth && r.in ? ' · in ' + esc(r.in) : ''}</div></td>
-        ${cols.map(([k, l]) => `<td data-l="${esc(l)}">${chip(k, r.st[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing matches</div>';
+    const q = $('#lwQ').value.trim(), onlyF = $('#lwFail').checked;
+    const list = tops.filter(r => { const all = [r, ...sub(r)]; return (!q || all.some(x => x.serial.includes(q))) && (!onlyF || all.some(failed)); });
+    $('#lwCnt').textContent = list.length === tops.length ? `${tops.length} units` : `${list.length} of ${tops.length} units`;
+    $('#lwRows').innerHTML = list.length ? list.map(r => { const bad = [r, ...sub(r)].some(failed);
+      return `<div class="lw-card ${bad ? 'lw-fail' : ''}">${head(r, true)}${inside(r)}</div>`; }).join('') : '<div class="empty">Nothing matches</div>';
+    if (q || onlyF) $('#lwRows').querySelectorAll('details.lw-in').forEach(d => d.open = true); // show where the match / failure is
   };
   $('#lwQ').oninput = draw; $('#lwFail').onchange = draw; draw();
 }

@@ -984,7 +984,7 @@ def _line_results(L, item_id, serial, kind):
                 "FROM bs_result b LEFT JOIN employee e ON e.id = b.employee_id WHERE b.battery_id = %s ORDER BY b.produced_time", (serial,)):
             cells = len(_larr(volts))
             out.append({"station": "BS", "id": rid, "label": "Battery sorting", "pass": None, "when": _lt(when), "who": who or "",
-                        "summary": (f"{cells} cells · voltage {_ln(vmin):g}–{_ln(vmax):g} V (mean {_ln(vmean):g}) · resistance mean {_ln(rmean):g} mΩ"
+                        "summary": (f"{cells} cells · voltage {_ln(vmin):g}–{_ln(vmax):g} V (mean {_ln(vmean):g}) · resistance mean {round(_ln(rmean) * 1000, 2):g} mΩ"
                                     if cells and vmin is not None else "Sorted (no per-cell values)"),
                         "detail": bool(cells)})
         for rid, who, when, force, size in L.all(
@@ -1085,7 +1085,9 @@ def line_detail(station, rid):
         if station == "BS":
             r = L.one("SELECT voltage, resistance FROM bs_result WHERE id = %s", (rid,))
             v, o = (_larr(r[0]), _larr(r[1])) if r else ([], [])
-            return jsonify({"cells": [{"n": i + 1, "v": a, "r": o[i] if i < len(o) else None} for i, a in enumerate(v)]})
+            # resistance is stored in ohms (the AT526B reading); shown in milliohms
+            return jsonify({"cells": [{"n": i + 1, "v": a, "r": round(o[i] * 1000, 3) if i < len(o) and o[i] is not None else None}
+                                      for i, a in enumerate(v)]})
         if station == "WD":
             return jsonify({"welds": [{"n": r[0], "where": r[1] or "", "ok": r[2] != "NG", "result": r[2] or "", "ka": _ln(r[3]), "mohm": _ln(r[4])}
                                       for r in L.all("SELECT wd_num, welding_location, result, peak_current_ka, resistance_mo FROM wd_detail "

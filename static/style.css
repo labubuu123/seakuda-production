@@ -1990,3 +1990,6 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 #beAuto{color:#6b21a8;border-color:#d8b4fe;background:#faf5ff}
 @media (max-width:380px){.be-start .btn{font-size:13px;padding:0 8px}}
 .be-start .be-s{display:none}@media (max-width:380px){.be-start .be-l{display:none}.be-start .be-s{display:inline}}
+.be-busy{top:50%;transform:translate(-50%,-50%);white-space:nowrap;display:flex;align-items:center;gap:8px;padding:9px 16px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.25);z-index:3}
+.be-busy::before{content:"";width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite;flex:none}
+.be-stage.working canvas{opacity:.55;transition:opacity .2s}

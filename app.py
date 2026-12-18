@@ -4198,14 +4198,19 @@ def identify_part():
         pass
     # 2. compare with the photos: the new photo as taken, and (worked out at the same time) without its background,
     # since part photos are kept cut out - like is compared with like
+    # the live camera (quick=1) skips the cut-out (about 6 s): the saved photos also keep a copy with their background,
+    # so a camera frame is still compared like with like, in about 0.1 s
+    quick = request.form.get("quick") == "1"
     cut = {}
     th = threading.Thread(target=lambda: cut.update(f=_cut_bytes(data)), daemon=True)
-    th.start()
+    if not quick:
+        th.start()
     try:
         q = _img_features(data)
     except Exception:
         raise ApiError("That picture could not be read. Please take it again.")
-    th.join(timeout=25)
+    if not quick:
+        th.join(timeout=25)
     if q.get("sharp") is not None and q["sharp"] < 40:
         warn.append("blurry")
     if q.get("bright") is not None and q["bright"] < 55:

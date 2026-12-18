@@ -2382,8 +2382,8 @@ async function smallPhoto(file, max = 1280) {
 // a sure match: a label was read, or the best part is clearly ahead of the next one (tested: never wrong on 90 hard test photos)
 // a different part scores up to about 35% (similar colours), a photo of the same part 55-90%: below 45 it is not taken as a match
 const sureMatch = (x, i = 0) => !i && x && (x.label || (x.match >= 45 && (x.gap == null || x.gap >= 12)) || (x.match >= 40 && x.gap != null && x.gap >= 25));
-async function identifyPhoto(blob, signal) {
-  const fd = new FormData(); fd.append('photo', blob, blob.name || 'photo.jpg');
+async function identifyPhoto(blob, signal, quick) {
+  const fd = new FormData(); fd.append('photo', blob, blob.name || 'photo.jpg'); if (quick) fd.append('quick', '1');
   const r = await fetch('/api/parts/identify', { method: 'POST', body: fd, signal });
   const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Could not check the picture');
   return d;
@@ -2439,7 +2439,7 @@ async function partLiveScan() {
   try { if ((caps.focusMode || []).includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) { }
   res.innerHTML = '<div class="pls-wait">Looking… hold the part in the frame</div>';
   const cv = document.createElement('canvas');
-  let shown = null, cand = null, seen = 0, frame = null, misses = 0;
+  let shown = null, cand = null, seen = 0, frame = null, misses = 0, lastAt = 0;
   const grab = () => new Promise(r => {
     const W = vid.videoWidth, H = vid.videoHeight; if (!W) return r(null);
     // only what is inside the guide frame on the screen (the video is shown cropped to fill the screen)
@@ -2448,7 +2448,10 @@ async function partLiveScan() {
     // 560 px is plenty to tell parts apart and about half the upload of 720 px (faster on a slow connection)
     const k = Math.min(1, 560 / Math.max(sw, sh)), c2 = document.createElement('canvas'); c2.width = Math.round(sw * k); c2.height = Math.round(sh * k);
     c2.getContext('2d').drawImage(vid, sx, sy, sw, sh, 0, 0, c2.width, c2.height);
-    c2.toBlob(b => r(b ? new File([b], 'live.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', 0.72);
+    // made directly (5-10 ms): the browser's background way (toBlob) can take a whole second per picture
+    const u = c2.toDataURL('image/jpeg', 0.72), bin = atob(u.slice(u.indexOf(',') + 1)), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    r(new File([buf], 'live.jpg', { type: 'image/jpeg' }));
   });
   const card = p => `<div class="pls-card ${p.low ? 'low' : ''}">
       <span class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="">` : IC.box}</span>
@@ -2465,24 +2468,43 @@ async function partLiveScan() {
     await openPart(p.id); if (k !== 'open') partMove(k);
   };
   $('#plsShot', w).onclick = async () => { const f = await grab(); stopCamera(); if (f) photoMatches(f); };
+  const wait = () => '<div class="pls-wait">Looking… hold the part in the frame</div>';
+  const show = (top, f) => {
+    if (!shown || shown.id !== top.id || shown.qty !== top.qty) { shown = top; frame = f; res.innerHTML = card(top); if (navigator.vibrate) navigator.vibrate(40); }
+  };
+  let deep = false, quickTop = null;
   const tick = async () => {
     if (!CAM.on || !document.body.contains(w)) return;
     try {
       const f = await grab();
       if (f) {
-        CAM.ctl = new AbortController();
-        const d = await identifyPhoto(f, CAM.ctl.signal), top = d.matches[0];
-        if (!CAM.on) return;
+        CAM.ctl = CAM.ctl && !CAM.ctl.signal.aborted ? CAM.ctl : new AbortController();
+        // a fast look (about 0.2 s): the frame against the saved photos, both as taken and cut out
+        const t0 = Date.now(), d = await identifyPhoto(f, CAM.ctl.signal, true), top = d.matches[0];
+        if (!CAM.on || t0 < lastAt) return; // an older look that came back late: the newer one already counts
+        lastAt = t0; quickTop = top && top.match >= 20 ? top : null;
         if (sureMatch(top)) {
           misses = 0;
           seen = cand === top.id ? seen + 1 : 1; cand = top.id;
           // shown at once; switching to a different part needs it twice in a row, so the card does not jump around
-          if ((!shown || seen >= 2 || top.label || top.match >= 70) && (!shown || shown.id !== top.id || shown.qty !== top.qty)) { shown = top; frame = f; res.innerHTML = card(top); if (navigator.vibrate) navigator.vibrate(40); }
-        } else if (++misses >= 6 && shown) { shown = null; res.innerHTML = '<div class="pls-wait">Looking… hold the part in the frame</div>'; }
-        else if (!shown) res.innerHTML = `<div class="pls-wait">${d.parts_with_photos ? (d.warn || []).includes('dark') ? 'Too dark - more light please' : 'Looking… hold the part in the frame' : 'No part has a photo yet - add photos to parts first'}</div>`;
+          if (!shown || seen >= 2 || top.label || top.match >= 70) show(top, f);
+        } else {
+          // the part left the frame (nothing like it any more): clear at once
+          if ((!quickTop || !shown || quickTop.id !== shown.id) && ++misses >= 2 && shown) { shown = null; cand = null; seen = 0; res.innerHTML = wait(); }
+          else if (!shown) res.innerHTML = d.parts_with_photos ? (d.warn || []).includes('dark') ? '<div class="pls-wait">Too dark - more light please</div>' : wait() : '<div class="pls-wait">No part has a photo yet - add photos to parts first</div>';
+          // a likely part but not sure: one careful look (background cut away, a few seconds) on the side
+          if (quickTop && !deep && (!shown || shown.id !== quickTop.id)) {
+            deep = true;
+            identifyPhoto(f, CAM.ctl.signal, false).then(d2 => {
+              const t2 = d2.matches[0];
+              // still the same part in the frame now? then it is shown
+              if (CAM.on && sureMatch(t2) && quickTop && quickTop.id === t2.id) { misses = 0; cand = t2.id; seen = 2; show(t2, f); }
+            }).catch(() => { }).finally(() => { deep = false; });
+          }
+        }
       }
     } catch (e) { if (!CAM.on) return; }
-    if (CAM.on) setTimeout(tick, 30); // the next look starts right away
+    if (CAM.on) setTimeout(tick, 60); // the next look starts right away
   };
   // two looks at a time, a moment apart: while one picture is being checked the next is already on its way
   tick(); CAM.timer = setTimeout(tick, 200);
@@ -2832,10 +2854,10 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   let allKept = !maskSrc; // nothing removed (just opened that way, or "Keep everything")
   const autoBtn = $('#beAuto', m);
   const runAuto = once(async function () {
-    const lbl = autoBtn.innerHTML; autoBtn.disabled = true; autoBtn.innerHTML = 'Removing…'; $('#beBusy', m).textContent = 'Removing the background…'; $('#beBusy', m).hidden = false;
+    const lbl = autoBtn.innerHTML; autoBtn.disabled = true; autoBtn.innerHTML = 'Removing…'; $('#beBusy', m).textContent = 'Removing the background…'; $('#beBusy', m).hidden = false; busy = true; $('.be-stage', m).classList.add('working');
     try { const nm = await load(URL.createObjectURL(await auto())); snap(); setMask(nm); hg.clearRect(0, 0, W, H); allKept = false; draw(); }
     catch (e) { toast(e.message || 'Could not work it out', 'err'); }
-    autoBtn.disabled = false; autoBtn.innerHTML = lbl; $('#beBusy', m).hidden = true; $('#beBusy', m).textContent = 'Finding the area…';
+    autoBtn.disabled = false; autoBtn.innerHTML = lbl; $('#beBusy', m).hidden = true; busy = false; $('.be-stage', m).classList.remove('working'); $('#beBusy', m).textContent = 'Finding the area…';
   });
   autoBtn.onclick = () => runAuto();
   $('#beAll', m).onclick = () => { snap(); setMask(null); hg.clearRect(0, 0, W, H); allKept = true; draw(); };

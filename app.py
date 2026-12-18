@@ -992,6 +992,10 @@ def _larr(v):
     return [_ln(x) for x in v]
 
 
+def _steps(n):
+    return f"{n} step" if n == 1 else f"{n} steps"
+
+
 def _line_results(L, item_id, serial, kind):
     """Every station result that belongs to one item."""
     out = []
@@ -1021,14 +1025,14 @@ def _line_results(L, item_id, serial, kind):
         for rid, who, when, ok, ttype, steps in L.all(
                 "SELECT f.id, e.name, f.produced_time, f.pass, f.test_type, (SELECT count(*) FROM ft_detail d WHERE d.ft_result_id = f.id) "
                 "FROM ft_result f LEFT JOIN employee e ON e.id = f.employee_id WHERE f.item_id = %s ORDER BY f.produced_time", (item_id,)):
-            out.append({"station": "FT", "id": rid, "label": "Functional test" + (f" · {ttype}" if ttype else ""), "pass": bool(ok),
-                        "when": _lt(when), "who": who or "", "summary": f"{steps} steps", "detail": bool(steps)})
+            out.append({"station": "FT", "id": rid, "label": "Functional test" + (f" · {ttype}" if ttype and ttype.lower() != "functional" else ""), "pass": bool(ok),
+                        "when": _lt(when), "who": who or "", "summary": _steps(steps), "detail": bool(steps)})
     if kind == "product":  # HiPot (keyed by the unit's serial)
         for rid, who, when, ok, steps in L.all(
                 "SELECT h.id, e.name, h.produced_time, h.pass, (SELECT count(*) FROM hp_detail d WHERE d.hp_result_id = h.id) "
                 "FROM hp_result h LEFT JOIN employee e ON e.id = h.employee_id WHERE h.product_serial = %s ORDER BY h.produced_time", (serial,)):
             out.append({"station": "HP", "id": rid, "label": "HiPot test", "pass": bool(ok), "when": _lt(when), "who": who or "",
-                        "summary": f"{steps} steps", "detail": bool(steps)})
+                        "summary": _steps(steps), "detail": bool(steps)})
     return out
 
 

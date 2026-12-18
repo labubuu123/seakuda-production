@@ -544,20 +544,31 @@ async function traceLoad(q) {
     out.innerHTML = `<div class="card">${d.matches.length ? `<div class="tr-sub">No exact match. Serial numbers containing “${esc(q)}”:</div><div class="tr-list">${d.matches.map(x => `<a class="tr-row" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>`
       : `<div class="empty">“${esc(q)}” is not in the production line records</div>`}</div>`;
   }
-  out.querySelectorAll('.tr-res[data-d]').forEach(b => b.onclick = () => traceDetail(b));
+  out.querySelectorAll('.tr-run[data-d]').forEach(b => b.onclick = () => traceDetail(b));
 }
+// One item: a compact head (type, name, serial, where it came from), a strip with each station's latest result,
+// then every run as one row of a single list (tap a row for its steps, cells or picture). Parts fitted in it follow,
+// indented under a line, each closed to its head and strip until tapped.
+const TR_ST = { BS: 'Sorting', PC: 'Polarity', WD: 'Welding', FT: 'Functional', HP: 'HiPot' };
 function traceItem(it, depth) {
-  const ver = r => r.pass === true ? '<span class="tr-v ok">PASS</span>' : r.pass === false ? '<span class="tr-v bad">FAIL</span>' : '<span class="tr-v">Done</span>';
-  const res = it.results.map(r => `<div class="tr-resw"><button class="tr-res" ${r.detail ? `data-d="${r.station}/${r.id}"` : 'disabled'}>
-      ${ver(r)}<span class="tr-sum"><b>${esc(r.label)}</b><small>${esc(r.summary)}</small><small class="faint">${esc(r.when)}${r.who ? ' · ' + esc(r.who) : ''}</small></span>${r.detail ? '<i class="tr-chev">›</i>' : ''}</button><div class="tr-det" hidden></div></div>`).join('');
-  const head = `<div class="tr-head"><span class="tr-type k-${esc(it.kind)}">${esc(it.type)}</span><b>${esc(it.name || it.model)}</b>
-      <div class="tr-sn mono">${depth ? `<a class="tr-link" href="#/trace/${encodeURIComponent(it.serial)}">${esc(it.serial)}</a>` : esc(it.serial)}</div>
-      <div class="faint small">${[it.model && 'Model ' + esc(it.model), it.work_order && 'Work order ' + esc(it.work_order),
-        it.installed ? 'Fitted ' + esc(it.installed.when) + (it.installed.who ? ' · ' + esc(it.installed.who) : '') : it.registered && 'Registered ' + esc(it.registered) + (it.registered_by ? ' · ' + esc(it.registered_by) : '')].filter(Boolean).join(' · ')}</div></div>`;
-  const body = `${res ? `<div class="tr-results">${res}</div>` : `<div class="faint small tr-none">No station results</div>`}
-    ${it.parts.length ? `<div class="tr-parts">${it.parts.map(p => traceItem(p, depth + 1)).join('')}</div>` : ''}`;
-  if (!depth) return head + body;
-  return `<details class="tr-item" ${depth < 2 ? 'open' : ''}><summary>${head}</summary>${body}</details>`;
+  const v = p => p === true ? '<span class="tr-v ok">PASS</span>' : p === false ? '<span class="tr-v bad">FAIL</span>' : '<span class="tr-v">DONE</span>';
+  // the strip: the latest run of each station, with how many runs there were
+  const by = {}; it.results.forEach(r => (by[r.station] = by[r.station] || []).push(r));
+  const strip = Object.entries(by).map(([k, rs]) => { const last = rs[rs.length - 1];
+    return `<span class="tr-chip ${last.pass === true ? 'ok' : last.pass === false ? 'bad' : ''}"><b>${esc(TR_ST[k] || k)}</b>${last.pass === true ? 'PASS' : last.pass === false ? 'FAIL' : 'Done'}${rs.length > 1 ? `<small>${rs.length}×</small>` : ''}</span>`; }).join('');
+  const runs = it.results.slice().reverse().map(r => `<div class="tr-runw"><button class="tr-run" ${r.detail ? `data-d="${r.station}/${r.id}"` : 'disabled'}>
+      ${v(r.pass)}<span class="tr-rl"><b>${esc(r.label)}</b><small>${esc(r.summary)}</small></span>
+      <span class="tr-rt">${esc(r.when)}${r.who ? `<small>${esc(r.who)}</small>` : ''}</span>${r.detail ? '<i class="tr-chev">›</i>' : '<i class="tr-chev"></i>'}</button><div class="tr-det" hidden></div></div>`).join('');
+  const meta = [it.model && 'Model ' + esc(it.model), it.work_order && 'WO ' + esc(it.work_order),
+    it.installed ? 'Fitted ' + esc(it.installed.when) + (it.installed.who ? ' · ' + esc(it.installed.who) : '')
+      : it.registered && 'Registered ' + esc(it.registered) + (it.registered_by ? ' · ' + esc(it.registered_by) : '')].filter(Boolean).join(' · ');
+  const head = `<div class="tr-head"><div class="tr-h1"><span class="tr-type k-${esc(it.kind)}">${esc(it.type)}</span><b class="tr-name">${esc(it.name || it.model)}</b>
+      <span class="tr-sn mono">${depth ? `<a class="tr-link" href="#/trace/${encodeURIComponent(it.serial)}" onclick="event.stopPropagation()">${esc(it.serial)}</a>` : esc(it.serial)}</span></div>
+      <div class="tr-meta">${meta}</div>${strip ? `<div class="tr-strip">${strip}</div>` : ''}</div>`;
+  const body = `${runs ? `<div class="tr-runs">${runs}</div>` : '<div class="tr-none">No station results</div>'}
+    ${it.parts.length ? `<div class="tr-parts"><div class="tr-ph">Inside · ${it.parts.length}</div>${it.parts.map(p => traceItem(p, depth + 1)).join('')}</div>` : ''}`;
+  if (!depth) return `<div class="tr-top">${head}</div>${body}`;
+  return `<details class="tr-item"><summary>${head}</summary><div class="tr-ib">${body}</div></details>`;
 }
 async function traceDetail(b) {
   const box = b.nextElementSibling;

@@ -177,3 +177,19 @@ You can also put the Excel file on a shared folder with `"excel_path": "S:\\QA\\
 
 ## Logo
 `static/logo-full.png` (full logo) and `static/favicon.png` (browser tab icon) are the Seakuda company logo. To change the logo, replace these files with new ones of the same names.
+
+## Trace (production line records, read only)
+
+*More → Trace* (or *Trace* in the side menu) looks up a serial number or work order in the production line's
+own database (the station programs BS / PC / WD / BC / FT / HP in Seakuda_Production_SW): what is inside it,
+what it is fitted in (or was taken out of), and each station's result; tap a result for its cells, welds,
+steps or the polarity picture. It only reads (read-only session; use the read-only account `dash_ro`).
+
+Set it up in `config.json` (never committed), on a PC that can reach the production network:
+
+```json
+"production_db": {"host": "192.168.100.2", "port": 5432, "dbname": "production_db", "user": "dash_ro", "password": "..."}
+```
+
+Needs `psycopg2-binary` (in requirements.txt).
+

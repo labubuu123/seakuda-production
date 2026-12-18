@@ -902,6 +902,225 @@ def download_excel():
 
 
 # ---------------------------------------------------------------- routes: meta / workers
+# ------------------------------------------------------------------ production line records (read only)
+# The station programs (BS sorting, PC polarity, WD welding, BC assembly, FT functional, HP HiPot) keep their
+# results in their own PostgreSQL database. This only READS it, to look up one serial number: what is inside it,
+# what it is inside, and every station's result. Set it up in config.json:
+#   "production_db": {"host": "192.168.100.2", "port": 5432, "dbname": "production_db", "user": "dash_ro", "password": "..."}
+# ("sqlite": "<file>" instead points it at a test copy with the same tables.)
+LINE_DEPTH = 6  # how deep "what is inside" is followed (a unit holds a board; the limit stops a loop)
+LINE_KIND = {"product": "Product", "battery": "Battery", "part": "Part"}
+
+
+class _LineDb:
+    def __init__(self):
+        cfg = CONFIG.get("production_db") or {}
+        if not cfg:
+            raise ApiError("Not set up yet: the address of the production line database is missing (production_db in config.json).", 503)
+        if cfg.get("sqlite"):
+            self.c, self.ph = sqlite3.connect(cfg["sqlite"]), "?"
+            return
+        try:
+            import psycopg2
+        except ImportError:
+            raise ApiError("The PostgreSQL driver is not installed on the Seakuda PC (pip install psycopg2-binary).", 503)
+        host = cfg.get("host", "192.168.100.2")
+        try:
+            self.c = psycopg2.connect(
+                host=host, port=int(cfg.get("port", 5432)), dbname=cfg.get("dbname", "production_db"),
+                user=cfg.get("user", "dash_ro"), password=cfg.get("password", ""), connect_timeout=5,
+                options="-c default_transaction_read_only=on -c statement_timeout=15000 -c TimeZone=Asia/Kuala_Lumpur")
+        except psycopg2.OperationalError as e:
+            app.logger.warning("production line database: %s", e)
+            raise ApiError(f"Cannot reach the production line database at {host}. Is the Seakuda PC on the production network?", 503)
+        self.c.set_session(readonly=True, autocommit=True)  # it is never written to from here
+        self.ph = "%s"
+
+    def all(self, sql, args=()):
+        cur = self.c.cursor()
+        cur.execute(sql.replace("%s", self.ph), args)
+        return cur.fetchall()
+
+    def one(self, sql, args=()):
+        r = self.all(sql, args)
+        return r[0] if r else None
+
+    def close(self):
+        try:
+            self.c.close()
+        except Exception:
+            pass
+
+
+def _lt(v):
+    """A time from the line database as 'YYYY-MM-DD HH:MM' (Malaysia time)."""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v[:16].replace("T", " ")
+    return v.strftime("%Y-%m-%d %H:%M")
+
+
+def _ln(v):
+    """A number (Decimal from PostgreSQL) as a float, None stays None."""
+    return None if v is None else float(v)
+
+
+def _larr(v):
+    """A PostgreSQL array (or JSON text in a test copy) as a list of floats."""
+    if v is None:
+        return []
+    if isinstance(v, str):
+        v = json.loads(v)
+    return [_ln(x) for x in v]
+
+
+def _line_results(L, item_id, serial, kind):
+    """Every station result that belongs to one item."""
+    out = []
+    if kind == "battery":  # the battery's own stations: sorting, polarity, welding (keyed by its serial)
+        for rid, who, when, vmax, vmin, vmean, rmean, volts in L.all(
+                "SELECT b.id, e.name, b.produced_time, b.voltage_max, b.voltage_min, b.voltage_mean, b.resistance_mean, b.voltage "
+                "FROM bs_result b LEFT JOIN employee e ON e.id = b.employee_id WHERE b.battery_id = %s ORDER BY b.produced_time", (serial,)):
+            cells = len(_larr(volts))
+            out.append({"station": "BS", "id": rid, "label": "Battery sorting", "pass": None, "when": _lt(when), "who": who or "",
+                        "summary": (f"{cells} cells · voltage {_ln(vmin):g}–{_ln(vmax):g} V (mean {_ln(vmean):g}) · resistance mean {_ln(rmean):g} mΩ"
+                                    if cells and vmin is not None else "Sorted (no per-cell values)"),
+                        "detail": bool(cells)})
+        for rid, who, when, force, size in L.all(
+                "SELECT p.id, e.name, p.produced_time, p.force_pass, length(i.image_bytes) "
+                "FROM pc_result p LEFT JOIN employee e ON e.id = p.employee_id LEFT JOIN pc_image i ON i.pc_result_id = p.id "
+                "WHERE p.battery_id = %s ORDER BY p.produced_time", (serial,)):
+            out.append({"station": "PC", "id": rid, "label": "Polarity check", "pass": True, "when": _lt(when), "who": who or "",
+                        "summary": "Passed by hand (camera overruled)" if force else "Polarity correct", "detail": bool(size)})
+        for rid, who, when, ok, welds, bad in L.all(
+                "SELECT w.id, e.name, w.produced_time, w.pass, (SELECT count(*) FROM wd_detail d WHERE d.wd_result_id = w.id), "
+                "(SELECT count(*) FROM wd_detail d WHERE d.wd_result_id = w.id AND d.result = 'NG') "
+                "FROM wd_result w LEFT JOIN employee e ON e.id = w.employee_id WHERE w.battery_id = %s ORDER BY w.produced_time", (serial,)):
+            out.append({"station": "WD", "id": rid, "label": "Welding", "pass": bool(ok), "when": _lt(when), "who": who or "",
+                        "summary": f"{welds} welds" + (f" · {bad} NG" if bad else ""), "detail": bool(welds)})
+    # functional test: a PCBA board on its own and an assembled unit (keyed by the item)
+    if kind in ("product", "part"):
+        for rid, who, when, ok, ttype, steps in L.all(
+                "SELECT f.id, e.name, f.produced_time, f.pass, f.test_type, (SELECT count(*) FROM ft_detail d WHERE d.ft_result_id = f.id) "
+                "FROM ft_result f LEFT JOIN employee e ON e.id = f.employee_id WHERE f.item_id = %s ORDER BY f.produced_time", (item_id,)):
+            out.append({"station": "FT", "id": rid, "label": "Functional test" + (f" · {ttype}" if ttype else ""), "pass": bool(ok),
+                        "when": _lt(when), "who": who or "", "summary": f"{steps} steps", "detail": bool(steps)})
+    if kind == "product":  # HiPot (keyed by the unit's serial)
+        for rid, who, when, ok, steps in L.all(
+                "SELECT h.id, e.name, h.produced_time, h.pass, (SELECT count(*) FROM hp_detail d WHERE d.hp_result_id = h.id) "
+                "FROM hp_result h LEFT JOIN employee e ON e.id = h.employee_id WHERE h.product_serial = %s ORDER BY h.produced_time", (serial,)):
+            out.append({"station": "HP", "id": rid, "label": "HiPot test", "pass": bool(ok), "when": _lt(when), "who": who or "",
+                        "summary": f"{steps} steps", "detail": bool(steps)})
+    return out
+
+
+def _line_item(L, row, depth, seen, installed=None):
+    item_id, serial, model_id, name, kind, wo, when, who = row
+    node = {"id": item_id, "serial": serial, "model": model_id, "name": name or "", "kind": kind,
+            "type": "Sub-product" if depth and kind == "product" else LINE_KIND.get(kind, kind),
+            "work_order": wo or "", "registered": _lt(when), "registered_by": who or "",
+            "installed": installed, "results": _line_results(L, item_id, serial, kind), "parts": []}
+    seen.add(item_id)
+    if depth < LINE_DEPTH:
+        for r in L.all(
+                "SELECT i.id, i.serial, i.model_id, m.name, m.kind, i.work_order_id, i.registered_at, re.name, c.installed_at, ie.name "
+                "FROM composition c JOIN item i ON i.id = c.component_item_id JOIN model m ON m.id = i.model_id "
+                "LEFT JOIN employee re ON re.id = i.registered_by LEFT JOIN employee ie ON ie.id = c.installed_by "
+                "WHERE c.parent_item_id = %s AND c.removed_at IS NULL ORDER BY m.kind, i.serial", (item_id,)):
+            if r[0] not in seen:
+                node["parts"].append(_line_item(L, r[:8], depth + 1, seen, {"when": _lt(r[8]), "who": r[9] or ""}))
+    return node
+
+
+_LINE_ITEM_SQL = ("SELECT i.id, i.serial, i.model_id, m.name, m.kind, i.work_order_id, i.registered_at, e.name "
+                  "FROM item i JOIN model m ON m.id = i.model_id LEFT JOIN employee e ON e.id = i.registered_by ")
+
+
+@app.get("/api/line/trace")
+def line_trace():
+    q = (request.args.get("q") or "").strip()
+    if not q:
+        raise ApiError("Type or scan a serial number.")
+    L = _LineDb()
+    try:
+        row = L.one(_LINE_ITEM_SQL + "WHERE i.serial = %s", (q,))
+        if row:
+            node = _line_item(L, row, 0, set())
+            inside, cur, seen = [], row[0], {row[0]}
+            for _ in range(LINE_DEPTH):  # what it is fitted in now, up to the finished unit
+                p = L.one("SELECT i.serial, m.name, m.kind, c.installed_at FROM composition c JOIN item i ON i.id = c.parent_item_id "
+                          "JOIN model m ON m.id = i.model_id WHERE c.component_item_id = %s AND c.removed_at IS NULL", (cur,))
+                if not p:
+                    break
+                inside.append({"serial": p[0], "name": p[1] or "", "type": LINE_KIND.get(p[2], p[2]), "when": _lt(p[3])})
+                cur = L.one("SELECT id FROM item WHERE serial = %s", (p[0],))[0]
+                if cur in seen:
+                    break
+                seen.add(cur)
+            removed = [{"serial": r[0], "name": r[1] or "", "removed": _lt(r[2])} for r in L.all(
+                "SELECT i.serial, m.name, c.removed_at FROM composition c JOIN item i ON i.id = c.parent_item_id JOIN model m ON m.id = i.model_id "
+                "WHERE c.component_item_id = %s AND c.removed_at IS NOT NULL ORDER BY c.removed_at", (row[0],))]
+            return jsonify({"item": node, "inside": inside, "removed_from": removed})
+        wo = L.one("SELECT w.id, w.product_model_id, m.name, w.status, w.created_time FROM work_order w "
+                   "LEFT JOIN model m ON m.id = w.product_model_id WHERE w.id = %s", (q,))
+        if wo:
+            items = L.all(_LINE_ITEM_SQL + "WHERE i.work_order_id = %s ORDER BY m.kind DESC, i.serial LIMIT 500", (q,))
+            return jsonify({"work_order": {"id": wo[0], "model": wo[1] or "", "name": wo[2] or "", "status": wo[3] or "", "created": _lt(wo[4])},
+                            "items": [{"serial": r[1], "model": r[2], "name": r[3] or "", "type": LINE_KIND.get(r[4], r[4]),
+                                       "registered": _lt(r[6])} for r in items]})
+        esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = [{"serial": r[0], "name": r[1] or "", "type": LINE_KIND.get(r[2], r[2])} for r in L.all(
+            "SELECT i.serial, m.name, m.kind FROM item i JOIN model m ON m.id = i.model_id WHERE i.serial LIKE %s ESCAPE '\\' ORDER BY i.serial LIMIT 20",
+            (f"%{esc}%",))]
+        return jsonify({"matches": like})
+    finally:
+        L.close()
+
+
+@app.get("/api/line/detail/<station>/<int:rid>")
+def line_detail(station, rid):
+    L = _LineDb()
+    try:
+        if station == "BS":
+            r = L.one("SELECT voltage, resistance FROM bs_result WHERE id = %s", (rid,))
+            v, o = (_larr(r[0]), _larr(r[1])) if r else ([], [])
+            return jsonify({"cells": [{"n": i + 1, "v": a, "r": o[i] if i < len(o) else None} for i, a in enumerate(v)]})
+        if station == "WD":
+            return jsonify({"welds": [{"n": r[0], "where": r[1] or "", "ok": r[2] != "NG", "result": r[2] or "", "ka": _ln(r[3]), "mohm": _ln(r[4])}
+                                      for r in L.all("SELECT wd_num, welding_location, result, peak_current_ka, resistance_mo FROM wd_detail "
+                                                     "WHERE wd_result_id = %s ORDER BY wd_num", (rid,))]})
+        if station == "FT":
+            return jsonify({"steps": [{"n": r[0], "item": r[1] or r[2] or "", "device": r[3] or "", "action": r[4] or "", "result": r[5] or "",
+                                       "value": r[6] or "", "unit": r[7] or "", "low": r[8] or "", "high": r[9] or ""}
+                                      for r in L.all("SELECT step, test_item, test_description, device, action, result, measurement_values, "
+                                                     "measurement_units, lower_limits, upper_limits FROM ft_detail WHERE ft_result_id = %s ORDER BY step", (rid,))]})
+        if station == "HP":
+            return jsonify({"steps": [{"n": r[0], "kind": r[1], "set": _ln(r[2]), "high": _ln(r[3]), "time": _ln(r[4]), "measured": _ln(r[5]),
+                                       "pass": None if r[6] is None else bool(r[6])}
+                                      for r in L.all("SELECT step, test_kind, set_value, high_limit, test_time, measured_value, pass FROM hp_detail "
+                                                     "WHERE hp_result_id = %s ORDER BY step", (rid,))]})
+        if station == "PC":
+            return jsonify({"image": f"/api/line/pcimage/{rid}"})
+        raise ApiError("Unknown station.", 404)
+    finally:
+        L.close()
+
+
+@app.get("/api/line/pcimage/<int:rid>")
+def line_pc_image(rid):
+    L = _LineDb()
+    try:
+        r = L.one("SELECT image_bytes FROM pc_image WHERE pc_result_id = %s", (rid,))
+    finally:
+        L.close()
+    if not r or not r[0]:
+        raise ApiError("No picture.", 404)
+    b = bytes(r[0])
+    mime = "image/png" if b[:4] == b"\x89PNG" else "image/bmp" if b[:2] == b"BM" else "image/jpeg"
+    return Response(b, mimetype=mime, headers={"Cache-Control": "private, max-age=3600"})
+
+
 @app.get("/api/meta")
 def meta():
     c = db()

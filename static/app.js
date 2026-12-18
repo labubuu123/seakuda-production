@@ -398,7 +398,7 @@ function renderNav() {
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
-    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') +
+    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') + a('trace', IC.search, 'Trace') +
     `<div class="nav-h">Store</div>` + a('inventory', IC.store, 'Inventory', S.meta?.parts_low ? `<em class="cnt low" title="Parts low on stock">${S.meta.parts_low} low</em>` : '') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
@@ -416,7 +416,7 @@ function renderTabbar(page) {
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     `<a class="tb ${page === 'inventory' ? 'on' : ''}" href="#/inventory">${IC.store}<span>Inventory</span>${S.meta?.parts_low ? `<em class="tb-badge" title="Parts low on stock">${S.meta.parts_low}</em>` : ''}</a>` +
     t(page === 'batches', '#/batches', IC.layers, 'Batches') +
-    `<button class="tb ${['sequences', 'settings', 'log', 'analysis'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'trace'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -428,6 +428,7 @@ function moreMenu() {
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
       ${row('', IC.layers, 'Batches', 'Production runs: start, close, old batches', '#/batches')}
+      ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
@@ -485,6 +486,7 @@ async function route() {
   if (page === 'shipping') return arg ? showSet(+arg) : showShipping();
   if (page === 'settings') return showSettings();
   if (page === 'analysis') return showAnalysis();
+  if (page === 'trace') return showTrace(arg ? decodeURIComponent(arg) : '');
   if (page === 'inventory') return showInventory();
   if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
   return showDashboard();
@@ -493,6 +495,78 @@ window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWra
 function goList(code, extra) {
   if (location.hash === '#/product/' + code) { Object.assign(S.list, extra); route(); }
   else { S.pendingList = extra; location.hash = '#/product/' + code; }
+}
+
+// ------------------------------------------------------------------ trace (production line records, read only)
+// Looks a serial number up in the station programs' own database (sorting, polarity, welding, assembly,
+// functional test, HiPot): what is inside it, what it is inside, and every station's result.
+function showTrace(q = '') {
+  view().innerHTML = `
+    <div class="page-h"><div><h1>Trace</h1><p>Look up a serial number or work order in the production line records: what is inside it, what it is fitted in, and every station's result. Read only.</p></div></div>
+    <div class="card tr-search"><div class="search">${IC.search}<input class="inp mono" id="trQ" aria-label="Serial number or work order" placeholder="Serial number or work order" value="${esc(q)}" autocomplete="off" enterkeyhint="search"></div>
+      <button class="btn" id="trScan" aria-label="Scan">${IC.cam}<span>Scan</span></button><button class="btn pri" id="trGo">Search</button></div>
+    <div id="trOut"></div>`;
+  const go = v => { v = (v ?? $('#trQ').value).trim(); if (!v) return $('#trQ').focus(); const h = '#/trace/' + encodeURIComponent(v); if (location.hash !== h) location.hash = h; else traceLoad(v); };
+  $('#trGo').onclick = () => go();
+  $('#trQ').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  $('#trScan').onclick = () => cameraScan({ title: 'Scan the serial number', onCode: c => { $('#trQ').value = c; go(c); } });
+  if (q) traceLoad(q); else if (!isTouch()) $('#trQ').focus();
+}
+async function traceLoad(q) {
+  const out = $('#trOut'), my = S.trSeq = (S.trSeq || 0) + 1;
+  out.innerHTML = '<div class="card"><div class="empty">Looking it up…</div></div>';
+  let d;
+  try { d = await api('/api/line/trace?q=' + encodeURIComponent(q)); }
+  catch (e) { if (my === S.trSeq) out.innerHTML = `<div class="card tr-off">${IC.alert}<div><b>The production line records cannot be read right now</b><p>${esc(e.message)}</p></div></div>`; return; }
+  if (my !== S.trSeq || !$('#trOut')) return;
+  const link = (sn, txt) => `<a class="tr-link mono" href="#/trace/${encodeURIComponent(sn)}">${esc(txt || sn)}</a>`;
+  if (d.item) {
+    const it = d.item;
+    const where = d.inside.length
+      ? `<div class="tr-where">Fitted in ${d.inside.map(p => `${esc(p.name || p.type)} ${link(p.serial)}`).join(' → ')}</div>` : '';
+    const was = d.removed_from.length ? `<div class="tr-where faint">Taken out of ${d.removed_from.map(p => `${link(p.serial)} (${esc(p.removed)})`).join(', ')}</div>` : '';
+    out.innerHTML = `<div class="card tr-card">${where}${was}${traceItem(it, 0)}</div>`;
+  } else if (d.work_order) {
+    const w = d.work_order;
+    out.innerHTML = `<div class="card"><div class="tr-wo"><span class="tr-type">Work order</span><b class="mono">${esc(w.id)}</b>${w.status ? `<span class="pill">${esc(w.status)}</span>` : ''}
+        <div class="faint small">${esc([w.name, w.model].filter(Boolean).join(' · '))}${w.created ? ' · ' + esc(w.created) : ''} · ${d.items.length} items</div></div>
+      ${d.items.length ? `<div class="tr-list">${d.items.map(x => `<a class="tr-row" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>` : '<div class="empty">Nothing registered under this work order yet</div>'}</div>`;
+  } else {
+    out.innerHTML = `<div class="card">${d.matches.length ? `<div class="tr-sub">No exact match. Serial numbers containing “${esc(q)}”:</div><div class="tr-list">${d.matches.map(x => `<a class="tr-row" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>`
+      : `<div class="empty">“${esc(q)}” is not in the production line records</div>`}</div>`;
+  }
+  out.querySelectorAll('.tr-res[data-d]').forEach(b => b.onclick = () => traceDetail(b));
+}
+function traceItem(it, depth) {
+  const ver = r => r.pass === true ? '<span class="tr-v ok">PASS</span>' : r.pass === false ? '<span class="tr-v bad">FAIL</span>' : '<span class="tr-v">Done</span>';
+  const res = it.results.map(r => `<div class="tr-resw"><button class="tr-res" ${r.detail ? `data-d="${r.station}/${r.id}"` : 'disabled'}>
+      ${ver(r)}<span class="tr-sum"><b>${esc(r.label)}</b><small>${esc(r.summary)}</small><small class="faint">${esc(r.when)}${r.who ? ' · ' + esc(r.who) : ''}</small></span>${r.detail ? '<i class="tr-chev">›</i>' : ''}</button><div class="tr-det" hidden></div></div>`).join('');
+  const head = `<div class="tr-head"><span class="tr-type k-${esc(it.kind)}">${esc(it.type)}</span><b>${esc(it.name || it.model)}</b>
+      <div class="tr-sn mono">${depth ? `<a class="tr-link" href="#/trace/${encodeURIComponent(it.serial)}">${esc(it.serial)}</a>` : esc(it.serial)}</div>
+      <div class="faint small">${[it.model && 'Model ' + esc(it.model), it.work_order && 'Work order ' + esc(it.work_order),
+        it.installed ? 'Fitted ' + esc(it.installed.when) + (it.installed.who ? ' · ' + esc(it.installed.who) : '') : it.registered && 'Registered ' + esc(it.registered) + (it.registered_by ? ' · ' + esc(it.registered_by) : '')].filter(Boolean).join(' · ')}</div></div>`;
+  const body = `${res ? `<div class="tr-results">${res}</div>` : `<div class="faint small tr-none">No station results</div>`}
+    ${it.parts.length ? `<div class="tr-parts">${it.parts.map(p => traceItem(p, depth + 1)).join('')}</div>` : ''}`;
+  if (!depth) return head + body;
+  return `<details class="tr-item" ${depth < 2 ? 'open' : ''}><summary>${head}</summary>${body}</details>`;
+}
+async function traceDetail(b) {
+  const box = b.nextElementSibling;
+  if (!box.hidden) { box.hidden = true; b.classList.remove('open'); return; }
+  box.hidden = false; b.classList.add('open');
+  if (box.dataset.done) return;
+  box.innerHTML = '<div class="faint small">Loading…</div>';
+  try {
+    const [st] = b.dataset.d.split('/'), d = await api('/api/line/detail/' + b.dataset.d);
+    const n = v => v === null || v === undefined ? '' : (+v.toFixed(4)).toString();
+    const tbl = (head, rows) => `<div class="tbl-wrap"><table class="t tr-t"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+    if (st === 'BS') box.innerHTML = tbl(['Cell', 'Voltage V', 'Resistance mΩ'], d.cells.map(c => `<tr><td>${c.n}</td><td>${n(c.v)}</td><td>${n(c.r)}</td></tr>`));
+    else if (st === 'WD') box.innerHTML = tbl(['Weld', 'Where', 'Result', 'Peak kA', 'mΩ'], d.welds.map(w => `<tr class="${w.ok ? '' : 'tr-bad'}"><td>${esc(w.n)}</td><td>${esc(w.where)}</td><td>${esc(w.result)}</td><td>${n(w.ka)}</td><td>${n(w.mohm)}</td></tr>`));
+    else if (st === 'FT') box.innerHTML = tbl(['Step', 'Test', 'Value', 'Limits', 'Result'], d.steps.map(x => `<tr class="${/fail/i.test(x.result) ? 'tr-bad' : ''}"><td>${x.n}</td><td>${esc(x.item || [x.device, x.action].filter(Boolean).join(' '))}</td><td>${esc(x.value)}${x.unit ? ' ' + esc(x.unit) : ''}</td><td class="faint">${x.low || x.high ? esc(x.low) + ' – ' + esc(x.high) : ''}</td><td>${esc(x.result)}</td></tr>`));
+    else if (st === 'HP') box.innerHTML = tbl(['Step', 'Test', 'Set', 'Measured', 'Limit', 'Time s', 'Result'], d.steps.map(x => `<tr class="${x.pass === false ? 'tr-bad' : ''}"><td>${x.n}</td><td>${esc(x.kind)}</td><td>${n(x.set)}</td><td>${n(x.measured)}</td><td>${n(x.high)}</td><td>${n(x.time)}</td><td>${x.pass === null ? '' : x.pass ? 'PASS' : 'FAIL'}</td></tr>`));
+    else if (st === 'PC') box.innerHTML = `<a href="${d.image}" target="_blank" rel="noopener"><img class="tr-img" src="${d.image}" alt="Polarity check picture"></a>`;
+    box.dataset.done = 1;
+  } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red)">${esc(e.message)}</div>`; }
 }
 
 // ------------------------------------------------------------------ dashboard

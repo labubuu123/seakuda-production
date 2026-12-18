@@ -9,3 +9,4 @@ pillow-heif>=0.16
 rembg[cpu]>=2.0
 torch>=2.0
 torchvision>=0.15
+psycopg2-binary>=2.9   # Trace page: reads the production line database (read only)

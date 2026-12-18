@@ -542,7 +542,7 @@ function showTrace(q = '') {
   const go = v => { v = (v ?? $('#trQ').value).trim(); if (!v) return $('#trQ').focus(); const h = '#/trace/' + encodeURIComponent(v); if (location.hash !== h) location.hash = h; else traceLoad(v); };
   $('#trGo').onclick = () => go();
   $('#trQ').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
-  $('#trScan').onclick = () => cameraScan({ title: 'Scan the serial number', onCode: c => { $('#trQ').value = c; go(c); } });
+  $('#trScan').onclick = () => cameraScan({ title: 'Scan the QR code', onCode: c => { $('#trQ').value = c; go(c); } });
   if (q) traceLoad(q); else if (!isTouch()) $('#trQ').focus();
 }
 async function traceLoad(q) {
@@ -2768,12 +2768,13 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   const m = document.createElement('div'); m.className = 'be-wrap';
   // kept simple for a phone: one row of tools, the picture as big as it fits, the live result in its corner
   // (tap it to see the whole result), and "start over" choices in one small line under the picture
-  m.innerHTML = `<div class="be-box"><div class="be-head"><b>Edit background</b><small>Paint over the background to remove it.</small></div>
+  m.innerHTML = `<div class="be-box"><div class="be-head"><b>Edit background</b><small id="beTip">Scribble roughly over the background – the whole area goes.</small></div>
     <div class="be"><div class="be-tools">
         <div class="seg be-mode"><button class="on" data-m="erase">Remove</button><button data-m="keep">Bring back</button></div>
+        <button class="be-smart on" id="beSmart" title="Smart: a rough stroke finds the whole area. Tap for an exact brush." aria-pressed="true">✨<span> Smart</span></button>
         <button class="be-ib" id="beSize" title="Brush size" aria-label="Brush size: medium"><i class="be-dot" style="--d:12px"></i></button>
         <button class="be-ib" id="beUndo" disabled title="Undo" aria-label="Undo">↶</button></div>
-      <div class="be-stage"><canvas id="beCv"></canvas><button class="be-pip" title="Tap to see the whole result"><canvas id="bePip"></canvas><small>Result</small></button><div class="pls-wait" id="beWait">Loading…</div></div>
+      <div class="be-stage"><canvas id="beCv"></canvas><div class="be-busy" id="beBusy" hidden>Finding the area…</div><div class="pls-wait" id="beWait">Loading…</div></div>
       <div class="be-more">Start over: <button class="lnk" id="beAll">keep everything</button>${auto ? ' · <button class="lnk" id="beAuto" title="Work out the background again, with the newest method">remove it again automatically</button>' : ''}</div></div>
     <div class="be-foot"><button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn pri" id="beSave">${IC.check}Save</button></div></div>`;
   document.body.appendChild(m);
@@ -2793,57 +2794,84 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     const d = mg.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; } mg.putImageData(d, 0, 0);
   };
   setMask(mk);
+  // shown live as the result: what is kept as it is, what is removed only as a faint ghost (so it can be brought
+  // back), the stroke being painted in red / green until the smart brush has worked out its area
   const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tg = tmp.getContext('2d');
-  // live result: the part on white, as it will be saved - in the corner while editing, or full size in "Result"
-  const pip = $('#bePip', m), pk = Math.min(1, 150 / Math.max(W, H)); pip.width = Math.round(W * pk); pip.height = Math.round(H * pk); const pg = pip.getContext('2d');
-  const res = document.createElement('canvas'); res.width = W; res.height = H; const rg = res.getContext('2d');
-  let view = 'edit', frame = 0;
-  const result = () => {
-    rg.globalCompositeOperation = 'source-over'; rg.clearRect(0, 0, W, H); rg.drawImage(img, 0, 0);
-    rg.globalCompositeOperation = 'destination-in'; rg.drawImage(mask, 0, 0);
-    rg.globalCompositeOperation = 'destination-over'; rg.fillStyle = '#fff'; rg.fillRect(0, 0, W, H);
-  };
+  const hints = document.createElement('canvas'); hints.width = W; hints.height = H; const hg = hints.getContext('2d'); // every smart stroke
+  const cur = document.createElement('canvas'); cur.width = W; cur.height = H; const cg = cur.getContext('2d'); // the stroke being painted
+  let frame = 0;
   const paintNow = () => {
-    frame = 0; result();
-    g.globalCompositeOperation = 'source-over';
-    if (view === 'result') g.drawImage(res, 0, 0);
-    else {
-      g.drawImage(img, 0, 0);
-      tg.globalCompositeOperation = 'source-over'; tg.clearRect(0, 0, W, H); tg.fillStyle = 'rgba(255,255,255,.82)'; tg.fillRect(0, 0, W, H);
-      tg.globalCompositeOperation = 'destination-out'; tg.drawImage(mask, 0, 0);
-      g.drawImage(tmp, 0, 0);
-      pg.drawImage(res, 0, 0, pip.width, pip.height);
-    }
+    frame = 0;
+    g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, W, H);
+    g.globalAlpha = 0.16; g.drawImage(img, 0, 0); g.globalAlpha = 1;
+    tg.globalCompositeOperation = 'source-over'; tg.clearRect(0, 0, W, H); tg.drawImage(img, 0, 0);
+    tg.globalCompositeOperation = 'destination-in'; tg.drawImage(mask, 0, 0);
+    g.drawImage(tmp, 0, 0);
+    g.globalAlpha = 0.5; g.drawImage(cur, 0, 0); g.globalAlpha = 1;
   };
   const draw = () => { if (!frame) frame = requestAnimationFrame(paintNow); }; // once a frame, so painting stays smooth on a phone
-  const pipB = m.querySelector('.be-pip');
-  pipB.onclick = () => { view = view === 'result' ? 'edit' : 'result'; pipB.classList.toggle('back', view === 'result'); pipB.querySelector('small').textContent = view === 'result' ? 'Back to edit' : 'Result'; draw(); };
   draw();
-  let mode = 'erase', size = 22, last = null;
+  let mode = 'erase', size = 22, last = null, smart = true, busy = false, token = '';
+  $('#beSmart', m).onclick = function () { smart = !smart; this.classList.toggle('on', smart); this.setAttribute('aria-pressed', smart); this.innerHTML = smart ? '✨<span> Smart</span>' : '✎<span> Exact</span>';
+    $('#beTip', m).textContent = smart ? 'Scribble roughly over the background – the whole area goes.' : 'Exact brush: only where you paint.'; };
   const undo = [], undoBtn = $('#beUndo', m);
   m.querySelectorAll('.be-mode button').forEach(b => b.onclick = () => { mode = b.dataset.m; m.querySelectorAll('.be-mode button').forEach(x => x.classList.toggle('on', x === b)); });
   const SIZES = [[10, 7, 'small'], [22, 12, 'medium'], [44, 20, 'large']];
   $('#beSize', m).onclick = function () { const k = (SIZES.findIndex(x => x[0] === size) + 1) % 3; size = SIZES[k][0];
     this.firstChild.style.setProperty('--d', SIZES[k][1] + 'px'); this.setAttribute('aria-label', 'Brush size: ' + SIZES[k][2]); };
-  const snap = () => { undo.push(mg.getImageData(0, 0, W, H)); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
-  undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u, 0, 0); draw(); } undoBtn.disabled = !undo.length; };
+  const snap = () => { undo.push([mg.getImageData(0, 0, W, H), hg.getImageData(0, 0, W, H)]); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
+  undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u[0], 0, 0); hg.putImageData(u[1], 0, 0); draw(); } undoBtn.disabled = !undo.length; };
   if (auto) $('#beAuto', m).onclick = once(async function () {
     const lbl = this.innerHTML; this.disabled = true; this.innerHTML = 'working…';
     try { const nm = await load(URL.createObjectURL(await auto())); snap(); setMask(nm); draw(); }
     catch (e) { toast(e.message || 'Could not work it out', 'err'); }
     this.disabled = false; this.innerHTML = lbl;
   });
-  $('#beAll', m).onclick = () => { snap(); setMask(null); draw(); };
+  $('#beAll', m).onclick = () => { snap(); setMask(null); hg.clearRect(0, 0, W, H); draw(); };
   const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height, W / r.width]; };
+  const line = (c, x, y, k, col, op) => {
+    c.globalCompositeOperation = op; c.strokeStyle = c.fillStyle = col; c.lineWidth = size * 2 * k; c.lineCap = c.lineJoin = 'round';
+    c.beginPath(); if (last) { c.moveTo(last[0], last[1]); c.lineTo(x, y); c.stroke(); } else { c.arc(x, y, size * k, 0, 7); c.fill(); }
+  };
   const paint = (x, y, k) => {
-    mg.globalCompositeOperation = mode === 'erase' ? 'destination-out' : 'source-over';
-    mg.strokeStyle = mg.fillStyle = '#fff'; mg.lineWidth = size * 2 * k; mg.lineCap = mg.lineJoin = 'round';
-    mg.beginPath(); if (last) { mg.moveTo(last[0], last[1]); mg.lineTo(x, y); mg.stroke(); } else { mg.arc(x, y, size * k, 0, 7); mg.fill(); }
+    if (smart) line(cg, x, y, k, mode === 'erase' ? '#ef4444' : '#22c55e', 'source-over'); // shown, worked out on lifting the finger
+    else line(mg, x, y, k, '#fff', mode === 'erase' ? 'destination-out' : 'source-over');
     last = [x, y]; draw();
   };
-  cv.onpointerdown = e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); snap(); last = null; const [x, y, k] = at(e); paint(x, y, k); };
-  cv.onpointermove = e => { if (!cv.hasPointerCapture(e.pointerId)) return; const [x, y, k] = at(e); paint(x, y, k); };
-  cv.onpointerup = cv.onpointercancel = () => { last = null; };
+  // the smart brush: the picture, what is kept now and the strokes go (small) to the PC, which finds the area
+  const SK = Math.min(1, 900 / Math.max(W, H)), SW = Math.max(1, Math.round(W * SK)), SH = Math.max(1, Math.round(H * SK));
+  const small = (src, bg) => { const c = document.createElement('canvas'); c.width = SW; c.height = SH; const x = c.getContext('2d');
+    if (bg) { x.fillStyle = bg; x.fillRect(0, 0, SW, SH); } x.imageSmoothingEnabled = !!bg; x.drawImage(src, 0, 0, SW, SH); return c; };
+  const blobOf = (c, t = 'image/png') => new Promise(r => c.toBlob(r, t, 0.9));
+  const smartStroke = async () => {
+    busy = true; $('#beBusy', m).hidden = false;
+    const erase = mode === 'erase';
+    try {
+      const fd = new FormData();
+      if (token) fd.append('token', token); else fd.append('photo', await blobOf(small(img, '#fff'), 'image/jpeg'), 'p.jpg');
+      fd.append('mask', await blobOf(small(mask, '#000')), 'm.png');
+      // the strokes as red (remove) / green (bring back), solid
+      hg.globalCompositeOperation = 'source-over'; hg.drawImage(cur, 0, 0);
+      fd.append('hints', await blobOf(small(hints)), 'h.png'); fd.append('last', await blobOf(small(cur)), 'l.png');
+      let r = await fetch('/api/photo/smart', { method: 'POST', body: fd });
+      if (r.status === 410 && token) { token = ''; fd.delete('token'); fd.append('photo', await blobOf(small(img, '#fff'), 'image/jpeg'), 'p.jpg'); r = await fetch('/api/photo/smart', { method: 'POST', body: fd }); }
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The smart brush did not work');
+      token = r.headers.get('X-Token') || token;
+      const res = await load(URL.createObjectURL(await r.blob()));
+      // its answer, made full size with soft edges: everything marked becomes removed / kept
+      const a = document.createElement('canvas'); a.width = SW; a.height = SH; const ag = a.getContext('2d'); ag.drawImage(res, 0, 0);
+      const d = ag.getImageData(0, 0, SW, SH); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; } ag.putImageData(d, 0, 0);
+      mg.globalCompositeOperation = erase ? 'destination-out' : 'source-over'; mg.imageSmoothingEnabled = true; mg.drawImage(a, 0, 0, W, H);
+      mg.globalCompositeOperation = 'source-over';
+    } catch (e) {
+      toast(e.message || 'The smart brush did not work', 'err');
+      mg.globalCompositeOperation = erase ? 'destination-out' : 'source-over'; mg.drawImage(cur, 0, 0); mg.globalCompositeOperation = 'source-over'; // at least where painted
+    }
+    cg.clearRect(0, 0, W, H); busy = false; $('#beBusy', m).hidden = true; draw();
+  };
+  cv.onpointerdown = e => { if (busy) return; e.preventDefault(); cv.setPointerCapture(e.pointerId); snap(); last = null; const [x, y, k] = at(e); paint(x, y, k); };
+  cv.onpointermove = e => { if (busy || !cv.hasPointerCapture(e.pointerId)) return; const [x, y, k] = at(e); paint(x, y, k); };
+  cv.onpointerup = cv.onpointercancel = () => { if (last && smart && !busy) smartStroke(); last = null; };
   $('#beSave', m).onclick = once(async function () {
     const blob = await new Promise(r => mask.toBlob(r, 'image/png'));
     try { await save(blob, { img, mask }); close(); } catch (e) { toast(e.message || 'Could not save', 'err'); }

@@ -4375,6 +4375,133 @@ def part_photo_original(fid):
     return jsonify(part_payload(c, f["part_id"]))
 
 
+# ---- smart background brush: the worker scribbles roughly over some background (or over a piece of the part to
+# bring back); the whole area it belongs to is found (OpenCV GrabCut: colours inside vs outside, stopping at edges).
+# Only the area joined to the stroke changes, so the rest of the picture stays as it was.
+_smart_photos = {}  # token -> picture (small), for the strokes that follow in the same editor
+_smart_lock = threading.Lock()
+
+
+def _smart_area(rgb, mask, rem, keep, stroke, want_keep):
+    """Where a stroke should take effect: like a magic wand, everything joined to the stroke that has the colour of
+    what was painted over (the picture smoothed first, so the grain of a bench or the glare on it does not stop it),
+    then its edge laid along the part's edge with GrabCut - which may only move it a little, never spread it."""
+    import numpy as np
+    import cv2
+    h, w = mask.shape
+    # only what can change: removing works on what is kept now, bringing back on what is removed now
+    open_ = ~mask if want_keep else mask
+    sm = cv2.bilateralFilter(cv2.GaussianBlur(rgb, (0, 0), 1.2), 9, 40, 7)
+    lab = cv2.cvtColor(sm, cv2.COLOR_RGB2LAB).astype("float32")
+    seed = stroke & open_
+    if seed.sum() < 5:
+        return None
+    px = lab[seed]
+    mu = np.median(px, axis=0)
+    d = np.linalg.norm(lab - mu, axis=2)
+    spread = float(np.percentile(np.linalg.norm(px - mu, axis=1), 90))
+    t = min(38.0, max(14.0, 1.6 * spread + 8))  # wider when the painted area itself varies (glare on a bench)
+    similar = (d < t) & open_
+    # not across a clear edge: strong outlines in the picture stop it
+    edges = cv2.Canny(cv2.cvtColor(sm, cv2.COLOR_RGB2GRAY), 50, 130) > 0
+    similar &= ~cv2.dilate(edges.astype("uint8"), np.ones((2, 2), "uint8")).astype(bool) | seed
+    similar = cv2.morphologyEx(similar.astype("uint8"), cv2.MORPH_CLOSE, np.ones((5, 5), "uint8")).astype(bool) & open_
+    n, lab_ = cv2.connectedComponents(similar.astype("uint8"), connectivity=4)
+    touch = np.unique(lab_[seed & (lab_ > 0)])
+    region = np.isin(lab_, touch[touch > 0]) | seed
+    # tidy the edge with GrabCut, only in a band around the region
+    band = cv2.dilate(region.astype("uint8"), np.ones((15, 15), "uint8")).astype(bool) & open_
+    gc = np.full((h, w), cv2.GC_BGD if want_keep else cv2.GC_FGD, "uint8")  # outside what can change: as it is
+    if want_keep:  # bring back: the region becomes "part", the rest of what is removed stays removed
+        gc[band] = cv2.GC_PR_BGD
+        gc[region] = cv2.GC_PR_FGD
+        gc[mask] = cv2.GC_FGD
+        gc[keep] = cv2.GC_FGD
+        gc[rem & ~stroke] = cv2.GC_BGD
+        gc[seed] = cv2.GC_FGD
+    else:
+        gc[band] = cv2.GC_PR_FGD
+        gc[region] = cv2.GC_PR_BGD
+        gc[~mask] = cv2.GC_BGD
+        gc[rem] = cv2.GC_BGD
+        gc[keep & ~stroke] = cv2.GC_FGD
+        gc[seed] = cv2.GC_BGD
+    if (gc % 2 == 1).any() and (gc % 2 == 0).any():
+        ys, xs = np.nonzero(band)
+        m = 20
+        y0, y1, x0, x1 = max(0, ys.min() - m), min(h, ys.max() + m + 1), max(0, xs.min() - m), min(w, xs.max() + m + 1)
+        sub = gc[y0:y1, x0:x1].copy()
+        try:
+            bgm, fgm = np.zeros((1, 65), "float64"), np.zeros((1, 65), "float64")
+            cv2.grabCut(cv2.cvtColor(rgb[y0:y1, x0:x1], cv2.COLOR_RGB2BGR), sub, None, bgm, fgm, 3, cv2.GC_INIT_WITH_MASK)
+            fg = (sub == cv2.GC_FGD) | (sub == cv2.GC_PR_FGD)
+            res = np.zeros((h, w), bool)
+            res[y0:y1, x0:x1] = fg if want_keep else ~fg
+            res &= band
+            n, l2 = cv2.connectedComponents(res.astype("uint8"), connectivity=8)
+            t2 = np.unique(l2[seed & (l2 > 0)])
+            res = np.isin(l2, t2[t2 > 0])
+            if res.sum() >= 0.5 * region.sum():  # GrabCut agrees, more or less: take its edge
+                region = res | seed
+        except cv2.error:
+            pass
+    return region & open_ | seed
+
+
+@app.post("/api/photo/smart")
+def photo_smart():
+    """Fields: photo (once; afterwards token), mask (PNG, white = kept), hints (PNG: red = remove, green = keep,
+    all strokes so far), last (PNG: the newest stroke). All at the same small size. Returns a PNG of the same size:
+    red = remove there, green = bring back there, transparent = leave."""
+    import io
+    import numpy as np
+    import cv2
+    from PIL import Image
+    token = request.form.get("token") or ""
+    with _smart_lock:
+        rgb = _smart_photos.get(token)
+    if rgb is None:
+        got = request.files.get("photo")
+        if not got:
+            raise ApiError("Please open the editor again.", 410)
+        rgb = np.asarray(Image.open(got.stream).convert("RGB"))
+        token = os.urandom(8).hex()
+        with _smart_lock:
+            _smart_photos[token] = rgb
+            while len(_smart_photos) > 12:
+                _smart_photos.pop(next(iter(_smart_photos)))
+
+    def png(field, mode):
+        f = request.files.get(field)
+        if not f:
+            raise ApiError("Missing " + field)
+        im = Image.open(f.stream).convert(mode)
+        if im.size != (rgb.shape[1], rgb.shape[0]):
+            im = im.resize((rgb.shape[1], rgb.shape[0]), Image.NEAREST)
+        return np.asarray(im)
+    mask = png("mask", "L") > 127
+    hints = png("hints", "RGBA")
+    last = png("last", "RGBA")
+    rem = (hints[..., 3] > 0) & (hints[..., 0] > 127)
+    keep = (hints[..., 3] > 0) & (hints[..., 1] > 127) & ~rem
+    stroke = last[..., 3] > 0
+    want_keep = bool(((last[..., 1] > 127) & stroke).sum() > ((last[..., 0] > 127) & stroke).sum())
+    paint = (0, 255, 0, 255) if want_keep else (255, 0, 0, 255)
+    out = np.zeros(mask.shape + (4,), "uint8")
+    out[stroke] = paint  # what was painted always counts
+    try:
+        area = _smart_area(rgb, mask, rem, keep, stroke, want_keep)
+        if area is not None:
+            out[area] = paint
+    except Exception:
+        app.logger.exception("smart brush")
+    b = io.BytesIO()
+    Image.fromarray(out, "RGBA").save(b, "PNG")
+    r = Response(b.getvalue(), mimetype="image/png")
+    r.headers["X-Token"] = token
+    return r
+
+
 @app.post("/api/photo/cut")
 def photo_cut_preview():
     """What a photo looks like with its background removed (shown before the part is saved). Nothing is kept."""

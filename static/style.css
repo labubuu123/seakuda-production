@@ -1974,3 +1974,12 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .be-more .lnk{border:0;background:none;padding:0;font:inherit;color:var(--blue);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .be-more .lnk:disabled{color:var(--ink3)}
 @media (max-width:700px){.be-head{padding:14px 16px 6px}.be-box .be{padding:0 14px}.be-stage canvas{max-height:58vh}.be-tools #beUndo{margin-left:0}}
+/* smart brush */
+.be-smart{flex:none;height:40px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:#fff;font:inherit;font-size:13.5px;font-weight:700;color:var(--ink2);cursor:pointer;white-space:nowrap}
+.be-smart.on{background:#f3e8ff;border-color:#d8b4fe;color:#6b21a8}
+.be-busy{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:rgba(15,23,42,.8);color:#fff;font-size:13px;font-weight:600;padding:6px 12px;border-radius:99px;pointer-events:none}
+.be-busy[hidden]{display:none}
+@media (max-width:380px){.be-smart{padding:0 8px;font-size:12.5px}.be-tools{gap:6px}.be .seg button{padding:0 8px}}
+.be-tools .be-mode button{white-space:nowrap}
+@media (max-width:420px){.be-tools .be-mode button{padding:0 6px;font-size:13px}.be-ib{width:38px}}
+@media (max-width:380px){.be-smart span{display:none}.be-smart{width:40px;padding:0;font-size:16px}}

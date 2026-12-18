@@ -540,12 +540,46 @@ async function traceLoad(q) {
     out.innerHTML = `<div class="card"><div class="tr-wo"><span class="tr-type">Work order</span><b class="mono">${esc(w.id)}</b>${w.status ? `<span class="pill">${esc(w.status)}</span>` : ''}
         <div class="faint small">${esc([w.name, w.model].filter(Boolean).join(' · '))}${w.created ? ' · ' + esc(w.created) : ''} · ${d.items.length} items</div>
         <a class="btn sm" style="margin-top:8px" href="#/line/wo/${encodeURIComponent(w.id)}">See every station's result</a></div>
-      ${d.items.length ? `<div class="tr-list">${d.items.map(x => `<a class="tr-row" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>` : '<div class="empty">Nothing registered under this work order yet</div>'}</div>`;
+      <div id="trF"></div>${d.items.length ? `<div class="tr-list">${d.items.map(x => `<a class="tr-row" data-n="${esc(x.name || x.type)}" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>` : '<div class="empty">Nothing registered under this work order yet</div>'}</div>`;
   } else {
-    out.innerHTML = `<div class="card">${d.matches.length ? `<div class="tr-sub">No exact match. Serial numbers containing “${esc(q)}”:</div><div class="tr-list">${d.matches.map(x => `<a class="tr-row" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>`
+    out.innerHTML = `<div class="card">${d.matches.length ? `<div class="tr-sub">No exact match. Serial numbers containing “${esc(q)}”:</div><div id="trF"></div><div class="tr-list">${d.matches.map(x => `<a class="tr-row" data-n="${esc(x.name || x.type)}" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>`
       : `<div class="empty">“${esc(q)}” is not in the production line records</div>`}</div>`;
   }
   out.querySelectorAll('.tr-run[data-d]').forEach(b => b.onclick = () => traceDetail(b));
+  traceFilters(out, d);
+}
+// Filters on Trace: for one serial, its test history by result and by test (every try, not just the latest);
+// for a work order or a list of matches, by product.
+function traceFilters(out, d) {
+  const box = $('#trF', out); if (!box) return;
+  const F = { p: '', t: '', n: '' };
+  if (d.item) {
+    const runsBox = out.querySelector('.tr-card > .tr-runs'); if (!runsBox) return;
+    const rows = [...runsBox.querySelectorAll(':scope > .tr-runw')], oldB = runsBox.querySelector(':scope > .tr-oldb');
+    if (rows.length < 3) return;
+    const draw = () => {
+      const byT = rows.filter(r => !F.t || r.dataset.t === F.t), byP = rows.filter(r => !F.p || r.dataset.p === F.p);
+      const cnt = (l, k) => l.filter(r => r.dataset.p === k).length;
+      box.innerHTML = `<div class="ln-fbar tr-fbar">${lineChipRow('p', [['', 'All results', byT.length], ['pass', 'PASS', cnt(byT, 'pass')], ['fail', 'FAIL', cnt(byT, 'fail')], ['done', 'Done', cnt(byT, 'done')]].filter(x => x[2] || !x[0] || x[0] === F.p), F.p)}
+        ${lineChipRow('t', [['', 'All tests', byP.length], ...lineCountBy(byP, r => r.dataset.t).map(([k, n]) => [k, k.replace(/^Functional test · Final_First$/, 'Final 1 test').replace(/^Functional test · Final_Second$/, 'Final 2 test'), n])], F.t)}</div>`;
+      lineChipBind(box, F, draw);
+      const on = F.p || F.t;
+      runsBox.classList.toggle('fold', !on && !runsBox.dataset.open); // a filter looks through every try
+      if (oldB) oldB.hidden = !!on;
+      let n = 0; rows.forEach(r => { const ok = (!F.p || r.dataset.p === F.p) && (!F.t || r.dataset.t === F.t); r.hidden = !ok; n += ok; });
+      let e = runsBox.querySelector(':scope > .tr-fnone'); if (!n && !e) runsBox.insertAdjacentHTML('afterbegin', '<div class="empty tr-fnone">Nothing matches</div>'); else if (n && e) e.remove();
+    };
+    if (oldB) oldB.addEventListener('click', () => { runsBox.dataset.open = runsBox.classList.contains('fold') ? '' : '1'; });
+    draw();
+  } else {
+    const rows = [...out.querySelectorAll('.tr-list > .tr-row')]; if (rows.length < 3) return;
+    const draw = () => {
+      box.innerHTML = `<div class="ln-fbar tr-fbar">${lineChipRow('n', [['', 'All', rows.length], ...lineCountBy(rows, r => r.dataset.n).map(([k, n]) => [k, k, n])], F.n)}</div>`;
+      lineChipBind(box, F, draw);
+      rows.forEach(r => r.hidden = !!F.n && r.dataset.n !== F.n);
+    };
+    draw();
+  }
 }
 // One item: a compact head (type, name, serial, where it came from), a strip with each station's latest result,
 // then every run as one row of a single list (tap a row for its steps, cells or picture). Parts fitted in it follow,
@@ -560,7 +594,7 @@ function traceItem(it, depth) {
   const seen = new Set(), latest = r => { const k = r.station + r.label; if (seen.has(k)) return false; seen.add(k); return true; };
   const ordered = it.results.slice().reverse(), older = ordered.filter(r => !latest(r)).length;
   seen.clear();
-  const runs = ordered.map(r => `<div class="tr-runw ${latest(r) ? '' : 'tr-old'}"><button class="tr-run" ${r.detail ? `data-d="${r.station}/${r.id}"` : 'disabled'}>
+  const runs = ordered.map(r => `<div class="tr-runw ${latest(r) ? '' : 'tr-old'}" data-t="${esc(r.label)}" data-p="${r.pass === true ? 'pass' : r.pass === false ? 'fail' : 'done'}"><button class="tr-run" ${r.detail ? `data-d="${r.station}/${r.id}"` : 'disabled'}>
       ${v(r.pass)}<span class="tr-rl"><b>${esc(r.label)}</b><small>${esc(r.summary)}</small></span>
       <span class="tr-rt">${esc(r.when)}${r.who ? `<small>${esc(r.who)}</small>` : ''}</span>${r.detail ? '<i class="tr-chev">›</i>' : '<i class="tr-chev"></i>'}</button><div class="tr-det" hidden></div></div>`).join('');
   const stOf = {}; it.results.forEach(r => { const k = r.station === 'FT' && /PCBA/.test(r.label) ? 'PCBA' : r.station; stOf[k] = { when: r.when, pass: r.pass }; });
@@ -573,7 +607,7 @@ function traceItem(it, depth) {
       <div class="tr-meta">${meta}</div>${say}${strip ? `<div class="tr-strip">${strip}</div>` : ''}</div>`;
   const body = `${runs ? `<div class="tr-runs${older ? ' fold' : ''}">${runs}${older ? `<button class="ln-more tr-oldb" onclick="this.parentNode.classList.toggle('fold');this.textContent=this.parentNode.classList.contains('fold')?this.dataset.s:this.dataset.h" data-s="Show ${older} earlier tries" data-h="Hide earlier tries">Show ${older} earlier tries</button>` : ''}</div>` : '<div class="tr-none">No station results</div>'}
     ${it.parts.length ? `<div class="tr-parts"><div class="tr-ph">Inside · ${it.parts.length}</div>${it.parts.map(p => traceItem(p, depth + 1)).join('')}</div>` : ''}`;
-  if (!depth) return `<div class="tr-top">${head}</div>${body}`;
+  if (!depth) return `<div class="tr-top">${head}</div><div id="trF"></div>${body}`;
   return `<details class="tr-item"><summary>${head}</summary><div class="tr-ib">${body}</div></details>`;
 }
 async function traceDetail(b) {

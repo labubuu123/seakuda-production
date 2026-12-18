@@ -393,13 +393,14 @@ function ask({ title, message = '', input = null, okText = 'Confirm', cancelText
 function renderNav() {
   const r = location.hash.slice(2) || 'dashboard';
   const cnt = c => { const p = S.summary?.products.find(x => x.code === c); return p ? p.total : ''; };
-  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches' || href === 'sequences') ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
+  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches' || href === 'sequences' || href === 'line/wo') ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
   $('#nav').innerHTML =
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
-    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') + a('trace', IC.search, 'Trace') +
+    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') +
     `<div class="nav-h">Store</div>` + a('inventory', IC.store, 'Inventory', S.meta?.parts_low ? `<em class="cnt low" title="Parts low on stock">${S.meta.parts_low} low</em>` : '') +
+    `<div class="nav-h">Production line</div>` + a('line', IC.chart, 'Line overview') + a('line/wo', IC.clip, 'Work orders') + a('trace', IC.search, 'Trace') + a('line/ft', IC.xl, 'FT export') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
@@ -416,7 +417,7 @@ function renderTabbar(page) {
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     `<a class="tb ${page === 'inventory' ? 'on' : ''}" href="#/inventory">${IC.store}<span>Inventory</span>${S.meta?.parts_low ? `<em class="tb-badge" title="Parts low on stock">${S.meta.parts_low}</em>` : ''}</a>` +
     t(page === 'batches', '#/batches', IC.layers, 'Batches') +
-    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'trace'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'trace', 'line'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -428,12 +429,17 @@ function moreMenu() {
     body: `<div class="mm">
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
       ${row('', IC.layers, 'Batches', 'Production runs: start, close, old batches', '#/batches')}
-      ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
       ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
       ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
+      <div class="mm-h">Production line <small>· read only</small></div>
+      ${row('', IC.chart, 'Line overview', 'Today and the last 14 days at every station', '#/line')}
+      ${row('', IC.clip, 'Work orders', 'Every serial number and its station results', '#/line/wo')}
+      ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
+      ${row('', IC.xl, 'FT export', 'Functional test results as CSV files', '#/line/ft')}
+      <div class="mm-h">This device</div>
       ${row('pickLang', IC.globe, 'Language', (LANGS.find(l => l[0] === LANG.cur) || LANGS[0])[1] + ' · English / 中文 / Melayu')}
       ${row('logout', IC.logout, 'Log out this device')}
     </div>`,
@@ -487,6 +493,7 @@ async function route() {
   if (page === 'settings') return showSettings();
   if (page === 'analysis') return showAnalysis();
   if (page === 'trace') return showTrace(arg ? decodeURIComponent(arg) : '');
+  if (page === 'line') { const [, , sub, ...rest] = location.hash.split('/'); return sub === 'wo' ? (rest.length ? showLineWo(decodeURIComponent(rest.join('/'))) : showLineWos()) : sub === 'ft' ? showLineFt() : showLineOverview(); }
   if (page === 'inventory') return showInventory();
   if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
   return showDashboard();
@@ -502,6 +509,7 @@ function goList(code, extra) {
 // functional test, HiPot): what is inside it, what it is inside, and every station's result.
 function showTrace(q = '') {
   view().innerHTML = `
+    ${lineTabs('trace')}
     <div class="page-h"><div><h1>Trace</h1><p>Look up a serial number or work order in the production line records: what is inside it, what it is fitted in, and every station's result. Read only.</p></div></div>
     <div class="card tr-search"><div class="search">${IC.search}<input class="inp mono" id="trQ" aria-label="Serial number or work order" placeholder="Serial number or work order" value="${esc(q)}" autocomplete="off" enterkeyhint="search"></div>
       <button class="btn" id="trScan" aria-label="Scan">${IC.cam}<span>Scan</span></button><button class="btn pri" id="trGo">Search</button></div>
@@ -529,7 +537,8 @@ async function traceLoad(q) {
   } else if (d.work_order) {
     const w = d.work_order;
     out.innerHTML = `<div class="card"><div class="tr-wo"><span class="tr-type">Work order</span><b class="mono">${esc(w.id)}</b>${w.status ? `<span class="pill">${esc(w.status)}</span>` : ''}
-        <div class="faint small">${esc([w.name, w.model].filter(Boolean).join(' · '))}${w.created ? ' · ' + esc(w.created) : ''} · ${d.items.length} items</div></div>
+        <div class="faint small">${esc([w.name, w.model].filter(Boolean).join(' · '))}${w.created ? ' · ' + esc(w.created) : ''} · ${d.items.length} items</div>
+        <a class="btn sm" style="margin-top:8px" href="#/line/wo/${encodeURIComponent(w.id)}">See every station's result</a></div>
       ${d.items.length ? `<div class="tr-list">${d.items.map(x => `<a class="tr-row" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>` : '<div class="empty">Nothing registered under this work order yet</div>'}</div>`;
   } else {
     out.innerHTML = `<div class="card">${d.matches.length ? `<div class="tr-sub">No exact match. Serial numbers containing “${esc(q)}”:</div><div class="tr-list">${d.matches.map(x => `<a class="tr-row" href="#/trace/${encodeURIComponent(x.serial)}"><span class="tr-type">${esc(x.type)}</span><b class="mono">${esc(x.serial)}</b><span class="faint small">${esc(x.name)}</span></a>`).join('')}</div>`
@@ -567,6 +576,142 @@ async function traceDetail(b) {
     else if (st === 'PC') box.innerHTML = `<a href="${d.image}" target="_blank" rel="noopener"><img class="tr-img" src="${d.image}" alt="Polarity check picture"></a>`;
     box.dataset.done = 1;
   } catch (e) { box.innerHTML = `<div class="small" style="color:var(--red)">${esc(e.message)}</div>`; }
+}
+
+// ------------------------------------------------------------------ production line pages (read only)
+// The station programs' own records (sorting, polarity, welding, assembly, functional test, HiPot). Kept apart
+// from Seakuda's own products and batches: their own section, a "read only" note on every page, and nothing here
+// ever writes to that database.
+const LINE_ST = [['BS', 'Sorting'], ['PC', 'Polarity'], ['WD', 'Welding'], ['BC', 'Assembly'], ['FT', 'Functional'], ['PCBA', 'PCBA test'], ['HP', 'HiPot']];
+function lineTabs(on) {
+  const t = (k, href, label) => `<a class="ln-tab ${on === k ? 'on' : ''}" href="${href}">${label}</a>`;
+  return `<div class="ln-bar"><span class="ln-src">${IC.layers}<span>Production line records · read only</span></span>
+    <div class="ln-tabs">${t('ov', '#/line', 'Overview')}${t('wo', '#/line/wo', 'Work orders')}${t('trace', '#/trace', 'Trace')}${t('ft', '#/line/ft', 'FT export')}</div></div>`;
+}
+const lineErr = e => `<div class="card tr-off">${IC.alert}<div><b>The production line records cannot be read right now</b><p>${esc(e.message)}</p></div></div>`;
+const lineLink = sn => `<a class="tr-link mono" href="#/trace/${encodeURIComponent(sn)}">${esc(sn)}</a>`;
+const lineVerdict = p => p === true ? '<span class="tr-v ok">PASS</span>' : p === false ? '<span class="tr-v bad">FAIL</span>' : '<span class="tr-v">Done</span>';
+const lineWoStatus = s => s ? `<span class="ln-status s-${esc(s.toLowerCase())}">${esc(s[0] + s.slice(1).toLowerCase())}</span>` : '';
+
+async function showLineOverview(again) {
+  const seq = S.navSeq;
+  clearTimeout(S.lineTm); // while the page stays open it fetches the latest every minute (the server keeps it 30 s)
+  S.lineTm = setTimeout(() => { if (seq === S.navSeq && location.hash.replace(/\/$/, '') === '#/line' && !document.hidden) showLineOverview(true); }, 60000);
+  if (again) { try { const y = scrollY; await lineOverviewDraw(await api('/api/line/overview')); scrollTo(0, y); } catch (e) { /* keep what is shown */ } return; }
+  view().innerHTML = `${lineTabs('ov')}<div class="page-h"><div><h1>Line overview</h1><p>Today and the last 14 days at every station of the production line. Updates by itself every minute.</p></div></div><div id="lnOut"><div class="card"><div class="empty">Loading…</div></div></div>`;
+  let d; try { d = await api('/api/line/overview'); } catch (e) { if (seq === S.navSeq) $('#lnOut').innerHTML = lineErr(e); return; }
+  if (seq !== S.navSeq) return;
+  lineOverviewDraw(d);
+}
+function lineOverviewDraw(d) {
+  if (!$('#lnOut')) return;
+  const T = d.today, tests = T.BS + T.PC + T.WD + T.FT + T.HP, ng = T.WD_ng + T.FT_ng + T.HP_ng;
+  const kpi = (lab, n, sub, icon, col, bg) => `<div class="card kpi"><div class="kic" style="background:${bg};color:${col}">${icon}</div><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
+  const per = [['products', 'Finished products'], ['BS', 'Sorting'], ['PC', 'Polarity'], ['WD', 'Welding'], ['FT', 'Functional test'], ['HP', 'HiPot']];
+  const day = x => new Date(x + 'T00:00').toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
+  const rows = per.map(([k, lab]) => {
+    const vals = d.days.map(x => x[k]), max = Math.max(...vals), tot = vals.reduce((a, b) => a + b, 0);
+    const bars = d.days.map((x, i) => { const h = max ? Math.max(vals[i] ? 3 : 0, Math.round(vals[i] / max * 30)) : 0;
+      return `<g><rect class="ln-hit" x="${i * 20}" y="0" width="20" height="34"><title>${esc(day(x.d))}: ${vals[i]}</title></rect><rect class="ln-b${i === 13 ? ' now' : ''}" x="${i * 20 + 3}" y="${34 - h}" width="14" height="${h}" rx="2"/></g>`; }).join('');
+    return `<div class="ln-row"><div class="ln-lab"><b>${lab}</b><small>${tot} in 14 days${max ? ` · most ${max} a day` : ''}</small></div>
+      <svg class="ln-sp" viewBox="0 0 280 34" preserveAspectRatio="none" role="img" aria-label="${esc(lab)}, last 14 days: ${vals.join(', ')}">${bars}<line x1="0" y1="34" x2="280" y2="34"/></svg></div>`;
+  }).join('');
+  $('#lnOut').innerHTML = `
+    <div class="kpis ln-kpis">
+      ${kpi('Finished products today', T.products, 'Registered at assembly', IC.box, '#2563eb', '#e8efff')}
+      ${kpi('Tests today', tests, `Sorting ${T.BS} · Polarity ${T.PC} · Welding ${T.WD} · Functional ${T.FT} · HiPot ${T.HP}`, IC.seq, '#7c3aed', '#efe8fe')}
+      ${kpi('Failed today', ng, `Welding ${T.WD_ng} · Functional ${T.FT_ng} · HiPot ${T.HP_ng}`, IC.alert, '#dc2626', '#fde8e8')}
+      ${kpi('Waiting for HiPot', T.no_hipot, 'Finished in the last 14 days, no HiPot result yet', IC.trend, '#0d9488', '#dcf3f1')}
+    </div>
+    <div class="card ln-card"><div class="card-h ln-ch"><h3>Last 14 days</h3><span class="faint small">${esc(day(d.days[0].d))} – ${esc(day(d.days[13].d))} · the darker bar is today</span></div>
+      <div class="card-b ln-days">${rows}</div></div>
+    <div class="ln-cols">
+      <div class="card"><div class="card-h"><h3>Recent finished products</h3></div><div class="ln-list">${d.recent.length ? d.recent.map(x => `<a class="ln-li" href="#/trace/${encodeURIComponent(x.serial)}">
+          <span class="grow"><b class="mono">${esc(x.serial)}</b><small>${esc(x.name)}${x.work_order ? ' · ' + esc(x.work_order) : ''} · ${esc(x.when)}</small></span>
+          ${x.hipot === true ? '<span class="tr-v ok">HiPot PASS</span>' : x.hipot === false ? '<span class="tr-v bad">HiPot FAIL</span>' : '<span class="tr-v">No HiPot</span>'}</a>`).join('') : '<div class="empty">None yet</div>'}</div></div>
+      <div class="card"><div class="card-h"><h3>Recent failures</h3></div><div class="ln-list">${d.defects.length ? d.defects.map(x => `<a class="ln-li" href="#/trace/${encodeURIComponent(x.serial)}">
+          <span class="ln-stc">${esc(x.station)}</span><span class="grow"><b>${esc(x.what)}</b><small class="mono">${esc(x.serial)}</small><small>${esc(x.when)}</small></span></a>`).join('') : '<div class="empty">No failures</div>'}</div></div>
+    </div>
+    <div class="card"><div class="card-h"><h3>Work orders</h3><span class="grow"></span><a class="btn sm ghost" href="#/line/wo">View all</a></div><div class="ln-list">${lineWoRows(d.work_orders.slice(0, 6))}</div></div>`;
+}
+function lineWoRows(ws) {
+  return ws.length ? ws.map(w => `<a class="ln-li" href="#/line/wo/${encodeURIComponent(w.id)}"><span class="grow"><b class="mono">${esc(w.id)}</b><small>${esc(w.name || w.model || '')}${w.last ? ' · last ' + esc(w.last) : ''}</small></span>
+    <span class="ln-made"><b>${w.made}</b><small>made</small></span>${lineWoStatus(w.status)}<i class="tr-chev">›</i></a>`).join('') : '<div class="empty">No work orders</div>';
+}
+async function showLineWos() {
+  const seq = S.navSeq;
+  view().innerHTML = `${lineTabs('wo')}<div class="page-h"><div><h1>Work orders</h1><p>The production line's work orders. Open one to see every serial number and its result at each station.</p></div></div>
+    <div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search work order or product" aria-label="Search work orders"></div></div><div class="ln-list" id="lwList"><div class="empty">Loading…</div></div></div>`;
+  let ws; try { ws = await api('/api/line/workorders'); } catch (e) { if (seq === S.navSeq) $('#lwList').outerHTML = lineErr(e); return; }
+  if (seq !== S.navSeq) return;
+  const draw = () => { const q = $('#lwQ').value.trim().toLowerCase(); $('#lwList').innerHTML = lineWoRows(ws.filter(w => !q || (w.id + ' ' + w.name + ' ' + w.model).toLowerCase().includes(q))); };
+  $('#lwQ').oninput = draw; draw();
+}
+async function showLineWo(id) {
+  const seq = S.navSeq;
+  view().innerHTML = `${lineTabs('wo')}<div class="page-h"><div><a class="ln-back" href="#/line/wo">‹ Work orders</a><h1 class="mono">${esc(id)}</h1><p id="lwSub">Loading…</p></div></div><div id="lwOut"></div>`;
+  let d; try { d = await api('/api/line/workorder/' + encodeURIComponent(id)); } catch (e) { if (seq === S.navSeq) { $('#lwSub').textContent = ''; $('#lwOut').innerHTML = lineErr(e); } return; }
+  if (seq !== S.navSeq) return;
+  const w = d.work_order, rows = d.rows, cols = LINE_ST.filter(([k]) => rows.some(r => r.st[k]));
+  const failed = r => cols.some(([k]) => r.st[k] && r.st[k].pass === false);
+  $('#lwSub').innerHTML = `${esc([w.name, w.model].filter(Boolean).join(' · '))} ${lineWoStatus(w.status)} · ${rows.length} serial numbers${rows.filter(failed).length ? ` · <b style="color:var(--red)">${rows.filter(failed).length} with a failed result</b>` : ''}`;
+  const chip = (k, x) => !x ? '<span class="ln-none">–</span>' : `<span class="ln-chip ${x.pass === true ? 'ok' : x.pass === false ? 'bad' : ''}"><b>${x.pass === true ? 'PASS' : x.pass === false ? 'FAIL' : 'Done'}</b><small>${esc(x.when.slice(5))}${x.note ? ' · ' + esc(x.note) : ''}${x.runs > 1 ? ' · ' + x.runs + ' runs' : ''}</small></span>`;
+  $('#lwOut').innerHTML = `<div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search serial number" aria-label="Search serial number"></div>
+      <label class="ln-tick"><input type="checkbox" id="lwFail"> Only with a failed result</label><span class="grow"></span><span class="faint small" id="lwCnt"></span></div>
+    <div class="ln-wo" id="lwRows"></div></div>`;
+  const draw = () => {
+    const q = $('#lwQ').value.trim(), onlyF = $('#lwFail').checked, list = rows.filter(r => (!q || r.serial.includes(q) || (r.in || '').includes(q)) && (!onlyF || failed(r)));
+    $('#lwCnt').textContent = list.length === rows.length ? '' : `${list.length} of ${rows.length}`;
+    $('#lwRows').innerHTML = list.length ? `<table class="t ln-t"><thead><tr><th>Serial number</th>${cols.map(([, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>
+      ${list.map(r => `<tr class="${failed(r) ? 'ln-failrow' : ''} ln-d${Math.min(r.depth, 3)}"><td style="padding-left:${10 + r.depth * 18}px"><span class="tr-type k-${esc((r.type || '').toLowerCase().replace('sub-product', 'product'))}">${esc(r.type)}</span> ${lineLink(r.serial)}<div class="faint small">${esc(r.name)}${r.depth && r.in ? ' · in ' + esc(r.in) : ''}</div></td>
+        ${cols.map(([k, l]) => `<td data-l="${esc(l)}">${chip(k, r.st[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<div class="empty">Nothing matches</div>';
+  };
+  $('#lwQ').oninput = draw; $('#lwFail').onchange = draw; draw();
+}
+async function showLineFt() {
+  const f = S.lineFt = S.lineFt || { wo: '', model: '', type: '', start: '', end: '' };
+  view().innerHTML = `${lineTabs('ft')}<div class="page-h"><div><h1>FT export</h1><p>Functional test results as CSV files, one file per test run (named serial number + test time), packed in one ZIP. The same columns as the production line's own export.</p></div></div>
+    <div class="card ln-ft"><div class="ln-ftg">
+      <label><span>Work order</span><select class="inp" id="ftWo"></select></label>
+      <label><span>Product / part</span><select class="inp" id="ftModel"></select></label>
+      <label><span>Test type</span><select class="inp" id="ftType"></select></label>
+      <label><span>From date</span><input class="inp" type="date" id="ftStart" value="${esc(f.start)}"></label>
+      <label><span>To date</span><input class="inp" type="date" id="ftEnd" value="${esc(f.end)}"></label></div>
+      <div class="ln-ftf"><div id="ftCnt" class="grow small">Loading…</div><button class="btn" id="ftClear">Clear</button><button class="btn pri" id="ftGo" disabled>${IC.xl}Download ZIP</button></div></div>`;
+  const qs = () => new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  const opt = (sel, list, all, cur) => { sel.innerHTML = `<option value="">${all}</option>` + list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); sel.value = list.some(([v]) => v === cur) ? cur : ''; return sel.value; };
+  let my = 0;
+  const load = async () => {
+    const n = ++my; $('#ftGo').disabled = true; $('#ftCnt').textContent = 'Counting…';
+    let d; try { d = await api('/api/line/ft/options?' + qs()); } catch (e) { if (n === my && $('#ftCnt')) $('#ftCnt').innerHTML = `<span style="color:var(--red)">${esc(e.message)}</span>`; return; }
+    if (n !== my || !$('#ftCnt')) return;
+    const w0 = f.wo, m0 = f.model, t0 = f.type;
+    f.wo = opt($('#ftWo'), d.work_orders.map(w => [w.id, w.id + (w.name ? ' · ' + w.name : '')]), 'All work orders', f.wo);
+    f.model = opt($('#ftModel'), d.models.map(m => [m.id, `${m.name || m.id} (${m.id})`]), 'All products and parts', f.model);
+    f.type = opt($('#ftType'), d.types.map(t => [t, t]), 'All test types', f.type);
+    if (f.wo !== w0 || f.model !== m0 || f.type !== t0) return load(); // a choice no longer fits: count again without it
+    $('#ftCnt').innerHTML = d.runs ? `<b>${d.runs}</b> test runs match · ${d.passed} passed, ${d.runs - d.passed} failed · ${esc(d.first)} to ${esc(d.last)}` : '<span class="faint">No test runs match these choices</span>';
+    $('#ftGo').disabled = !d.runs || d.runs > 5000;
+    if (d.runs > 5000) $('#ftCnt').innerHTML += '<br><span style="color:var(--red)">Too many for one download (most 5000): choose a work order, product or dates.</span>';
+  };
+  $('#ftWo').onchange = e => { f.wo = e.target.value; load(); };
+  $('#ftModel').onchange = e => { f.model = e.target.value; load(); };
+  $('#ftType').onchange = e => { f.type = e.target.value; load(); };
+  $('#ftStart').onchange = e => { f.start = e.target.value; load(); };
+  $('#ftEnd').onchange = e => { f.end = e.target.value; load(); };
+  $('#ftClear').onclick = () => { S.lineFt = null; showLineFt(); };
+  $('#ftGo').onclick = once(async function () {
+    const lbl = this.innerHTML; this.innerHTML = 'Preparing…';
+    try {
+      const r = await fetch('/api/line/ft/export?' + qs());
+      if (!r.ok) throw new Error((await r.json()).error);
+      const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'FT_results.zip';
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      toast('Downloaded ' + name, 'ok');
+    } catch (e) { toast(e.message || 'Could not download', 'err'); }
+    this.innerHTML = lbl;
+  });
+  load();
 }
 
 // ------------------------------------------------------------------ dashboard

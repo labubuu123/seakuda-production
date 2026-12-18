@@ -912,8 +912,21 @@ LINE_DEPTH = 6  # how deep "what is inside" is followed (a unit holds a board; t
 LINE_KIND = {"product": "Product", "battery": "Battery", "part": "Part"}
 
 
+_LINE_SLOTS = threading.BoundedSemaphore(3)  # never more than 3 lookups at once on the production line's server
+
+
 class _LineDb:
     def __init__(self):
+        if not _LINE_SLOTS.acquire(timeout=20):
+            raise ApiError("The production line records are busy. Try again in a moment.", 503)
+        self.c = None
+        try:
+            self._open()
+        except BaseException:
+            _LINE_SLOTS.release()
+            raise
+
+    def _open(self):
         cfg = CONFIG.get("production_db") or {}
         if not cfg:
             raise ApiError("Not set up yet: the address of the production line database is missing (production_db in config.json).", 503)
@@ -946,10 +959,14 @@ class _LineDb:
         return r[0] if r else None
 
     def close(self):
+        if self.c is None:
+            return
         try:
             self.c.close()
         except Exception:
             pass
+        self.c = None
+        _LINE_SLOTS.release()
 
 
 def _lt(v):
@@ -1107,6 +1124,258 @@ def line_detail(station, rid):
         raise ApiError("Unknown station.", 404)
     finally:
         L.close()
+
+
+_LINE_TODAY = "(now() AT TIME ZONE 'Asia/Kuala_Lumpur')::date"
+_line_cache = {}
+
+
+def _line_cached(key, seconds, make):
+    """The same figures for everyone for a few seconds: ten phones on the overview are one query, not ten."""
+    hit = _line_cache.get(key)
+    if hit and time.time() - hit[0] < seconds:
+        return hit[1]
+    val = make()
+    _line_cache[key] = (time.time(), val)
+    return val
+
+
+def _line_overview():
+    L = _LineDb()
+    try:
+        t = _LINE_TODAY
+        today = L.one(
+            f"SELECT (SELECT count(*) FROM item i JOIN model m ON m.id = i.model_id WHERE m.kind = 'product' AND i.registered_on = {t}), "
+            f"(SELECT count(*) FROM bs_result WHERE produced_on = {t}), (SELECT count(*) FROM pc_result WHERE produced_on = {t}), "
+            f"(SELECT count(*) FROM wd_result WHERE produced_on = {t}), (SELECT count(*) FROM ft_result WHERE produced_on = {t}), "
+            f"(SELECT count(*) FROM hp_result WHERE produced_on = {t}), "
+            f"(SELECT count(*) FROM wd_result WHERE produced_on = {t} AND NOT pass), (SELECT count(*) FROM ft_result WHERE produced_on = {t} AND NOT pass), "
+            f"(SELECT count(*) FROM hp_result WHERE produced_on = {t} AND NOT pass), "
+            f"(SELECT count(*) FROM item i JOIN model m ON m.id = i.model_id WHERE m.kind = 'product' AND i.registered_on >= {t} - 13 "
+            f" AND NOT EXISTS (SELECT 1 FROM hp_result h WHERE h.product_serial = i.serial)), {t}")
+        days = L.all(
+            f"SELECT d::date, (SELECT count(*) FROM item i JOIN model m ON m.id = i.model_id WHERE m.kind = 'product' AND i.registered_on = d::date), "
+            f"(SELECT count(*) FROM bs_result WHERE produced_on = d::date), (SELECT count(*) FROM pc_result WHERE produced_on = d::date), "
+            f"(SELECT count(*) FROM wd_result WHERE produced_on = d::date), (SELECT count(*) FROM ft_result WHERE produced_on = d::date), "
+            f"(SELECT count(*) FROM hp_result WHERE produced_on = d::date) "
+            f"FROM generate_series({t} - 13, {t}, interval '1 day') d ORDER BY 1")
+        recent = L.all(
+            "SELECT i.serial, m.name, i.work_order_id, i.registered_at, "
+            "(SELECT h.pass FROM hp_result h WHERE h.product_serial = i.serial ORDER BY h.produced_time DESC LIMIT 1) "
+            "FROM item i JOIN model m ON m.id = i.model_id WHERE m.kind = 'product' ORDER BY i.registered_at DESC LIMIT 12")
+        defects = L.all(
+            "SELECT * FROM ("
+            " SELECT 'WD' AS st, d.welding_time AS ts, r.battery_id AS serial, 'Weld ' || d.wd_num || ' ' || coalesce(d.welding_location, '') AS what "
+            " FROM wd_detail d JOIN wd_result r ON r.id = d.wd_result_id WHERE d.result = 'NG' "
+            " UNION ALL SELECT 'FT', coalesce(d.tested_at, r.produced_time), i.serial, coalesce(d.test_item, d.test_description, 'step ' || d.step) "
+            " FROM ft_detail d JOIN ft_result r ON r.id = d.ft_result_id JOIN item i ON i.id = r.item_id WHERE d.result = 'FAIL' "
+            " UNION ALL SELECT 'HP', r.produced_time, r.product_serial, d.test_kind || ' step ' || d.step "
+            " FROM hp_detail d JOIN hp_result r ON r.id = d.hp_result_id WHERE d.pass = false"
+            ") x ORDER BY ts DESC NULLS LAST LIMIT 12")
+        return {
+            "today": dict(zip(["products", "BS", "PC", "WD", "FT", "HP", "WD_ng", "FT_ng", "HP_ng", "no_hipot"], today[:10])),
+            "date": str(today[10]),
+            "days": [{"d": str(r[0]), "products": r[1], "BS": r[2], "PC": r[3], "WD": r[4], "FT": r[5], "HP": r[6]} for r in days],
+            "recent": [{"serial": r[0], "name": r[1] or "", "work_order": r[2] or "", "when": _lt(r[3]),
+                        "hipot": None if r[4] is None else bool(r[4])} for r in recent],
+            "defects": [{"station": r[0], "when": _lt(r[1]), "serial": r[2], "what": (r[3] or "").strip()} for r in defects],
+            "work_orders": _line_work_orders(L),
+        }
+    finally:
+        L.close()
+
+
+def _line_work_orders(L):
+    return [{"id": r[0], "model": r[1] or "", "name": r[2] or "", "status": r[3] or "", "made": r[4], "items": r[5], "last": _lt(r[6])}
+            for r in L.all(
+                "SELECT w.id, w.product_model_id, m.name, w.status, "
+                "(SELECT count(*) FROM item i WHERE i.work_order_id = w.id AND i.model_id = w.product_model_id), "
+                "(SELECT count(*) FROM item i WHERE i.work_order_id = w.id), "
+                "(SELECT max(i.registered_at) FROM item i WHERE i.work_order_id = w.id) "
+                "FROM work_order w LEFT JOIN model m ON m.id = w.product_model_id ORDER BY w.created_time DESC, w.id DESC")]
+
+
+@app.get("/api/line/overview")
+def line_overview():
+    return jsonify(_line_cached("overview", 30, _line_overview))
+
+
+@app.get("/api/line/workorders")
+def line_work_orders():
+    def make():
+        L = _LineDb()
+        try:
+            return _line_work_orders(L)
+        finally:
+            L.close()
+    return jsonify(_line_cached("work_orders", 30, make))
+
+
+# Every serial a work order covers, with the latest run at each station (the same query as the station
+# programs' own Work order page): the items it registered, then the parts fitted inside them.
+_LINE_WO_SQL = """
+WITH RECURSIVE root AS (
+    SELECT i.id, i.serial AS root_serial FROM item i
+    WHERE i.work_order_id = %s
+      AND NOT EXISTS (SELECT 1 FROM composition c JOIN item p ON p.id = c.parent_item_id
+                      WHERE c.component_item_id = i.id AND c.removed_at IS NULL AND p.work_order_id = i.work_order_id)
+), tree AS (
+    SELECT r.id, r.root_serial, 0 AS depth FROM root r
+    UNION ALL
+    SELECT c.component_item_id, t.root_serial, t.depth + 1 FROM tree t
+    JOIN composition c ON c.parent_item_id = t.id AND c.removed_at IS NULL WHERE t.depth < 6
+)
+SELECT i.serial, i.model_id, m.name, m.kind, t.depth, i.registered_at, par.serial,
+       (SELECT count(*) FROM composition c2 WHERE c2.parent_item_id = i.id AND c2.removed_at IS NULL),
+       bs.produced_time, bs.runs, bs.voltage_mean,
+       pc.produced_time, pc.runs, pc.force_pass,
+       wd.produced_time, wd.runs, wd.pass, wd.welds,
+       ft.produced_time, ft.runs, ft.pass, ft.steps, ft.failed,
+       pb.produced_time, pb.runs, pb.pass, pb.steps, pb.failed,
+       hp.produced_time, hp.runs, hp.pass
+FROM tree t JOIN item i ON i.id = t.id JOIN model m ON m.id = i.model_id
+LEFT JOIN LATERAL (SELECT p.serial FROM composition c JOIN item p ON p.id = c.parent_item_id
+                   WHERE c.component_item_id = i.id AND c.removed_at IS NULL LIMIT 1) par ON TRUE
+LEFT JOIN LATERAL (SELECT b.produced_time, b.voltage_mean, (SELECT count(*) FROM bs_result x WHERE x.battery_id = i.serial) AS runs
+                   FROM bs_result b WHERE b.battery_id = i.serial ORDER BY b.produced_time DESC, b.id DESC LIMIT 1) bs ON TRUE
+LEFT JOIN LATERAL (SELECT p.produced_time, p.force_pass, (SELECT count(*) FROM pc_result x WHERE x.battery_id = i.serial) AS runs
+                   FROM pc_result p WHERE p.battery_id = i.serial ORDER BY p.produced_time DESC, p.id DESC LIMIT 1) pc ON TRUE
+LEFT JOIN LATERAL (SELECT w.produced_time, w.pass, (SELECT count(*) FROM wd_detail d WHERE d.wd_result_id = w.id) AS welds,
+                          (SELECT count(*) FROM wd_result x WHERE x.battery_id = i.serial) AS runs
+                   FROM wd_result w WHERE w.battery_id = i.serial ORDER BY w.produced_time DESC, w.id DESC LIMIT 1) wd ON TRUE
+LEFT JOIN LATERAL (SELECT f.produced_time, f.pass, (SELECT count(*) FROM ft_detail d WHERE d.ft_result_id = f.id) AS steps,
+                          (SELECT count(*) FROM ft_detail d WHERE d.ft_result_id = f.id AND d.result = 'FAIL') AS failed,
+                          (SELECT count(*) FROM ft_result x WHERE x.item_id = i.id AND x.test_type <> 'PCBA') AS runs
+                   FROM ft_result f WHERE f.item_id = i.id AND f.test_type <> 'PCBA' ORDER BY f.produced_time DESC, f.id DESC LIMIT 1) ft ON TRUE
+LEFT JOIN LATERAL (SELECT f.produced_time, f.pass, (SELECT count(*) FROM ft_detail d WHERE d.ft_result_id = f.id) AS steps,
+                          (SELECT count(*) FROM ft_detail d WHERE d.ft_result_id = f.id AND d.result = 'FAIL') AS failed,
+                          (SELECT count(*) FROM ft_result x WHERE x.item_id = i.id AND x.test_type = 'PCBA') AS runs
+                   FROM ft_result f WHERE f.item_id = i.id AND f.test_type = 'PCBA' ORDER BY f.produced_time DESC, f.id DESC LIMIT 1) pb ON TRUE
+LEFT JOIN LATERAL (SELECT h.produced_time, h.pass, (SELECT count(*) FROM hp_result x WHERE x.product_serial = i.serial) AS runs
+                   FROM hp_result h WHERE h.product_serial = i.serial ORDER BY h.produced_time DESC, h.id DESC LIMIT 1) hp ON TRUE
+ORDER BY t.root_serial, t.depth, i.serial
+"""
+
+
+@app.get("/api/line/workorder/<path:wo>")
+def line_work_order(wo):
+    L = _LineDb()
+    try:
+        head = L.one("SELECT w.id, w.product_model_id, m.name, w.status, w.created_time FROM work_order w "
+                     "LEFT JOIN model m ON m.id = w.product_model_id WHERE w.id = %s", (wo,))
+        if not head:
+            raise ApiError("Work order not found.", 404)
+        rows = L.all(_LINE_WO_SQL, (wo,))
+    finally:
+        L.close()
+
+    def st(when, runs, ok, note):
+        return None if when is None else {"when": _lt(when), "runs": runs or 0, "pass": ok, "note": note}
+    out = []
+    for r in rows:
+        (serial, model, name, kind, depth, reg, parent, inside, bs_t, bs_n, bs_v, pc_t, pc_n, pc_f, wd_t, wd_n, wd_p, wd_w,
+         ft_t, ft_n, ft_p, ft_s, ft_f, pb_t, pb_n, pb_p, pb_s, pb_f, hp_t, hp_n, hp_p) = r
+        out.append({
+            "serial": serial, "model": model, "name": name or "", "type": "Sub-product" if depth and kind == "product" else LINE_KIND.get(kind, kind),
+            "depth": depth, "registered": _lt(reg), "in": parent or "",
+            "st": {
+                "BS": st(bs_t, bs_n, None, f"mean {_ln(bs_v):g} V" if bs_v is not None else ""),
+                "PC": st(pc_t, pc_n, True, "passed by hand" if pc_f else ""),
+                "WD": st(wd_t, wd_n, bool(wd_p), f"{wd_w} welds"),
+                "BC": {"when": _lt(reg), "runs": 1, "pass": True, "note": f"{inside} parts"} if kind == "product" and inside else None,
+                "FT": st(ft_t, ft_n, bool(ft_p), f"{ft_s} steps" + (f", {ft_f} failed" if ft_f else "")),
+                "PCBA": st(pb_t, pb_n, bool(pb_p), f"{pb_s} steps" + (f", {pb_f} failed" if pb_f else "")),
+                "HP": st(hp_t, hp_n, bool(hp_p), ""),
+            }})
+    return jsonify({"work_order": {"id": head[0], "model": head[1] or "", "name": head[2] or "", "status": head[3] or "", "created": _lt(head[4])},
+                    "rows": out})
+
+
+# FT result export: one CSV per test run, the same columns and file names as the station programs' own export
+_FT_COLS = ("Step", "Tested At", "Device", "Action", "Command", "Step Result", "Measurement Items", "Measurement Values",
+            "Measurement Units", "Lower Limits", "Upper Limits", "Test Item", "Test Description", "Info")
+
+
+def _ft_filter():
+    a = request.args
+    def d(k):
+        v = (a.get(k) or "").strip()
+        if v and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            raise ApiError("Dates must look like 2026-12-31.")
+        return v or None
+    f = {"start": d("start"), "end": d("end"), "wo": a.get("wo") or None, "model": a.get("model") or None, "type": a.get("type") or None}
+    if f["start"] and f["end"] and f["end"] < f["start"]:
+        raise ApiError("The end date is before the start date.")
+    where = ("WHERE (%s::date IS NULL OR f.produced_on >= %s::date) AND (%s::date IS NULL OR f.produced_on <= %s::date) "
+             "AND (%s::text IS NULL OR i.work_order_id = %s::text) AND (%s::text IS NULL OR i.model_id = %s::text) "
+             "AND (%s::text IS NULL OR f.test_type = %s::text)")
+    args = (f["start"], f["start"], f["end"], f["end"], f["wo"], f["wo"], f["model"], f["model"], f["type"], f["type"])
+    return f, where, args
+
+
+@app.get("/api/line/ft/options")
+def line_ft_options():
+    wo, model = request.args.get("wo") or None, request.args.get("model") or None
+    L = _LineDb()
+    try:
+        wos = [{"id": r[0], "name": r[1] or ""} for r in L.all(
+            "SELECT w.id, m.name FROM work_order w LEFT JOIN model m ON m.id = w.product_model_id ORDER BY w.created_time DESC, w.id DESC")]
+        models = [{"id": r[0], "name": r[1] or "", "kind": r[2]} for r in L.all(
+            "SELECT DISTINCT m.id, m.name, m.kind FROM ft_result f JOIN item i ON i.id = f.item_id JOIN model m ON m.id = i.model_id "
+            "WHERE (%s::text IS NULL OR i.work_order_id = %s::text) ORDER BY m.id", (wo, wo))]
+        types = [r[0] for r in L.all(
+            "SELECT DISTINCT f.test_type FROM ft_result f JOIN item i ON i.id = f.item_id WHERE f.test_type IS NOT NULL "
+            "AND (%s::text IS NULL OR i.work_order_id = %s::text) AND (%s::text IS NULL OR i.model_id = %s::text) ORDER BY 1",
+            (wo, wo, model, model))]
+        f, where, args = _ft_filter()
+        n = L.one("SELECT count(*), coalesce(sum(CASE WHEN f.pass THEN 1 ELSE 0 END), 0), min(f.produced_on), max(f.produced_on) "
+                  "FROM ft_result f JOIN item i ON i.id = f.item_id " + where, args)
+    finally:
+        L.close()
+    return jsonify({"work_orders": wos, "models": models, "types": types,
+                    "runs": n[0], "passed": int(n[1]), "first": str(n[2] or ""), "last": str(n[3] or "")})
+
+
+@app.get("/api/line/ft/export")
+def line_ft_export():
+    import io
+    import zipfile
+    f, where, args = _ft_filter()
+    L = _LineDb()
+    try:
+        runs = L.all("SELECT f.id, i.serial, f.produced_time FROM ft_result f JOIN item i ON i.id = f.item_id " + where +
+                     " ORDER BY i.serial, f.produced_time LIMIT 5001", args)
+        if not runs:
+            raise ApiError("No FT result matches the chosen filters.")
+        if len(runs) > 5000:
+            raise ApiError("More than 5000 test runs match. Choose a work order, product or dates to make it smaller.")
+        ids = [r[0] for r in runs]
+        steps = {}
+        for k in range(0, len(ids), 500):
+            chunk = ids[k:k + 500]
+            for r in L.all("SELECT ft_result_id, step, tested_at, device, action, command, result, measurement_items, measurement_values, "
+                           "measurement_units, lower_limits, upper_limits, test_item, test_description, info FROM ft_detail "
+                           "WHERE ft_result_id IN (" + ",".join(["%s"] * len(chunk)) + ") ORDER BY ft_result_id, step", chunk):
+                steps.setdefault(r[0], []).append(r[1:])
+    finally:
+        L.close()
+    buf, used = io.BytesIO(), set()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for rid, serial, when in runs:
+            name = re.sub(r'[\\/:*?"<>|]', "_", str(serial)) + "_" + (when.strftime("%Y-%m-%d_%H%M%S") if hasattr(when, "strftime") else "unknown")
+            while name in used:
+                name += "_"
+            used.add(name)
+            out = io.StringIO()
+            w = csv.writer(out)
+            w.writerow(_FT_COLS)
+            for s in steps.get(rid, []):
+                w.writerow([s[0], s[1].strftime("%Y-%m-%d %H:%M:%S") if hasattr(s[1], "strftime") else (s[1] or "")] +
+                           ["" if v is None else str(v) for v in s[2:]])
+            z.writestr(name + ".csv", "﻿" + out.getvalue())
+    label = "_".join(x for x in (f["wo"], f["model"], f["type"]) if x) or "all"
+    fn = f"FT_results_{re.sub(r'[^A-Za-z0-9_-]', '_', label)}_{dt.datetime.now():%Y-%m-%d_%H%M}.zip"
+    return Response(buf.getvalue(), mimetype="application/zip", headers={"Content-Disposition": f'attachment; filename="{fn}"'})
 
 
 @app.get("/api/line/pcimage/<int:rid>")

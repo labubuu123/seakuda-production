@@ -178,6 +178,22 @@ You can also put the Excel file on a shared folder with `"excel_path": "S:\\QA\\
 ## Logo
 `static/logo-full.png` (full logo) and `static/favicon.png` (browser tab icon) are the Seakuda company logo. To change the logo, replace these files with new ones of the same names.
 
+## Production line pages (read only)
+
+A section of its own (side menu *Production line*, phone *More*), marked "Production line records · read only"
+on every page so it is never mixed up with Seakuda's own products and batches:
+
+- **Line overview**: today's finished products, tests, failures, units waiting for HiPot; the last 14 days per
+  station; recent finished products, recent failures, work orders. Refreshes every minute (the server keeps the
+  figures 30 s, so many viewers are one query).
+- **Work orders**: every serial number a work order covers (and the parts inside them) with the latest result
+  at each station (sorting, polarity, welding, assembly, functional, PCBA, HiPot); filter to failed ones.
+- **Trace**: see below.
+- **FT export**: functional test results, one CSV per test run (`<serial>_<time>.csv`, the same columns as the
+  station programs' own export) in one ZIP; filter by work order, product/part, test type and dates (at most 5000 runs).
+
+Their database is never written to: a read-only session, at most 3 lookups at the same time, 15 s per query.
+
 ## Trace (production line records, read only)
 
 *More → Trace* (or *Trace* in the side menu) looks up a serial number or work order in the production line's

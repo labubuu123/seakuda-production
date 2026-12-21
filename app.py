@@ -194,11 +194,6 @@ CREATE TABLE IF NOT EXISTS part_moves(
   worker TEXT, at TEXT);
 CREATE INDEX IF NOT EXISTS ix_part_moves ON part_moves(part_id, id);
 CREATE TABLE IF NOT EXISTS bom(product TEXT NOT NULL, part_id INTEGER NOT NULL, qty REAL NOT NULL, PRIMARY KEY(product, part_id));
-CREATE TABLE IF NOT EXISTS unit_scans(
-  id INTEGER PRIMARY KEY, unit_id INTEGER NOT NULL, status TEXT DEFAULT 'capturing', progress INTEGER DEFAULT 0,
-  step TEXT DEFAULT '', note TEXT DEFAULT '', report TEXT DEFAULT '', frames INTEGER DEFAULT 0,
-  created_by TEXT, created_at TEXT NOT NULL, built_at TEXT);
-CREATE INDEX IF NOT EXISTS ix_scans_unit ON unit_scans(unit_id, id);
 CREATE TABLE IF NOT EXISTS bom_groups(
   code TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, active INTEGER DEFAULT 1, created_by TEXT, created_at TEXT);
 """
@@ -1735,8 +1730,6 @@ def unit_payload(c, u):
         "burnin": dict(r) if (r := c.execute("SELECT added_by, added_at FROM burnin WHERE unit_id=?", (u["id"],)).fetchone()) else None,
         "steps": checklist(c, u),
         "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
-        "scan": scan_row(r) if (r := c.execute("SELECT * FROM unit_scans WHERE unit_id=? ORDER BY id DESC LIMIT 1",
-                                               (u["id"],)).fetchone()) else None,
     })
 
 
@@ -2449,184 +2442,6 @@ def analysis_step(sid):
                            WHERE f.step_id=? AND f.at >= ? {"AND u.batch_id=?" if bid else ""} ORDER BY f.at DESC""",
                         (sid, since, *((bid,) if bid else ()))))
     return jsonify({"step": dict(s), "events": ev})
-
-
-# ---------------------------------------------------------------- shipping check: pictures all round a unit -> 3D model
-SCANS = os.path.join(DATA, "attachments", "scans")  # data/attachments/scans/<scan id>/ (kept in the backup copy)
-_scan_q = []
-_scan_cv = threading.Condition()
-
-
-def scan_row(r):
-    d = dict(r)
-    folder = os.path.join(SCANS, str(r["id"]))
-    d["report"] = json.loads(r["report"]) if r["report"] else None
-    d["model"] = os.path.exists(os.path.join(folder, "model.glb"))
-    d["views"] = sorted(n[5:-4] for n in os.listdir(folder) if n.startswith("view_") and n.endswith(".jpg")) if os.path.isdir(folder) else []
-    d["photos"] = sorted(n[6:-4] for n in os.listdir(folder) if n.startswith("photo_") and n.endswith(".jpg")) if os.path.isdir(folder) else []
-    fr = os.path.join(folder, "frames.json")
-    d["slots"] = sorted({x.get("slot") for x in json.load(open(fr, encoding="utf-8")) if x.get("slot") is not None}) if os.path.exists(fr) else []
-    return d
-
-
-def _scan_get(c, sid):
-    r = c.execute("SELECT * FROM unit_scans WHERE id=?", (sid,)).fetchone()
-    if not r:
-        raise ApiError("Shipping check not found.", 404)
-    return r
-
-
-@app.post("/api/units/<int:uid>/scan")
-def scan_start(uid):
-    d = body()
-    w = need_worker(d)
-    c = db()
-    u = get_unit(c, uid)
-    if u["state"] == "scrapped":
-        raise ApiError("This unit is scrapped.")
-    r = c.execute("SELECT * FROM unit_scans WHERE unit_id=? ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
-    # carry on with the one being taken (or add pictures to one that needs more); "new" starts over
-    if r and not d.get("new") and r["status"] in ("capturing", "failed", "done") and (r["status"] == "capturing" or d.get("more")):
-        if r["status"] != "capturing":
-            c.execute("UPDATE unit_scans SET status='capturing', progress=0, step='' WHERE id=?", (r["id"],))
-            c.commit()
-        return jsonify(scan_row(_scan_get(c, r["id"])))
-    cur = c.execute("INSERT INTO unit_scans(unit_id, created_by, created_at) VALUES(?,?,?)", (uid, w, now()))
-    os.makedirs(os.path.join(SCANS, str(cur.lastrowid), "frames"), exist_ok=True)
-    log(c, w, "Shipping check started", "Pictures all round the unit", u["product"], u["serial"])
-    c.commit()
-    return jsonify(scan_row(_scan_get(c, cur.lastrowid)))
-
-
-@app.post("/api/scans/<int:sid>/frames")
-def scan_frame(sid):
-    c = db()
-    r = _scan_get(c, sid)
-    if r["status"] != "capturing":
-        raise ApiError("This shipping check is already finished.")
-    got = request.files.get("photo")
-    if not got:
-        raise ApiError("No picture received.")
-    folder = os.path.join(SCANS, str(sid))
-    os.makedirs(os.path.join(folder, "frames"), exist_ok=True)
-    with _scan_cv:  # pictures arrive two at a time: one list
-        fr = os.path.join(folder, "frames.json")
-        lst = json.load(open(fr, encoding="utf-8")) if os.path.exists(fr) else []
-        name = f"f_{len(lst):03d}_{os.urandom(3).hex()}.jpg"
-        got.save(os.path.join(folder, "frames", name))
-        num = lambda k: float(request.form[k]) if request.form.get(k) not in (None, "", "null") else None
-        lst.append({"name": name, "yaw": num("yaw"), "pitch": num("pitch"),
-                    "slot": int(request.form["slot"]) if request.form.get("slot", "").lstrip("-").isdigit() else None,
-                    "sharp": num("sharp"), "at": now()})
-        json.dump(lst, open(fr, "w", encoding="utf-8"))
-    c.execute("UPDATE unit_scans SET frames=? WHERE id=?", (len(lst), sid))
-    c.commit()
-    return jsonify({"frames": len(lst)})
-
-
-@app.post("/api/scans/<int:sid>/build")
-def scan_build(sid):
-    d = body()
-    w = need_worker(d)
-    c = db()
-    r = _scan_get(c, sid)
-    if r["frames"] < 8:
-        raise ApiError("Not enough pictures yet - go all the way round the unit.")
-    c.execute("UPDATE unit_scans SET status='queued', progress=0, step='Waiting for the PC', note='' WHERE id=?", (sid,))
-    u = get_unit(c, r["unit_id"])
-    log(c, w, "Shipping check finished", f"{r['frames']} pictures - 3D model being made", u["product"], u["serial"])
-    c.commit()
-    with _scan_cv:
-        if sid not in _scan_q:
-            _scan_q.append(sid)
-        _scan_cv.notify()
-    return jsonify(scan_row(_scan_get(c, sid)))
-
-
-@app.get("/api/scans/<int:sid>")
-def scan_get(sid):
-    return jsonify(scan_row(_scan_get(db(), sid)))
-
-
-@app.get("/api/scans/<int:sid>/f/<name>")
-def scan_file(sid, name):
-    if not re.fullmatch(r"(model\.glb|(view|photo)_[a-z-]+\.jpg|frames/f_\d+_[0-9a-f]+\.jpg)", name):
-        raise ApiError("File not found.", 404)
-    folder = os.path.join(SCANS, str(sid))
-    if not os.path.exists(os.path.join(folder, name)):
-        raise ApiError("File not found.", 404)
-    resp = send_from_directory(folder, name, max_age=3600, as_attachment=bool(request.args.get("dl")),
-                               download_name=request.args.get("as") or None,
-                               mimetype="model/gltf-binary" if name.endswith(".glb") else None)
-    return resp
-
-
-@app.get("/api/scans/<int:sid>/f/frames/<name>")
-def scan_frame_file(sid, name):
-    return scan_file(sid, "frames/" + name)
-
-
-@app.delete("/api/scans/<int:sid>")
-def scan_delete(sid):
-    w = need_worker(body())
-    c = db()
-    r = _scan_get(c, sid)
-    if r["status"] in ("queued", "building"):
-        raise ApiError("The 3D model is being made - wait until it is finished.")
-    c.execute("DELETE FROM unit_scans WHERE id=?", (sid,))
-    import shutil
-    shutil.rmtree(os.path.join(SCANS, str(sid)), ignore_errors=True)
-    u = get_unit(c, r["unit_id"])
-    log(c, w, "Shipping check deleted", "", u["product"], u["serial"])
-    c.commit()
-    return jsonify({"ok": True})
-
-
-def _unit_mask(rgb):
-    """The unit in a picture (0..1), the background removed by the same AI model as part photos."""
-    global _cut_session
-    import numpy as np
-    from PIL import Image
-    from rembg import remove, new_session
-    with _cut_lock:
-        if _cut_session is None:
-            _cut_session = new_session("isnet-general-use")
-        return np.asarray(remove(Image.fromarray(rgb), session=_cut_session, only_mask=True, post_process_mask=True), "float32") / 255
-
-
-def scan_worker():
-    """Makes the 3D models, one at a time (the graphics card / processor is used fully by each)."""
-    import scan3d
-    c = connect()
-    for r in c.execute("SELECT id FROM unit_scans WHERE status IN ('queued','building') ORDER BY id").fetchall():
-        _scan_q.append(r["id"])  # waiting when Seakuda was closed: made now
-    while True:
-        with _scan_cv:
-            while not _scan_q:
-                _scan_cv.wait()
-            sid = _scan_q.pop(0)
-        last = [0, 0.0]
-
-        def progress(p, msg):
-            if int(p) != last[0] and (time.time() - last[1] > 1.5 or p >= 100):
-                last[0], last[1] = int(p), time.time()
-                c.execute("UPDATE unit_scans SET progress=?, step=? WHERE id=?", (int(p), msg, sid))
-                c.commit()
-        try:
-            c.execute("UPDATE unit_scans SET status='building', progress=0, step='Starting' WHERE id=?", (sid,))
-            c.commit()
-            rep = scan3d.build_scan(os.path.join(SCANS, str(sid)), _unit_mask, progress, colmap=COLMAP_EXE)
-            c.execute("UPDATE unit_scans SET status='done', progress=100, step='', note=?, report=?, built_at=? WHERE id=?",
-                      (rep.get("note", ""), json.dumps(rep), now(), sid))
-        except Exception as e:
-            app.logger.exception("shipping check %s", sid)
-            c.execute("UPDATE unit_scans SET status='failed', step='', note=? WHERE id=?", (str(e)[:300] or "The 3D model could not be made.", sid))
-        c.commit()
-
-
-COLMAP_EXE = next((p for p in (os.path.join(BASE, "tools", "colmap", "bin", "colmap.exe"),
-                               os.path.join(BASE, "tools", "colmap", "colmap.exe"),
-                               os.path.join(BASE, "tools", "colmap", "COLMAP.bat")) if os.path.exists(p)), None)
 
 
 # ---------------------------------------------------------------- attachments (any file, per process step)
@@ -5302,7 +5117,6 @@ if __name__ == "__main__":
     offsite.start()
     threading.Thread(target=warm_cycle_cache, daemon=True).start()
     threading.Thread(target=warm_part_features, daemon=True).start()
-    threading.Thread(target=scan_worker, daemon=True).start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
     url = f"http://127.0.0.1:{port}"

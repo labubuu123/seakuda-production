@@ -14,7 +14,7 @@ const stCls = s => 'st-' + String(s || '').replace(/\s/g, '');
 const pill = s => `<span class="pill ${stCls(s)}">${esc(s)}</span>`;
 const initials = n => (n || '?').split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
 const hue = n => { let h = 0; for (const c of n || '') h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
-const avatar = n => `<span class="avatar" style="background:hsl(${hue(n)} 55% 48%)">${esc(initials(n))}</span>`;
+const avatar = n => `<span class="avatar" style="background:hsl(${hue(n)} 60% 33%)">${esc(initials(n))}</span>`;
 const fmtT = t => { if (!t) return ''; const [d, tm] = t.split(' '); return d === today() ? `Today ${tm.slice(0, 5)}` : `${d} ${tm.slice(0, 5)}`; };
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const num = v => (v === null || v === undefined || v === '') ? null : Number(v);
@@ -523,7 +523,7 @@ async function route() {
   if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
   return showDashboard();
 }
-window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWrap').classList.remove('open'); S.unitId = null; } S.keepDrawer = false; S.list = { status: '', q: '', sort: 'updated', ...(S.pendingList || {}) }; S.pendingList = null; route(); });
+window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWrap').classList.remove('open'); S.unitId = null; } S.keepDrawer = false; S.logN = 0; S.list = { status: '', q: '', sort: 'updated', ...(S.pendingList || {}) }; S.pendingList = null; route(); });
 function goList(code, extra) {
   if (location.hash === '#/product/' + code) { Object.assign(S.list, extra); route(); }
   else { S.pendingList = extra; location.hash = '#/product/' + code; }
@@ -905,6 +905,8 @@ async function showDashboard() {
         <div class="card-b feed">${S.summary.recent.length ? S.summary.recent.map(feedItem).join('') : '<div class="empty">No activity yet</div>'}</div></div>
     </div>`;
 }
+const stepBusy = s => s.waiting || s.fails || (s.none_done && s.none_done.ids.length);
+const pipeMoreText = (all, n) => all ? 'Show fewer steps' : `Show all ${n} steps`;
 function prodCard(p) {
   const pc = prod(p.code);
   const segs = STATUSES.filter(s => p.counts[s]).map(s => `<i style="width:${100 * p.counts[s] / p.total}%;background:${ST_COLOR[s]}" title="${s}: ${p.counts[s]}"></i>`).join('');
@@ -917,14 +919,15 @@ function prodCard(p) {
     <div class="legend">${STATUSES.filter(s => p.counts[s]).map(s => `<span data-act="${s === 'Failed' || s === 'On Hold' ? 'queueFailed' : 'goStatus'}" data-p="${p.code}" data-s="${s}"><i style="background:${ST_COLOR[s]}"></i>${s} <b>${p.counts[s]}</b></span>`).join('') || '<span class="faint">No units yet</span>'}</div>
     ${targetBox(p)}
     <div class="pipe-h"><span>Process pipeline</span><span class="grow"></span><span>at this step</span></div>
-    <div class="pipe">${(nos => p.steps.map((s, i) => ({ ...s, stage: nos[i] })))(stepNos(p.steps)).map((s, i, all) => `<div class="pipe-row ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Click to see which units did this step">
+    <div class="pipe ${S.pipeAll?.has(p.code) ? 'all' : ''}" data-p="${p.code}">${p.steps.length && !p.steps.some(stepBusy) ? '<div class="pipe-none">No unit is waiting at a step</div>' : ''}${(nos => p.steps.map((s, i) => ({ ...s, stage: nos[i] })))(stepNos(p.steps)).map((s, i, all) => `<div class="pipe-row ${stepBusy(s) ? '' : 'quiet'} ${s.fails ? 'has-fail' : ''} ${s.waiting ? 'here' : ''}" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Click to see which units did this step">
         <span class="n ${/[A-Z]/.test(s.stage) ? 'par' : ''}" title="${s.parallel && i ? 'Runs at the same time as the step above' : ''}">${s.stage}</span><span class="nm"><span class="t">${esc(s.name)}</span><span class="tags">${s.waiting ? (s.only_ids ? `<span class="wip" data-act="queueIds" data-ids="${s.only_ids.join(',')}" data-title="${esc(p.name)} · only ${esc(s.name)} left" title="Units with only this step left - click to see them">${s.waiting} in progress</span>` : `<span class="wip" data-act="stepUnits" data-id="${s.id}" data-t="now" title="Units now at this step - click to see them">${s.waiting} in progress</span>`) : ''}${s.fails ? `<span class="f" data-act="stepUnits" data-id="${s.id}" data-t="fail" title="Show units that failed here">${s.fails} fail</span>` : ''}</span></span>
         <div class="bar"><i style="width:${100 * s.waiting / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.waiting ? '' : 'zero'}">${s.waiting}</span></div>${s.none_done ? `
-      <div class="pipe-row pipe-both ${s.none_done.ids.length ? 'here' : ''}" ${s.none_done.ids.length ? `data-act="queueIds" data-ids="${s.none_done.ids.join(',')}" data-title="${esc(p.name)} · ${esc(s.none_done.names)} both not done"` : ''} title="Units that have done neither of these steps yet (not a separate process step)">
+      <div class="pipe-row pipe-both ${s.none_done.ids.length ? 'here' : 'quiet'}" ${s.none_done.ids.length ? `data-act="queueIds" data-ids="${s.none_done.ids.join(',')}" data-title="${esc(p.name)} · ${esc(s.none_done.names)} both not done"` : ''} title="Units that have done neither of these steps yet (not a separate process step)">
         <span class="n"></span><span class="nm"><span class="t">${esc(s.none_done.names)}: ${s.none_done.both ? 'both not done' : '2 or more not done'}</span></span>
         <div class="bar"><i style="width:${100 * s.none_done.ids.length / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.none_done.ids.length ? '' : 'zero'}">${s.none_done.ids.length}</span></div>` : ''}`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
+    ${p.steps.some(s => !stepBusy(s)) ? `<button class="pipe-more" data-act="pipeAll" data-p="${p.code}" data-n="${p.steps.length}">${pipeMoreText(S.pipeAll?.has(p.code), p.steps.length)}</button>` : ''}
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a>${p.burnin != null ? `<button class="btn sm bi-btn" data-act="goBurnIn" data-p="${p.code}">Burn In list <b>${p.burnin}</b></button>` : ''}</div>
   </div>`;
 }
@@ -1274,7 +1277,7 @@ function renderDrawer() {
     <div class="dr-body">
       ${banner ? `<div class="banner ${banner[0]}">${banner[1]}<span>${banner[2]}</span></div>` : ''}
       ${S.drawerTab === 'steps'
-        ? `<div class="steps">${(nos => steps.map((s, i) => stepCard(s, nos[i], u, locked)))(stepNos(steps)).join('')}</div>`
+        ? `<div class="steps">${stepList(steps, u, locked)}</div>`
         : `<div class="card"><div class="card-b hist">${history.map(h => `<div class="hist-i"><div class="t">${esc(h.ts)}<br><b style="color:var(--ink)">${esc(h.worker)}</b></div><div><b>${esc(h.action)}</b><div class="muted">${esc(h.detail)}</div></div></div>`).join('') || '<div class="empty">No history</div>'}</div></div>`}
     </div>`;
   bindStepForms();
@@ -1304,6 +1307,13 @@ function stepFiles(s, locked) {
         <span class="sf-n"><span>${esc(f.name)}</span><small>${f.result ? `<em class="sf-res ${f.result}">${f.result}</em>` : ''}${fmtSize(f.size || 0)} · ${esc(f.uploaded_by)} · ${fmtT(f.uploaded_at)}</small></span></a>
         ${locked ? '' : `<button data-act="delFile" data-id="${f.id}" title="Remove file" aria-label="Remove ${esc(f.name)}">${IC.x}</button>`}</div>`;
     }).join('')}</div></div>`;
+}
+// open and failed steps first, so the next one is in view when the page opens; finished steps after them
+function stepList(steps, u, locked) {
+  const nos = stepNos(steps), all = steps.map((s, i) => ({ html: stepCard(s, nos[i], u, locked), done: !s.applies || (s.done && s.result !== 'FAIL') }));
+  const open = all.filter(x => !x.done), done = all.filter(x => x.done), h = (t, l) => `<div class="st-h">${t} <b>${l.length}</b></div>`;
+  if (locked || !open.length || !done.length) return all.map(x => x.html).join('');
+  return h('To do', open) + open.map(x => x.html).join('') + h('Finished', done) + done.map(x => x.html).join('');
 }
 function stepCard(s, i, u, locked) {
   const editing = S.editing.has(s.step_id);
@@ -2228,7 +2238,7 @@ async function showSequences(code) {
     <div class="page-h"><div><h1>Process & Test Sequences</h1><p>The steps every unit must go through. Changes apply to units still in production; completed units keep their own record.</p></div></div>
     <div class="chips" style="margin-bottom:16px">${S.meta.products.map(p => `<a class="chip ${p.code === code ? 'on' : ''}" href="#/sequences/${p.code}" style="text-decoration:none"><i class="dot" style="width:9px;height:9px;border-radius:3px;background:${prod(p.code).color}"></i>${esc(p.name)}</a>`).join('')}</div>
     <div class="card">
-      <div class="card-h" style="padding-bottom:14px;border-bottom:1px solid var(--line)"><div class="prod-ic" style="background:${pc.color};width:36px;height:36px;border-radius:10px">${pc.icon}</div>
+      <div class="card-h sq-h" style="padding-bottom:14px;border-bottom:1px solid var(--line)"><div class="prod-ic" style="background:${pc.color};width:36px;height:36px;border-radius:10px">${pc.icon}</div>
         <h3>${esc(prodName(code))} sequence</h3><span class="muted small">${steps.filter(s => s.active).length} active steps</span><span class="grow"></span>
         <button class="btn pri" data-act="stepForm">${IC.plus}Add step / test</button></div>
       <div class="seq-list">${(nos => steps.map((s, i) => `<div class="seq ${s.active ? '' : 'off'}">
@@ -3108,6 +3118,7 @@ function partForm(p, photo, pre, check) {
 }
 
 // ------------------------------------------------------------------ log
+const LOG_PAGE = 50;
 async function showLog() {
   const q = S.logQ;
   view().innerHTML = `
@@ -3120,7 +3131,8 @@ async function showLog() {
       <div class="tbl-wrap" id="logTable"></div></div>`;
   $('#lgP').value = q.product;
   const load = async () => {
-    const my = S.logSeq = (S.logSeq || 0) + 1, rowsL = await api('/api/log?' + new URLSearchParams(q));
+    const n = S.logN = S.logN || LOG_PAGE; // the newest ones first; "Show more" adds the next 50
+    const my = S.logSeq = (S.logSeq || 0) + 1, got = await api('/api/log?' + new URLSearchParams({ ...q, limit: n + 1 })), rowsL = got.slice(0, n);
     if (my !== S.logSeq || !$('#logTable')) return; // a newer search is on its way, or the page was left
     let day = '';
     const dayName = d => d === today() ? 'Today' : (() => { const y = new Date(); y.setDate(y.getDate() - 1); return d === `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`; })() ? 'Yesterday'
@@ -3135,13 +3147,15 @@ async function showLog() {
           ${l.detail ? `<div class="lg-d">${esc(logDetail(l))}</div>` : ''}</div></div>`;
     }).join('');
     $('#logTable').innerHTML = rowsL.length ? `<div class="lg-cards">${cards}</div><table class="t lg-tbl"><thead><tr><th>Time</th><th>Worker</th><th>Product</th><th>Serial</th><th>Action</th><th>Detail</th></tr></thead><tbody>
-      ${rowsL.map(l => `<tr ${l.serial ? `data-act="openSerial" data-serial="${esc(l.serial)}"` : ''}><td class="small" style="white-space:nowrap">${esc(l.ts)}</td><td><div class="row">${avatar(l.worker).replace('class="avatar"', 'class="avatar" style="width:26px;height:26px;font-size:10px;background:hsl(' + hue(l.worker) + ' 55% 48%)"')}${esc(l.worker)}</div></td>
-        <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${esc(logDetail(l))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No matching activity</div>';
+      ${rowsL.map(l => `<tr ${l.serial ? `data-act="openSerial" data-serial="${esc(l.serial)}"` : ''}><td class="small" style="white-space:nowrap">${esc(l.ts)}</td><td><div class="row">${avatar(l.worker).replace('class="avatar"', 'class="avatar" style="width:26px;height:26px;font-size:10px;background:hsl(' + hue(l.worker) + ' 60% 33%)"')}${esc(l.worker)}</div></td>
+        <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${esc(logDetail(l))}</td></tr>`).join('')}</tbody></table>
+      ${got.length > n ? `<div class="lg-more"><span class="small muted">Showing the latest ${n}</span><button class="btn" id="lgMore">Show more</button></div>` : ''}` : '<div class="empty">No matching activity</div>';
+    if ($('#lgMore')) $('#lgMore').onclick = e => { e.target.disabled = true; S.logN = n + LOG_PAGE; load().catch(() => { S.logN = n; e.target.disabled = false; }); };
   };
-  $('#lgP').onchange = e => { q.product = e.target.value; showLog(); };
-  $('#lgD').onchange = e => { q.date = e.target.value; showLog(); };
-  let tm; $('#lgQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { q.q = e.target.value; load(); }, 250); };
-  if ($('#lgClear')) $('#lgClear').onclick = () => { S.logQ = { product: '', q: '', date: '' }; showLog(); };
+  $('#lgP').onchange = e => { q.product = e.target.value; S.logN = 0; showLog(); };
+  $('#lgD').onchange = e => { q.date = e.target.value; S.logN = 0; showLog(); };
+  let tm; $('#lgQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { q.q = e.target.value; S.logN = 0; load(); }, 250); };
+  if ($('#lgClear')) $('#lgClear').onclick = () => { S.logQ = { product: '', q: '', date: '' }; S.logN = 0; showLog(); };
   load();
 }
 
@@ -3179,7 +3193,7 @@ async function showSettings() {
           <div><label class="f">New password</label><input class="inp" type="password" id="pwNew" autocomplete="new-password"></div>
           <div><label class="f">New password again</label><input class="inp" type="password" id="pwNew2" autocomplete="new-password"></div>
         </div>
-        <div class="row" style="margin-top:14px"><button class="btn pri" data-act="changePw">Change password</button><span class="grow"></span><button class="btn" data-act="logout">Log out this device</button></div>
+        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn pri" data-act="changePw">Change password</button><span class="grow"></span><button class="btn" data-act="logout">Log out this device</button></div>
       </div></div>
     </div>`;
   $('#swName').onkeydown = e => { if (e.key === 'Enter') $('[data-act=addWorker]').click(); };
@@ -3499,6 +3513,13 @@ const ACT = {
   goStep: el => goList(el.dataset.p, { step: el.dataset.step, status: '' }),
   clearStep: () => { S.list.step = ''; route(); },
   filterStatus: el => { S.list.status = el.dataset.s; route(); },
+  pipeAll: el => { // phone: show or hide the steps where nothing is happening
+    S.pipeAll = S.pipeAll || new Set();
+    const c = el.dataset.p, on = !S.pipeAll.has(c);
+    S.pipeAll[on ? 'add' : 'delete'](c);
+    document.querySelector(`.pipe[data-p="${c}"]`).classList.toggle('all', on);
+    el.textContent = pipeMoreText(on, el.dataset.n);
+  },
   drTab: el => { S.drawerTab = el.dataset.t; renderDrawer(); },
   setState: el => setState(el.dataset.state),
   biPick: el => biPick(el.dataset.p),
@@ -3556,7 +3577,7 @@ const ACT = {
     renderDrawer(); toast(`${s.name}: N/A saved`);
     if (S.unit.unit.status === 'Completed') toast(`🎉 ${S.unit.unit.serial} completed all steps!`);
   },
-  retest: el => { S.editing.add(+el.dataset.id); renderDrawer(); const f = $(`.step-form[data-id="${el.dataset.id}"] input`); f && f.focus(); },
+  retest: el => { S.editing.add(+el.dataset.id); renderDrawer(); const k = $(`.step[data-step="${el.dataset.id}"]`); k && k.scrollIntoView({ block: 'center' }); const f = $(`.step-form[data-id="${el.dataset.id}"] input`); f && f.focus(); },
   cancelEdit: el => { S.editing.delete(+el.dataset.id); renderDrawer(); },
   undoStep: async el => {
     if (!requireWorker()) return;

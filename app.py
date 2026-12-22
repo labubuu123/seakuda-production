@@ -4927,7 +4927,8 @@ def get_log():
         where.append("(serial LIKE ? OR action LIKE ? OR detail LIKE ?)"); args += [q] * 3
     if request.args.get("date"):
         where.append("ts LIKE ?"); args.append(request.args["date"] + "%")
-    return jsonify(rows(c.execute(f"SELECT * FROM log WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT 1000", args)))
+    n = min(max(request.args.get("limit", 1000, type=int), 1), 20000)
+    return jsonify(rows(c.execute(f"SELECT * FROM log WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", args + [n])))
 
 
 @app.post("/api/export")

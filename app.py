@@ -8,7 +8,11 @@ Data lives in ./data :
   Seakuda_Production_Records.xlsx    - auto-generated Excel record, rewritten after every change.
   backups/                           - one database backup per day (last 60 kept).
 """
+import atexit
+import base64
+import contextlib
 import datetime as dt
+import io
 import json
 import math
 import re
@@ -17,6 +21,8 @@ import os
 import gzip
 import socket
 import sqlite3
+import subprocess
+import sys
 import queue
 import threading
 import time
@@ -27,6 +33,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import excel_export
 import seed
+from sides import SIDES
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "data")
@@ -237,7 +244,7 @@ def init_db():
         c.execute("ALTER TABLE part_moves ADD COLUMN unit_id INTEGER")
     if "ref" not in cols("part_photos"):  # 1 = a picture kept only to help Find by photo (not shown with the part)
         c.execute("ALTER TABLE part_photos ADD COLUMN ref INTEGER DEFAULT 0")
-    for col in ("other", "shape"):  # serial no. of another unit seen in the photo; the version of the 3D shape it was placed on
+    for col in ("other", "shape", "asked"):  # another unit seen in the photo; version of the 3D shape used; the side it was taken for
         if col not in cols("unit_photos"):
             c.execute(f"ALTER TABLE unit_photos ADD COLUMN {col} TEXT DEFAULT ''")
     if "targets" not in cols("batches"):  # units to make per product: {"UPS": 10}
@@ -1505,12 +1512,25 @@ def model3d_path(code):
     return p if re.fullmatch(r"[A-Za-z0-9_-]+", code) and os.path.exists(p) else None
 
 
+_plain = {}
+
+
 @app.get("/api/model3d/<code>")
 def model_3d(code):
     p = model3d_path(code)
     if not p:
         return jsonify({"error": "No 3D shape for this product."}), 404
-    resp = send_file(p, mimetype="application/octet-stream", conditional=False)
+    if request.args.get("plain"):  # the shape alone: the photos of the unit cover its drawn stickers anyway
+        key = (p, os.path.getmtime(p))
+        if key not in _plain:
+            with gzip.open(p) as f:
+                b = f.read()
+            n = int.from_bytes(b[:4], "little")
+            m = json.loads(b[4:4 + n])
+            _plain[key] = gzip.compress(b[:((4 + n + 3) & ~3) + m["vbytes"] + m["ibytes"]], 9)
+        resp = Response(_plain[key], mimetype="application/octet-stream")
+    else:
+        resp = send_file(p, mimetype="application/octet-stream", conditional=False)
     resp.headers["Content-Encoding"] = "gzip"  # stored compressed
     resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"  # ?v= changes with the file
     return resp
@@ -2575,7 +2595,6 @@ def delete_file(fid):
 def photo_sides(product):
     if not model3d_path(product):
         return []
-    from photo3d import SIDES
     return SIDES.get(product, [])
 
 
@@ -2603,52 +2622,105 @@ def photo_row(c, fid):
 
 def photo_drop(c, p):
     c.execute("DELETE FROM unit_photos WHERE id=?", (p["id"],))
-    for name in (p["stored"], "thumb_" + p["stored"]):
+    for name in (p["stored"], "thumb_" + p["stored"], "mid_" + p["stored"]):
         try:
             os.remove(os.path.join(FILES, str(p["unit_id"]), name))
         except OSError:
             pass
 
 
+PHOTO_SIZES = {"thumb": (240, 80), "mid": (1024, 80)}  # for the row of sides, and for the first look on a phone
+
+
+def photo_small(folder, stored, kind):
+    name = f"{kind}_{stored}"
+    path = os.path.join(folder, name)
+    if not os.path.exists(path):
+        from PIL import Image
+        size, q = PHOTO_SIZES[kind]
+        with Image.open(os.path.join(folder, stored)) as big:
+            im = big.convert("RGB")
+        im.thumbnail((size, size))
+        tmp = f"{path}.{os.urandom(4).hex()}"
+        im.save(tmp, "JPEG", quality=q)
+        os.replace(tmp, path)
+    return name
+
+
 def photo_payload(c, uid):
     u = get_unit(c, uid)
     b = batch_brief(c, u["batch_id"])
     path = model3d_path(u["product"])
-    ph = rows(c.execute("SELECT id, side, w, h, f, pose, how, ok, other, substr(stored, 1, 8) v, uploaded_by, uploaded_at FROM unit_photos WHERE unit_id=? ORDER BY id", (uid,)))
+    ph = rows(c.execute("SELECT id, side, w, h, f, pose, how, ok, other, asked, substr(stored, 1, 8) v, uploaded_by, uploaded_at FROM unit_photos WHERE unit_id=? ORDER BY id", (uid,)))
     for p in ph:
         p["pose"] = json.loads(p["pose"])
     return {"unit": {k: u[k] for k in ("id", "serial", "product")},
             "locked": u["state"] in ("scrapped", "shipped") or bool(b and b["status"] == "Closed"),
             "sides": photo_sides(u["product"]), "photos": ph,
-            "shape": f"/api/model3d/{u['product']}?v={int(os.path.getmtime(path))}" if path else None}
+            "shape": f"/api/model3d/{u['product']}?plain=1&v={int(os.path.getmtime(path))}" if path else None}
 
 
-def photo_mask(im):
-    """The product cut out of the photo (AI model), as a grey picture; None when it is not installed."""
-    global _cut_session
-    try:
-        import cv2
-        import numpy as np
-        from PIL import Image
-        from rembg import remove, new_session
-        h, w = im.shape[:2]
-        k = min(1, 1024 / max(h, w))
-        small = cv2.cvtColor(cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
-        with _cut_lock:
-            if _cut_session is None:
-                _cut_session = new_session("isnet-general-use")
-            return cv2.resize(np.asarray(remove(Image.fromarray(small), session=_cut_session, only_mask=True, post_process_mask=True)), (w, h))
-    except Exception:
-        return None
+# The heavy picture work (AI cut-out, placing) runs in a program of its own, place_worker.py: on the graphics chip when
+# data/gpu is there, and the website never waits for it. It is started when needed and closed after 10 quiet minutes.
+class Helper:
+    def __init__(self):
+        self.lock, self.p, self.used = threading.RLock(), None, 0
+
+    def stop(self):
+        with self.lock:
+            p, self.p = self.p, None
+            if p:
+                with contextlib.suppress(Exception):
+                    p.kill()
+                    p.wait(5)
+
+    def ask(self, limit=120, early=None, **q):
+        """One job, done after the ones before it. Tried again in a fresh program, the last time without the graphics chip."""
+        with self.lock:
+            for left in (2, 1, 0):
+                late = None
+                try:
+                    if not self.p or self.p.poll() is not None:
+                        self.p = subprocess.Popen([sys.executable, os.path.join(BASE, "place_worker.py"), *(["--cpu"] if not left else [])],
+                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=BASE,
+                                                  text=True, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    late = threading.Timer(limit, self.p.kill)  # stuck: end it, the next try starts a new one
+                    late.start()
+                    self.p.stdin.write(json.dumps(q) + "\n")
+                    self.p.stdin.flush()
+                    while "early" in (a := json.loads(self.p.stdout.readline())):
+                        if early:
+                            early(a["early"], a["side"])
+                    self.used = time.time()
+                    if "error" not in a:
+                        return a
+                    raise RuntimeError(a["error"])
+                except Exception:
+                    self.stop()
+                    if not left:
+                        raise
+                    time.sleep(2 if left == 1 else .2)
+                finally:
+                    if late:
+                        late.cancel()
+
+
+helper = Helper()
+atexit.register(helper.stop)
 
 
 @app.get("/unit3d/<int:uid>")
 def unit_3d(uid):
-    if not photo_sides(get_unit(db(), uid)["product"]):
+    product = get_unit(db(), uid)["product"]
+    if not photo_sides(product):
         return redirect("/")
+    info = photo_payload(db(), uid)
+    if not info["locked"]:
+        warm_helper(product)
     with open(os.path.join(app.static_folder, "unit3d.html"), encoding="utf-8") as f:
         html = f.read()
     v = int(os.path.getmtime(os.path.join(app.static_folder, "i18n.js")))
+    html = html.replace("__SHAPE__", info["shape"]).replace("__DATA__", json.dumps(info).replace("<", "\\u003c"))
     resp = app.response_class(html.replace("__UID__", str(uid)).replace('/static/i18n.js"', f'/static/i18n.js?v={v}"'), mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -2665,9 +2737,6 @@ _place_queue, _add_lock = queue.PriorityQueue(), threading.Lock()
 
 
 def place_photo(fid):
-    import cv2
-    import numpy as np
-    import photo3d
     c = connect()
     try:
         p = c.execute("SELECT p.*, u.product FROM unit_photos p JOIN units u ON u.id=p.unit_id WHERE p.id=?", (fid,)).fetchone()
@@ -2677,49 +2746,45 @@ def place_photo(fid):
         ver = str(int(os.path.getmtime(path)))
         if p["shape"] == ver and p["how"] != "wait":
             return
-
-        def pic(q):
-            f = os.path.join(FILES, str(q["unit_id"]), q["stored"])
-            return cv2.imdecode(np.fromfile(f, np.uint8), 1) if os.path.isfile(f) else None
-        pose, how = None, "none"
+        file = lambda q: os.path.join(FILES, str(q["unit_id"]), q["stored"])
+        pose, how, other, side, asked = None, "none", p["other"], p["side"], p["asked"]
         try:
             # photos of other units of this product, already checked by a worker, show the PC what this side looks like
-            known = [(a, json.loads(q["pose"])) for q in c.execute("""SELECT p.* FROM unit_photos p JOIN units u ON u.id=p.unit_id
-                     WHERE u.product=? AND p.side=? AND p.ok=1 AND p.pose<>'null' AND p.shape=? AND p.id<>? ORDER BY p.id DESC LIMIT 6""",
-                     (p["product"], p["side"], ver, fid)).fetchall() if (a := pic(q)) is not None]
+            known = {}
+            for q in c.execute("""SELECT p.* FROM unit_photos p JOIN units u ON u.id=p.unit_id
+                     WHERE u.product=? AND p.ok=1 AND p.pose<>'null' AND p.shape=? AND p.id<>? ORDER BY p.id DESC LIMIT 60""",
+                     (p["product"], ver, fid)).fetchall():
+                k = known.setdefault(q["side"], [])
+                if len(k) < (3 if q["side"] == p["side"] else 1):
+                    k.append((file(q), json.loads(q["pose"])))
             c.commit()  # nothing stays open in the database while the photo is worked on
-            im = pic(p)
-            def cut(q):
-                k = photo_mask(q)
-                if k is None:
-                    raise MemoryError("no outline")
-                return k
-            for left in (2, 1, 0) if im is not None else ():
-                try:
-                    with photo3d.LOCK:
-                        pose, how, sure = photo3d.place(path, p["product"], p["side"], im, p["f"], known, cut)
-                    if not sure:
-                        pose = None  # never lay a photo on the shape in a doubtful place
-                    break
-                except (MemoryError, cv2.error):  # the PC is short of memory for a moment
-                    if not left:
-                        raise
-                    free_cut()
-                    time.sleep(3)
+
+            def early(v, s):  # the blue lines can be shown already, while the last exact step is still running
+                c.execute("UPDATE unit_photos SET pose=?, side=?, asked=? WHERE id=? AND how='wait'", (json.dumps(v), s, p["side"] if s != p["side"] else p["asked"], fid))
+                c.commit()
+            if os.path.isfile(file(p)):
+                a = helper.ask(do="place", path=path, code=p["product"], side=p["side"], file=file(p), f=p["f"], known=known, move=not p["ok"], early=early,
+                               small={os.path.join(os.path.dirname(file(p)), f"{k}_{p['stored']}"): v for k, v in PHOTO_SIZES.items()})
+                app.logger.warning("photo %s: %s, %s s%s", fid, a["how"] if a["pose"] else "not found", a["took"], ", graphics chip" if a["gpu"] else "")
+                found = [r["serial"] for t in a["texts"] if (r := c.execute("SELECT serial FROM units WHERE serial=?", (t,)).fetchone())]
+                mine = c.execute("SELECT serial FROM units WHERE id=?", (p["unit_id"],)).fetchone()["serial"]
+                other = found[0] if found and mine not in found else ""  # the label in the photo belongs to a different unit
+                if a["pose"] and a["side"] != side:
+                    if p["ok"]:
+                        log(c, "PC", "Outside photo moved", f"{side.capitalize()} → {a['side'].capitalize()}", p["product"], mine)
+                    side, asked = a["side"], "" if p["ok"] else side  # it shows another side: put there, and the page asks for the right one
+                pose, how = a["pose"], a["how"]  # pose is null when the place is doubtful: never laid on the shape then
         except Exception:
             app.logger.exception("photo %s could not be placed", fid)
-        c.execute("UPDATE unit_photos SET pose=?, how=?, shape=? WHERE id=?", (json.dumps(pose), how or "none", ver, fid))
+        c.execute("UPDATE unit_photos SET pose=?, how=?, shape=?, other=?, side=?, asked=? WHERE id=?",
+                  (json.dumps(pose), how or "none", ver, other, side, asked, fid))
+        if side != p["side"]:  # one unsaved photo per side: the newest. A saved one stays until the worker saves the new one
+            two = c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0 ORDER BY id DESC", (p["unit_id"], side)).fetchall()
+            for q in two[1:]:
+                photo_drop(c, q)
         c.commit()
     finally:
         c.close()
-
-
-def free_cut():
-    global _cut_session
-    import gc
-    with _cut_lock:
-        _cut_session = None
-    gc.collect()
 
 
 def place_worker():
@@ -2731,19 +2796,33 @@ def place_worker():
         _place_queue.put((1, i))
     while True:
         try:
-            i = _place_queue.get(timeout=180)[1]
+            i = _place_queue.get(timeout=60)[1]
         except queue.Empty:
-            free_cut()  # nothing to do: the picture AI gives its memory back (about 1 GB)
-            i = _place_queue.get()[1]
+            if helper.p and time.time() - helper.used > 600:
+                helper.stop()  # nothing to do: the memory (about 1 GB) is free again
+            continue
         try:
-            place_photo(i)
+            if isinstance(i, str):
+                helper.ask(do="warm", path=model3d_path(i), code=i)
+            else:
+                place_photo(i)
         except Exception:
             app.logger.exception("photo %s", i)
 
 
+_warm = {}
+
+
+def warm_helper(product):
+    """Someone opened the photo page: the picture AI starts now, not when the first photo arrives."""
+    if time.time() - _warm.get(product, 0) > 300 or not helper.p:
+        if time.time() - _warm.get(product, 0) > 20:
+            _warm[product] = time.time()
+            _place_queue.put((2, product))
+
+
 @app.post("/api/units/<int:uid>/photos")
 def add_unit_photo(uid):
-    import numpy as np
     from PIL import Image, ImageOps
     w = (request.form.get("worker") or "").strip()
     if not w:
@@ -2754,25 +2833,19 @@ def add_unit_photo(uid):
     if side not in photo_sides(u["product"]) or not got:
         raise ApiError("No photo received.")
     try:
-        raw = Image.open(got.stream)
+        data = got.read()
+        raw = Image.open(io.BytesIO(data))
         f35 = request.form.get("f35", type=float) or 0
         im = ImageOps.exif_transpose(raw).convert("RGB")
     except Exception:
         raise ApiError("This file is not a photo.")
+    # already made small by the phone: kept as it is, not made less sharp by saving it a second time
+    keep = raw.format == "JPEG" and raw.mode == "RGB" and max(raw.size) <= 2048 and not raw.getexif() and len(data) < 3e6
     im.thumbnail((2048, 2048))
     if min(im.size) < 300:
         raise ApiError("This photo is too small. Please take a new one.")
     f35 = f35 if 10 <= f35 <= 200 else 26  # the main camera of a phone
     f = f35 / 43.27 * math.hypot(*im.size)
-    other = ""  # the label in the photo belongs to a different unit?
-    try:
-        import zxingcpp
-        texts = {t.strip() for r in zxingcpp.read_barcodes(np.asarray(im)) for t in re.split(r"[\s,;]+", r.text) if t.strip()}
-        found = [r["serial"] for t in texts if (r := c.execute("SELECT serial FROM units WHERE serial=?", (t,)).fetchone())]
-        if found and u["serial"] not in found:
-            other = found[0]
-    except Exception:
-        pass
     folder = os.path.join(FILES, str(uid))
     os.makedirs(folder, exist_ok=True)
     stored = (key if re.fullmatch("[0-9a-f]{24}", key) else os.urandom(12).hex()) + ".jpg"
@@ -2781,11 +2854,15 @@ def add_unit_photo(uid):
         if old:
             fid = old["id"]
         else:
-            im.save(os.path.join(folder, stored), "JPEG", quality=90)
+            if keep:
+                with open(os.path.join(folder, stored), "wb") as out:
+                    out.write(data)
+            else:
+                im.save(os.path.join(folder, stored), "JPEG", quality=90)
             for p in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0", (uid, side)).fetchall():
                 photo_drop(c, p)  # an earlier try that was never saved
             fid = c.execute("""INSERT INTO unit_photos(unit_id, side, stored, w, h, f, pose, how, ok, uploaded_by, uploaded_at, other)
-                               VALUES (?,?,?,?,?,?,'null','wait',0,?,?,?)""", (uid, side, stored, *im.size, f, w, now(), other)).lastrowid
+                               VALUES (?,?,?,?,?,?,'null','wait',0,?,?,'')""", (uid, side, stored, *im.size, f, w, now())).lastrowid
             c.commit()
             _place_queue.put((0, fid))
     return jsonify({**photo_payload(c, uid), "new": fid})
@@ -2799,6 +2876,8 @@ def save_unit_photo(fid):
     u = photo_unit(c, p["unit_id"])
     if p["how"] == "wait":
         raise ApiError("The PC is still placing this photo. Please wait a moment.")
+    if p["ok"]:  # the phone asks again when it got no answer
+        return jsonify(photo_payload(c, u["id"]))
     for q in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND id<>?", (u["id"], p["side"], fid)).fetchall():
         photo_drop(c, q)
     c.execute("UPDATE unit_photos SET ok=1 WHERE id=?", (fid,))
@@ -2824,13 +2903,10 @@ def delete_unit_photo(fid):
 def get_unit_photo(fid):
     p = photo_row(db(), fid)
     folder, name = os.path.join(FILES, str(p["unit_id"])), p["stored"]
-    if request.args.get("thumb"):
-        name = "thumb_" + name
-        if not os.path.exists(os.path.join(folder, name)):
-            from PIL import Image
-            with Image.open(os.path.join(folder, p["stored"])) as im:
-                im.thumbnail((240, 240))
-                im.save(os.path.join(folder, name), "JPEG", quality=80)
+    for kind in PHOTO_SIZES:
+        if request.args.get(kind):
+            name = photo_small(folder, name, kind)
+            break
     r = send_from_directory(folder, name, mimetype="image/jpeg")
     r.headers["Cache-Control"] = "private, max-age=31536000, immutable"  # a photo never changes: a new one gets a new number
     return r
@@ -4003,7 +4079,6 @@ FEAT_VERSION = 6
 _part_feat = {}  # photo id -> features
 
 
-_cut_session = None
 _cut_lock = threading.Lock()
 
 
@@ -4011,21 +4086,23 @@ def cut_background(path):
     """A part photo with its background removed (AI model, rembg): the part on white, cropped around it. The
     original is kept as orig_<name> so it can be put back. Returns the new file name, or None (photo unchanged)
     when rembg is not installed or the cut does not look right."""
-    global _cut_session
     try:
         import numpy as np
         from PIL import Image
-        from rembg import remove, new_session
+
+        def outline(pic):
+            b = io.BytesIO()
+            pic.save(b, "PNG", compress_level=1)
+            a = helper.ask(do="cut", png=base64.b64encode(b.getvalue()).decode())
+            return Image.open(io.BytesIO(base64.b64decode(a["png"])))
     except ImportError:
         return None
     try:
         im = _open_rgb(path, 2000)
-        with _cut_lock:  # one at a time: the model uses all the processor cores
-            if _cut_session is None:
-                _cut_session = new_session("isnet-general-use")
+        with _cut_lock:  # one at a time
             rgb = np.asarray(im)
             h, w = rgb.shape[:2]
-            a = np.asarray(remove(im, session=_cut_session, only_mask=True, post_process_mask=True), "float32") / 255
+            a = np.asarray(outline(im), "float32") / 255
             import cv2
             edge = np.median(np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]]), axis=0).astype("uint8")
             # When the part fills the picture (a PCB from close up) the model can take the most eye-catching thing ON
@@ -4046,7 +4123,7 @@ def cut_background(path):
                 big = np.empty((h + 2 * p, w + 2 * p, 3), "uint8")
                 big[:] = edge
                 big[p:p + h, p:p + w] = rgb
-                a = np.asarray(remove(Image.fromarray(big), session=_cut_session, only_mask=True, post_process_mask=True),
+                a = np.asarray(outline(Image.fromarray(big)),
                                "float32")[p:p + h, p:p + w] / 255
         # holes inside the part's outline are filled (the model leaves patches on a busy PCB), unless the hole has the
         # table's colour (the hole of a washer or a bracket)
@@ -5408,6 +5485,17 @@ def start_https(host, port):
     return True
 
 
+def full_speed(level):
+    """Windows starts background programs slowly (low priority, saving power); this one has people waiting for it."""
+    with contextlib.suppress(Exception):
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        me = ctypes.c_void_p(k.GetCurrentProcess())
+        k.SetPriorityClass(me, level)
+        k.SetProcessInformation(me, 4, (ctypes.c_ulong * 3)(1, 1, 0), 12)  # no power saving for this program
+
+
 if __name__ == "__main__":
     init_db()
     ensure_password(force="--reset-password" in os.sys.argv)
@@ -5438,5 +5526,6 @@ if __name__ == "__main__":
     print("=" * 60)
     if "--no-window" not in os.sys.argv:
         threading.Timer(1.2, open_window, args=(url,)).start()
+    full_speed(0x8000)  # the website answers before other programs and the picture work
     from waitress import serve
     serve(app, host="0.0.0.0" if share else "127.0.0.1", port=port, threads=8)

@@ -1015,7 +1015,7 @@ async function showProduct(code) {
     ${burnStep(ps) ? '<div class="card bi-card" id="biList"></div>' : ''}
     <div class="card">
       <div class="toolbar">
-        <div class="chips">${['', ...STATUSES].map(s => `<button class="chip ${S.list.status === s ? 'on' : ''}" data-act="filterStatus" data-s="${s}">${s || 'All'} <span class="c">${s ? (ps.counts[s] || 0) : ps.total}</span></button>`).join('')}</div>
+        <div class="chips">${['', ...STATUSES.filter(s => s !== 'Shipped' || ps.in_set || ps.counts[s])].map(s => `<button class="chip ${S.list.status === s ? 'on' : ''}" data-act="filterStatus" data-s="${s}">${s || 'All'} <span class="c">${s ? (ps.counts[s] || 0) : ps.total}</span></button>`).join('')}</div>
         <span class="grow"></span>
         <div class="search">${IC.search}<input class="inp" id="listQ" aria-label="Search serial or remark" placeholder="Search serial or remark…" value="${esc(S.list.q)}"></div>
         <select class="inp ${S.list.step ? 'on' : ''}" id="listStep" aria-label="Process step" title="Show only units at this process step">

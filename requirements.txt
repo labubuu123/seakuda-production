@@ -10,3 +10,6 @@ rembg[cpu]>=2.0
 torch>=2.0
 torchvision>=0.15
 psycopg2-binary>=2.9   # Trace page: reads the production line database (read only)
+numba>=0.60            # outside photos on the 3D shape (photo3d.py)
+scipy>=1.11
+# Graphics card: pip install --no-deps --target data/gpu onnxruntime-directml==1.24.4 (optional, without it the processor is used)

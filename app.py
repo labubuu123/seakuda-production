@@ -17,6 +17,7 @@ import os
 import gzip
 import socket
 import sqlite3
+import queue
 import threading
 import time
 
@@ -236,6 +237,9 @@ def init_db():
         c.execute("ALTER TABLE part_moves ADD COLUMN unit_id INTEGER")
     if "ref" not in cols("part_photos"):  # 1 = a picture kept only to help Find by photo (not shown with the part)
         c.execute("ALTER TABLE part_photos ADD COLUMN ref INTEGER DEFAULT 0")
+    for col in ("other", "shape"):  # serial no. of another unit seen in the photo; the version of the 3D shape it was placed on
+        if col not in cols("unit_photos"):
+            c.execute(f"ALTER TABLE unit_photos ADD COLUMN {col} TEXT DEFAULT ''")
     if "targets" not in cols("batches"):  # units to make per product: {"UPS": 10}
         c.execute("ALTER TABLE batches ADD COLUMN targets TEXT DEFAULT ''")
     set_cols = cols("ship_sets")
@@ -2610,7 +2614,7 @@ def photo_payload(c, uid):
     u = get_unit(c, uid)
     b = batch_brief(c, u["batch_id"])
     path = model3d_path(u["product"])
-    ph = rows(c.execute("SELECT id, side, w, h, f, pose, how, ok, uploaded_by, uploaded_at FROM unit_photos WHERE unit_id=? ORDER BY id", (uid,)))
+    ph = rows(c.execute("SELECT id, side, w, h, f, pose, how, ok, other, substr(stored, 1, 8) v, uploaded_by, uploaded_at FROM unit_photos WHERE unit_id=? ORDER BY id", (uid,)))
     for p in ph:
         p["pose"] = json.loads(p["pose"])
     return {"unit": {k: u[k] for k in ("id", "serial", "product")},
@@ -2655,18 +2659,98 @@ def unit_photos(uid):
     return jsonify(photo_payload(db(), uid))
 
 
-@app.post("/api/units/<int:uid>/photos")
-def add_unit_photo(uid):
+# The photo is stored at once and the phone gets its answer; the PC then places it in the background (how='wait'), and the
+# page asks for the result. A weak connection, a locked phone or a restart of the PC no longer loses a photo.
+_place_queue, _add_lock = queue.PriorityQueue(), threading.Lock()
+
+
+def place_photo(fid):
     import cv2
     import numpy as np
     import photo3d
+    c = connect()
+    try:
+        p = c.execute("SELECT p.*, u.product FROM unit_photos p JOIN units u ON u.id=p.unit_id WHERE p.id=?", (fid,)).fetchone()
+        path = p and model3d_path(p["product"])
+        if not path:
+            return
+        ver = str(int(os.path.getmtime(path)))
+        if p["shape"] == ver and p["how"] != "wait":
+            return
+
+        def pic(q):
+            f = os.path.join(FILES, str(q["unit_id"]), q["stored"])
+            return cv2.imdecode(np.fromfile(f, np.uint8), 1) if os.path.isfile(f) else None
+        pose, how = None, "none"
+        try:
+            # photos of other units of this product, already checked by a worker, show the PC what this side looks like
+            known = [(a, json.loads(q["pose"])) for q in c.execute("""SELECT p.* FROM unit_photos p JOIN units u ON u.id=p.unit_id
+                     WHERE u.product=? AND p.side=? AND p.ok=1 AND p.pose<>'null' AND p.shape=? AND p.id<>? ORDER BY p.id DESC LIMIT 6""",
+                     (p["product"], p["side"], ver, fid)).fetchall() if (a := pic(q)) is not None]
+            c.commit()  # nothing stays open in the database while the photo is worked on
+            im = pic(p)
+            def cut(q):
+                k = photo_mask(q)
+                if k is None:
+                    raise MemoryError("no outline")
+                return k
+            for left in (2, 1, 0) if im is not None else ():
+                try:
+                    with photo3d.LOCK:
+                        pose, how, sure = photo3d.place(path, p["product"], p["side"], im, p["f"], known, cut)
+                    if not sure:
+                        pose = None  # never lay a photo on the shape in a doubtful place
+                    break
+                except (MemoryError, cv2.error):  # the PC is short of memory for a moment
+                    if not left:
+                        raise
+                    free_cut()
+                    time.sleep(3)
+        except Exception:
+            app.logger.exception("photo %s could not be placed", fid)
+        c.execute("UPDATE unit_photos SET pose=?, how=?, shape=? WHERE id=?", (json.dumps(pose), how or "none", ver, fid))
+        c.commit()
+    finally:
+        c.close()
+
+
+def free_cut():
+    global _cut_session
+    import gc
+    with _cut_lock:
+        _cut_session = None
+    gc.collect()
+
+
+def place_worker():
+    c = connect()  # after a restart: photos not finished, and photos placed on an older version of a shape
+    todo = [r["id"] for r in c.execute("SELECT id FROM unit_photos WHERE how='wait' ORDER BY id")]
+    todo += [r["id"] for r in c.execute("SELECT id FROM unit_photos WHERE how<>'wait' ORDER BY id DESC")]
+    c.close()
+    for i in todo:
+        _place_queue.put((1, i))
+    while True:
+        try:
+            i = _place_queue.get(timeout=180)[1]
+        except queue.Empty:
+            free_cut()  # nothing to do: the picture AI gives its memory back (about 1 GB)
+            i = _place_queue.get()[1]
+        try:
+            place_photo(i)
+        except Exception:
+            app.logger.exception("photo %s", i)
+
+
+@app.post("/api/units/<int:uid>/photos")
+def add_unit_photo(uid):
+    import numpy as np
     from PIL import Image, ImageOps
     w = (request.form.get("worker") or "").strip()
     if not w:
         raise ApiError("Please select your name (top right) before saving.")
     c = db()
     u = photo_unit(c, uid)
-    side, got = request.form.get("side"), request.files.get("photo")
+    side, got, key = request.form.get("side"), request.files.get("photo"), request.form.get("key") or ""
     if side not in photo_sides(u["product"]) or not got:
         raise ApiError("No photo received.")
     try:
@@ -2680,22 +2764,7 @@ def add_unit_photo(uid):
         raise ApiError("This photo is too small. Please take a new one.")
     f35 = f35 if 10 <= f35 <= 200 else 26  # the main camera of a phone
     f = f35 / 43.27 * math.hypot(*im.size)
-    bgr = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR)
-    # photos of other units of this product, already checked by a worker, show the PC what this side looks like
-    known = []
-    for p in c.execute("""SELECT p.* FROM unit_photos p JOIN units u ON u.id=p.unit_id WHERE u.product=? AND p.side=? AND p.ok=1 AND p.pose<>'null'
-                          ORDER BY p.id DESC LIMIT 6""", (u["product"], side)).fetchall():
-        a = cv2.imdecode(np.fromfile(os.path.join(FILES, str(p["unit_id"]), p["stored"]), np.uint8), 1) if os.path.isfile(
-            os.path.join(FILES, str(p["unit_id"]), p["stored"])) else None
-        if a is not None:
-            known.append((a, json.loads(p["pose"])))
-    c.commit()  # nothing stays open in the database while the photo is worked on
-    path = model3d_path(u["product"])
-    with photo3d.LOCK:
-        pose, how, sure = photo3d.place(path, u["product"], side, bgr, f, known, photo_mask)
-    if not sure:
-        pose = None  # never lay a photo on the shape in a doubtful place
-    other = None  # the label in the photo belongs to a different unit?
+    other = ""  # the label in the photo belongs to a different unit?
     try:
         import zxingcpp
         texts = {t.strip() for r in zxingcpp.read_barcodes(np.asarray(im)) for t in re.split(r"[\s,;]+", r.text) if t.strip()}
@@ -2706,14 +2775,20 @@ def add_unit_photo(uid):
         pass
     folder = os.path.join(FILES, str(uid))
     os.makedirs(folder, exist_ok=True)
-    stored = os.urandom(12).hex() + ".jpg"
-    im.save(os.path.join(folder, stored), "JPEG", quality=88)
-    for p in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0", (uid, side)).fetchall():
-        photo_drop(c, p)  # an earlier try that was never saved
-    fid = c.execute("""INSERT INTO unit_photos(unit_id, side, stored, w, h, f, pose, how, ok, uploaded_by, uploaded_at)
-                       VALUES (?,?,?,?,?,?,?,?,0,?,?)""", (uid, side, stored, *im.size, f, json.dumps(pose), how, w, now())).lastrowid
-    c.commit()
-    return jsonify({**photo_payload(c, uid), "new": fid, "sure": sure, "other": other})
+    stored = (key if re.fullmatch("[0-9a-f]{24}", key) else os.urandom(12).hex()) + ".jpg"
+    with _add_lock:  # the phone sends the same photo again when it got no answer: it is kept once
+        old = c.execute("SELECT id FROM unit_photos WHERE unit_id=? AND stored=?", (uid, stored)).fetchone()
+        if old:
+            fid = old["id"]
+        else:
+            im.save(os.path.join(folder, stored), "JPEG", quality=90)
+            for p in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0", (uid, side)).fetchall():
+                photo_drop(c, p)  # an earlier try that was never saved
+            fid = c.execute("""INSERT INTO unit_photos(unit_id, side, stored, w, h, f, pose, how, ok, uploaded_by, uploaded_at, other)
+                               VALUES (?,?,?,?,?,?,'null','wait',0,?,?,?)""", (uid, side, stored, *im.size, f, w, now(), other)).lastrowid
+            c.commit()
+            _place_queue.put((0, fid))
+    return jsonify({**photo_payload(c, uid), "new": fid})
 
 
 @app.patch("/api/unitphotos/<int:fid>")
@@ -2722,6 +2797,8 @@ def save_unit_photo(fid):
     c = db()
     p = photo_row(c, fid)
     u = photo_unit(c, p["unit_id"])
+    if p["how"] == "wait":
+        raise ApiError("The PC is still placing this photo. Please wait a moment.")
     for q in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND id<>?", (u["id"], p["side"], fid)).fetchall():
         photo_drop(c, q)
     c.execute("UPDATE unit_photos SET ok=1 WHERE id=?", (fid,))
@@ -5339,6 +5416,7 @@ if __name__ == "__main__":
     offsite.start()
     threading.Thread(target=warm_cycle_cache, daemon=True).start()
     threading.Thread(target=warm_part_features, daemon=True).start()
+    threading.Thread(target=place_worker, daemon=True).start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
     url = f"http://127.0.0.1:{port}"

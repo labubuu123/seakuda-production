@@ -179,11 +179,18 @@ def on_shape(m, im, v):
     return W[i[ok, 1], i[ok, 0]].astype(np.float32), d[ok]
 
 
+def face(m, side):
+    """Corners of the box around the product on one side (mm)."""
+    ax, up = dict(front=(2, 1), back=(2, -1), left=(0, -1), right=(0, 1), top=(1, 1), bottom=(1, -1))[side]
+    s = np.array([[a, b, c] for a in (-1, 1) for b in (-1, 1) for c in (-1, 1)])
+    return m["c"] + m["h"] * s[s[:, ax] == up]
+
+
 def drawn_refs(path, code, side):
     """Details of the shape itself, seen from around one side (made once, then kept)."""
     key = (path, os.path.getmtime(path), side)
     if key not in _refs:
-        keep = os.path.join(os.path.dirname(path), "known", f"{code}-{side}-{int(key[1])}.npz")  # made once, kept on disk
+        keep = os.path.join(os.path.dirname(path), "known", f"{code}-{side}-{int(key[1])}-2.npz")  # made once, kept on disk
         try:
             with np.load(keep) as a:
                 got = [(a[f"X{i}"], a[f"d{i}"].astype(np.float32) / 255) for i in range(6)]
@@ -197,8 +204,12 @@ def drawn_refs(path, code, side):
         m, (y, p), r, out = load(path), DIR[side], 0, []
         r = np.linalg.norm(m["h"])
         for dy, dp in ((0, 0), (-.4, .1), (.4, .1), (0, .35), (-.4, .4), (.4, .4)):
-            v = look(m, y + dy, max(-1.55, min(1.55, p + dp)), r * 3.2, 1100)
-            out.append(on_shape(m, render(m, v, 760, 760)[0], v))
+            v = look(m, y + dy, max(-1.55, min(1.55, p + dp)), r * 3.2, 1000)
+            q = project(v, face(m, side), 1000, 1000) - 500
+            v[6] *= 440 / np.abs(q - (q.max(0) + q.min(0)) / 2).max()
+            z = (rmat(v[:3]) @ face(m, side).mean(0) + v[3:6])[2]
+            v[3:5] -= (project(v, face(m, side), 1000, 1000).mean(0) - 500) * z / v[6]  # the side in the middle
+            out.append(on_shape(m, render(m, v, 1000, 1000)[0], v))
         out = [(X, np.round(d * 255).astype(np.uint8)) for X, d in out]
         try:
             os.makedirs(os.path.dirname(keep), exist_ok=True)
@@ -211,7 +222,7 @@ def drawn_refs(path, code, side):
 
 def match(X, d, kq, dq, f, w, h):
     if len(d) < 8 or len(dq) < 8:
-        return None
+        return []
     D = dq @ d.T
     j = np.argpartition(-D, 1, axis=1)[:, :2]
     s = np.take_along_axis(D, j, 1)
@@ -221,18 +232,95 @@ def match(X, d, kq, dq, f, w, h):
     g = e[:, 0] < .85 * e[:, 1]
     P, p = X[j[g, 0]].astype(float), kq[g].astype(float)
     if len(P) < 8 or len(np.unique(np.round(P), axis=0)) < 7:
-        return None
+        return []
+    K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.]])
+    tol, out = max(4., .006 * max(w, h)), []
+
+    def keep(v):
+        if not np.isfinite(v).all():
+            return
+        for lim in (2.5 * tol, tol):
+            e = np.linalg.norm(project(v, P, w, h) - p, axis=1) < lim
+            if e.sum() < 7 or len(np.unique(np.round(P[e]), axis=0)) < 6:
+                return
+            v = solve(v, P[e], p[e], w, h, f)
+        if v[5] > 0 and np.isfinite(v).all():
+            e = np.linalg.norm(project(v, P, w, h) - p, axis=1) < tol
+            out.append((int(e.sum()), v, P[e], p[e]))
+    # flat: most details of a side lie on one plane. The picture of a plane first, then its two possible tilts
+    c = np.median(P, 0)
+    n = np.linalg.svd(P[np.abs(P - c).max(1) < 400] - c, full_matrices=False)[2][2]
+    d0 = (P - c) @ n
+    flat = np.abs(d0 - np.median(d0)) < 4
+    if flat.sum() >= 8:
+        c = P[flat].mean(0)
+        U = np.linalg.svd(P[flat] - c, full_matrices=False)[2]
+        U[2] = np.cross(U[0], U[1])
+        A, q = (P[flat] - c) @ U.T, p[flat]
+        cv2.setRNGSeed(7)
+        H, inl = cv2.findHomography(A[:, :2].copy(), q.copy(), cv2.USAC_MAGSAC, tol, maxIters=8000, confidence=.9999)
+        if H is not None and inl.sum() >= 7:
+            i = inl.ravel() > 0
+            A[:, 2] = 0
+            try:
+                _, R, T, _ = cv2.solvePnPGeneric(A[i], q[i], K, None, flags=cv2.SOLVEPNP_IPPE)
+            except cv2.error:
+                R, T = (), ()
+            for a, t in zip(R, T):
+                R1 = rmat(a.ravel()) @ U
+                keep(np.r_[cv2.Rodrigues(R1)[0].ravel(), t.ravel() - R1 @ c, f])
     try:
-        ok, r, t, inl = cv2.solvePnPRansac(P, p, np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.]]), None, iterationsCount=1500,
-                                           reprojectionError=max(6, .012 * max(w, h)), confidence=.999, flags=cv2.SOLVEPNP_EPNP)
+        ok, r, t, inl = cv2.solvePnPRansac(P, p, K, None, iterationsCount=1500, reprojectionError=2 * tol, confidence=.999, flags=cv2.SOLVEPNP_EPNP)
+        if ok and inl is not None and len(inl) >= 8 and t[2, 0] > 0:
+            keep(np.r_[r.ravel(), t.ravel(), f])
     except cv2.error:
-        return None
-    if not ok or inl is None or len(inl) < 8 or t[2, 0] <= 0:
-        return None
-    i = inl.ravel()
-    if not np.isfinite(np.r_[r.ravel(), t.ravel()]).all():
-        return None
-    return len(i), solve(np.r_[r.ravel(), t.ravel(), f], P[i], p[i], w, h, f), P[i], p[i]
+        pass
+    return out
+
+
+def fine(m, im, v, f0, rounds=3):
+    """Small patches of the drawn shape are looked for in the photo close to where they should be; then the pose is
+    worked out again from all of them. Works on connectors, slots and edges too, not only on prints."""
+    h, w = im.shape[:2]
+    g = _clahe.apply(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY))
+    big = max(w, h)
+    for r in range(rounds):
+        d, W, I = render(m, v, w, h)
+        if d is None:
+            return v, 0
+        d = _clahe.apply(cv2.cvtColor(d, cv2.COLOR_BGR2GRAY))
+        ok = cv2.erode((I >= 0).astype(np.uint8), np.ones((9, 9)))
+        k = cv2.goodFeaturesToTrack(d, 260, .01, big * .012, mask=ok, blockSize=7)
+        if k is None:
+            return v, 0
+        a, reach = int(big * .014), int(big * (.022, .012, .007)[min(r, 2)])
+        A, B = [], []
+        for x, y in k[:, 0].astype(int):
+            if min(x, y) < a or x + a >= w or y + a >= h:
+                continue
+            t = d[y - a:y + a + 1, x - a:x + a + 1]
+            x0, y0 = max(0, x - a - reach), max(0, y - a - reach)
+            z = g[y0:y + a + reach + 1, x0:x + a + reach + 1]
+            c = cv2.matchTemplate(z, t, cv2.TM_CCOEFF_NORMED)
+            _, best, _, at = cv2.minMaxLoc(c)
+            if best > .6:
+                q = np.array(at, float)
+                for j in (0, 1):  # between the pixels
+                    i = at[j]
+                    if 0 < i < c.shape[1 - j] - 1:
+                        l, o, u = (c[at[1], i + e] if j == 0 else c[i + e, at[0]] for e in (-1, 0, 1))
+                        q[j] += .5 * (l - u) / min(l - 2 * o + u, -1e-6)
+                A.append(W[y, x]); B.append(q + [x0 + a + .5, y0 + a + .5])
+        if len(A) < 12:
+            return v, 0
+        A, B = np.array(A), np.array(B)
+        u = solve(v, A, B, w, h, f0, 1.5)
+        e = np.linalg.norm(project(u, A, w, h) - B, axis=1)
+        i = e < max(3., .004 * big)
+        if i.sum() < 12 or not np.isfinite(u).all():
+            return v, 0
+        v = solve(u, A[i], B[i], w, h, f0, 1.)
+    return v, int(i.sum())
 
 
 def grow(m, v, kq, dq, f0, w, h, n, P):
@@ -515,35 +603,51 @@ def guess(path, code, side, im, f, known=(), cut=None):
     c = []
     for how, src in (("photo", (on_shape(m, a, b) for a, b in known)), ("shape", drawn_refs(path, code, side))):
         for X, d in src:
-            r = match(X, d, kq, dq, f, w, h)
-            if r and r[0] >= 9:
-                c.append((*r[:3], how))
-    best = None
-    for n, v, P, how in sorted(c, key=lambda q: -q[0])[:3]:  # the best three at most, looked at again more closely
+            c += [(*r[:3], how) for r in match(X, d, kq, dq, f, w, h) if r[0] >= 9 and near_side(r[1], side)]
+    # the place where the drawn shape looks most like the photo counts, not the number of details
+    c = [(alike(m, v, im, 400)[0] + min(n, 60) / 300, n, v, P, how) for n, v, P, how in sorted(c, key=lambda q: -q[0])[:8]]
+    mask, best = None, None
+    for _, n, v, P, how in sorted(c, key=lambda q: -q[0])[:3]:
         n, v, P = grow(m, v, kq, dq, f, w, h, n, P)
-        if v[5] > 0 and near_side(v, side):
-            q = spread(m, v, P, w, h)
-            if best is None or n * min(q, .5) > best[0] * min(best[4], .5):
-                best = (n, v, P, how, q)
-            if n >= 40 and q > .2:
-                break  # sure: no need to look further
+        v, k = fine(m, im, v, f)
+        if not near_side(v, side) or v[5] <= 0:
+            continue
+        same, much = alike(m, v, im)
+        if best is None or same > best[3]["alike"]:
+            best = v, how, much, dict(alike=round(same, 2), n=n, patches=k, spread=round(spread(m, v, P, w, h), 2))
+        if same > .55:
+            break
     mask = ahead.result() if ahead else None
-    if best and best[0] >= 40 and best[4] > .2:
-        v, q = best[1], dict(n=best[0], spread=round(best[4], 2))
-        if mask is not None:
-            big = photo_edges(im, mask, 640)
-            now = proof(m, v, big, mask)["cover"]
-            if .75 < now < .93:  # the prints fit but the outer edge not quite: move a little, if both get better
-                u, _ = settle(m, v, big, f, 4, .02)
-                if near_side(u, side) and proof(m, u, big, mask)["cover"] > now + .01 and alike(m, u, im)[0] > alike(m, v, im)[0] - .08:
-                    v, q = u, dict(q, moved=True)
-        return v, best[3], True, q
+    if best and mask is not None:
+        q = best[3]
+        E = photo_edges(im, mask, 640)
+        q.update(proof(m, best[0], E, mask))
+        if q["cover"] < .9 and q["alike"] >= .4:  # held by a label only: let the outline of the product pull it straight
+            for reach in (.05, .02):
+                v = best[0]
+                for ed, n, z in ((photo_edges(im, mask, 320), 6, reach), (E, 5, .012)):
+                    v, _ = settle(m, v, ed, f, n, z)
+                same, pr = alike(m, v, im)[0], proof(m, v, E, mask)
+                if near_side(v, side) and same >= q["alike"] - .12 and pr["cover"] > q["cover"] + .05 and pr["seen"] >= q["seen"] - .05:
+                    best = v, best[1], best[2], dict(q, alike=round(same, 2), **pr)
+                    q = best[3]
+        if best[2] >= PLAIN and q["alike"] >= .4 and (q["cover"] >= .8 or q["alike"] >= .55 and q["patches"] >= 40 and q["spread"] >= .3) and (q["n"] >= 25 or q["patches"] >= 40):
+            return best[0], best[1], True, q
+        if best[2] >= PLAIN and q["alike"] >= .6 and q["cover"] >= .8 and q["seen"] >= .9 and q["n"] + q["patches"] >= 30:
+            return best[0], best[1], True, q
     if mask is None:
         return None, "none", False, {}
-    r = by_lines(m, side, im, mask, f, [best[1]] if best and best[0] >= 15 else [])
+    r = by_lines(m, side, im, mask, f, [best[0]] if best and best[3]["alike"] > .2 else [])
     if not r:
         return None, "none", False, {}
     _, v, q = r[0]
+    u, k = fine(m, im, v, f)
+    if k >= 25 and near_side(u, side):
+        same = alike(m, u, im)[0]
+        if same > q["alike"]:
+            v, q = u, dict(q, alike=round(same, 2), patches=k, **proof(m, u, photo_edges(im, mask, 640), mask))
+    if best and best[3]["alike"] > max(.4, q["alike"] + .1):  # the lines led away from a better place
+        return best[0], best[1], False, best[3]
     good = q["cover"] >= .8 and q["seen"] >= .9 and q["score"] >= .5
     if q["much"] >= PLAIN:  # right ones reached 1.04 to 1.6 together, wrong ones at most .8
         good = good and q["alike"] >= .3 and q["score"] + q["alike"] >= 1

@@ -25,13 +25,17 @@ button:active{background:#eef2f8}button:focus-visible,a:focus-visible,canvas:foc
 .top{padding:calc(10px + env(safe-area-inset-top)) 14px 10px;text-align:center;font-size:15px;line-height:1.35}.top b{display:block;font-size:16px}.top .bad{background:#b91c1c;border-radius:10px;padding:8px 12px;margin-bottom:8px;font-weight:600}.top .ask{color:#fcd34d}
 .mid{position:relative;flex:1;min-height:0}.mid img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .foot{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));justify-content:center;flex-wrap:wrap}.foot button{flex:0 1 auto;font-size:14px;padding:0 14px}.foot .pri{background:var(--blue);border-color:var(--blue);color:#fff;min-width:130px}.foot .red{color:#b91c1c}
-#busy{position:fixed;inset:0;z-index:9;background:#0f172acc;display:none;place-items:center;color:#fff;text-align:center;font-size:16px;padding:24px}#busy.on{display:grid}#busy i{display:block;width:38px;height:38px;border-radius:50%;border:4px solid #ffffff44;border-top-color:#fff;margin:0 auto 14px;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(1turn)}}
+#pick{position:fixed;inset:0;z-index:8;background:#0f172a99;display:none;align-items:flex-end;justify-content:center}#pick.on{display:flex}#pick>div{background:#fff;width:100%;max-width:440px;border-radius:18px 18px 0 0;padding:16px 16px calc(14px + env(safe-area-inset-bottom));display:grid;gap:10px}#pick b{font-size:16px;text-align:center;margin-bottom:2px}#pick button{min-height:54px;font-size:16px;display:flex;align-items:center;justify-content:center;gap:10px}#pick .pri{background:var(--blue);border-color:var(--blue);color:#fff}#pick svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#pick #pX{min-height:46px;border:0;color:var(--ink2)}
+@media(min-width:601px){#pick{align-items:center}#pick>div{border-radius:18px}}
+#ph .wt em{background:#2f5cb8}#ph .wt .pic{opacity:.45}#ph .wt::after{content:'';position:absolute;left:50%;top:26px;width:22px;height:22px;margin-left:-11px;border-radius:50%;border:3px solid #2f5cb833;border-top-color:var(--blue);animation:sp 1s linear infinite}
+#busy button{padding:0 20px;font-size:14px;margin-top:20px;background:#ffffff1a;border-color:#ffffff66;color:#fff;display:none}#busy small{display:block;margin-top:6px;font-size:13.5px;color:#cbd5e1}#busy{position:fixed;inset:0;z-index:9;background:#0f172acc;display:none;place-items:center;color:#fff;text-align:center;font-size:16px;padding:24px}#busy.on{display:grid}#busy i{display:block;width:38px;height:38px;border-radius:50%;border:4px solid #ffffff44;border-top-color:#fff;margin:0 auto 14px;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(1turn)}}
 @media(max-width:600px){.foot button{flex:1 1 auto;padding:0 8px}#ph{justify-content:flex-start}}</style></head><body>
 <header><a href="/#/unit/__UID__" id="x">✕ <span data-t style="margin-left:7px">Close</span></a><h1 id="ttl"></h1></header>
 <div id="stage"><canvas id="c" tabindex="0" role="img" aria-label="3D"></canvas><div id="msg"></div><div id="key"><i></i><span data-t>No photo here yet</span></div><div id="hint"></div></div><div id="ph"></div>
 <div class="full" id="al"><div class="top" id="alt"></div><div class="mid"><canvas id="a"></canvas></div><div class="foot"><button id="alR" data-t>Retake</button><button id="alS" class="pri" data-t>Yes, save</button></div></div>
 <div class="full" id="big"><div class="top"><b id="bigN"></b><span id="bigI"></span></div><div class="mid"><img alt=""></div><div class="foot"><button id="bD" class="red" data-t>Remove</button><button id="bR" data-t>Retake</button><button id="bX" class="pri" data-t>Close</button></div></div>
-<div id="busy"><div><i></i><span></span></div></div>
+<div id="pick"><div role="dialog" aria-modal="true"><b id="pN"></b><button id="pC" class="pri"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="4"/></svg><span data-t>Take photo</span></button><button id="pG"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg><span data-t>Choose from phone</span></button><button id="pX" data-t>Cancel</button></div></div>
+<div id="busy"><div><i></i><span></span><small></small><button id="bN" data-t>Continue with the next side</button></div></div>
 <script src="/static/i18n.js"></script>
 <script>
 const UID=__UID__,$=s=>document.querySelector(s),cv=$('#c');
@@ -72,10 +76,10 @@ const FF=`in vec2 q;uniform vec2 h;uniform float k,r;out vec4 o;void main(){vec2
 vec2 d2=abs(q-vec2(-22.,-26.))-h*.8;float e2=length(max(d2,0.));float s=.42*exp(-max(e,0.)/9.)+.20*exp(-e2*e2/3600.);float R=length(q)/(r*1000.);
 float disc=smoothstep(1.,.55,R)*.5;float A=disc+s*(1.-disc);vec3 c=(vec3(1.)*disc*(1.-s)+vec3(.20,.26,.36)*s)/max(A,.001);o=vec4(c,A*k*smoothstep(1.,.8,R));}`;
 // ---- the photos of this unit
-let D,DP,EP,AL=null,tx=[],gb=null,ali=null;const DS=1024,PS=1536,NM={front:'Front',back:'Back side',left:'Left side',right:'Right side',top:'Top',bottom:'Bottom'};
+let D,DP,EP,AL=null,tx=[],gb=null,ali=null;const DS=1024,PSX=2048,NM={front:'Front',back:'Back side',left:'Left side',right:'Right side',top:'Top',bottom:'Bottom'};
 const DIR={front:[0,.1],back:[Math.PI,.1],left:[-Math.PI/2,.1],right:[Math.PI/2,.1],top:[0,1.5],bottom:[0,-1.5]},SEE={front:[.35,.2],back:[Math.PI+.35,.2],left:[-Math.PI/2+.3,.2],right:[Math.PI/2-.3,.2],top:[.3,1.1],bottom:[.3,-1.1]};
-const who=()=>localStorage.getItem('seakuda.worker')||'',busy=t=>{$('#busy').classList.toggle('on',!!t);$('#busy span').textContent=t||''};
-async function api(u,o={}){let r;try{r=await fetch(u,o)}catch(e){throw Error(T('No connection. Please try again.'))}if(r.status==401){location.replace('/login');throw Error('login')}const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(T(j.error||'Something went wrong. Please try again.'));return j}
+const who=()=>localStorage.getItem('seakuda.worker')||'',busy=(t,s,b)=>{$('#busy').classList.toggle('on',!!t);$('#busy span').textContent=t||'';$('#busy small').textContent=s||'';$('#bN').style.display=b?'inline-block':'none'};
+async function api(u,o={}){let r;try{r=await fetch(u,o)}catch(e){const x=Error(T('No connection. Please try again.'));x.net=1;throw x}if([502,503,504].includes(r.status)){const x=Error(T('No connection. Please try again.'));x.net=1;throw x}if(r.status==401){location.replace('/login');throw Error('login')}const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(T(j.error||'Something went wrong. Please try again.'));return j}
 const send=(u,m,d={})=>api(u,{method:m,headers:{'Content-Type':'application/json'},body:JSON.stringify({...d,worker:who()})});
 const saved=()=>D.photos.filter(p=>p.ok),laid=()=>saved().filter(p=>p.pose);
 function head(){const n=D.sides.length;$('#ttl').innerHTML='<b></b><small></small>';$('#ttl b').textContent=D.unit.serial;$('#ttl small').textContent=T('Outside photos')+' · '+new Set(saved().map(p=>p.side)).size+' / '+n;document.title=D.unit.serial}
@@ -95,10 +99,10 @@ function lines(k,w,h,col,wd){if(!gb||gb.w!=w||gb.h!=h){if(gb)[gb.c,gb.d].forEach
   [[gb.c,2,gl.RGBA8,gl.COLOR_ATTACHMENT0],[gb.d,3,gl.DEPTH_COMPONENT24,gl.DEPTH_ATTACHMENT]].forEach(([t,u,f,a])=>{gl.activeTexture(gl.TEXTURE0+u);gl.bindTexture(gl.TEXTURE_2D,t);gl.texStorage2D(gl.TEXTURE_2D,1,f,w,h);for(const x of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,x,gl.NEAREST);gl.framebufferTexture2D(gl.FRAMEBUFFER,a,gl.TEXTURE_2D,t,0)})}
  gl.bindFramebuffer(gl.FRAMEBUFFER,gb.f);gl.viewport(0,0,w,h);gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(DP.p);gl.bindVertexArray(va);gl.uniformMatrix4fv(DP.u.vp,false,k.vp);geo(DP.u,1);
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);if(cv.width!=w||cv.height!=h){cv.width=w;cv.height=h}gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);gl.bindVertexArray(ve);gl.useProgram(EP.p);gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,gb.c);gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,gb.d);gl.uniform1i(EP.u.g,2);gl.uniform1i(EP.u.d,3);gl.uniform4fv(EP.u.col,col);gl.uniform1f(EP.u.wd,wd);gl.uniform2fv(EP.u.nr,k.nf);gl.drawArrays(gl.TRIANGLES,0,3)}
-const picOf=async id=>{const g=new Image();g.src='/api/unitphotos/'+id;await g.decode();return g};
+const url=p=>'/api/unitphotos/'+p.id+'?v='+p.v,picOf=async p=>{const g=new Image();g.src=url(p);await g.decode();return g};
 // put the saved photos on the shape
-async function wear(){const L=laid(),n=Math.max(1,L.length),im=await Promise.all(L.map(p=>picOf(p.id)));tx.forEach(t=>gl.deleteTexture(t));const ta=gl.createTexture(),td=gl.createTexture(),A=gl.TEXTURE_2D_ARRAY;tx=[ta,td];
- gl.activeTexture(gl.TEXTURE0);gl.bindTexture(A,ta);gl.texStorage3D(A,L.length?11:1,gl.RGBA8,L.length?PS:1,L.length?PS:1,n);const c=document.createElement('canvas');c.width=c.height=PS;const x=c.getContext('2d');x.imageSmoothingQuality='high';
+async function wear(){const L=laid(),PS=L.length>4?1792:PSX,n=Math.max(1,L.length),im=await Promise.all(L.map(p=>picOf(p)));tx.forEach(t=>gl.deleteTexture(t));const ta=gl.createTexture(),td=gl.createTexture(),A=gl.TEXTURE_2D_ARRAY;tx=[ta,td];
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(A,ta);gl.texStorage3D(A,L.length?1+Math.floor(Math.log2(PS)):1,gl.RGBA8,L.length?PS:1,L.length?PS:1,n);const c=document.createElement('canvas');c.width=c.height=PS;const x=c.getContext('2d');x.imageSmoothingQuality='high';
  im.forEach((g,i)=>{x.drawImage(g,0,0,PS,PS);gl.texSubImage3D(A,0,0,0,i,PS,PS,1,gl.RGBA,gl.UNSIGNED_BYTE,c)});if(L.length)gl.generateMipmap(A);const par=(a,b)=>gl.texParameteri(A,a,b);par(gl.TEXTURE_MIN_FILTER,L.length?gl.LINEAR_MIPMAP_LINEAR:gl.LINEAR);par(gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);par(gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);const an=gl.getExtension('EXT_texture_filter_anisotropic');if(an)gl.texParameterf(A,an.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(8,gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(A,td);gl.texStorage3D(A,1,gl.DEPTH_COMPONENT24,DS,DS,n);par(gl.TEXTURE_MIN_FILTER,gl.NEAREST);par(gl.TEXTURE_MAG_FILTER,gl.NEAREST);par(gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);par(gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
  const K=L.map(p=>camOf(p.pose,p.w,p.h)),fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.useProgram(DP.p);gl.bindVertexArray(va);gl.viewport(0,0,DS,DS);gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
@@ -107,22 +111,40 @@ async function wear(){const L=laid(),n=Math.max(1,L.length),im=await Promise.all
  $('#key').style.display=laid().length<D.sides.length?'flex':'none'}
 // the row of sides: the photo, or a line drawing of what to photograph
 function tiles(){$('#ph').replaceChildren(...D.sides.map(s=>{const p=saved().find(x=>x.side==s),q=!p&&D.photos.find(x=>x.side==s),e=document.createElement('button');let g;
- if(p||q){g=new Image();g.src='/api/unitphotos/'+(p||q).id+'?thumb=1';g.alt=''}else{g=document.createElement('canvas');const w=g.width=176,h=g.height=132;let v=look(...DIR[s],R*3e3,400),b=[];for(const i of[-1,1])for(const j of[-1,1])for(const k of[-1,1])b.push([C[0]+i*M.half[0],C[1]+j*M.half[1],C[2]+k*M.half[2]].map(a=>a*1e3));
+ if(p||q){g=new Image();g.src=url(p||q)+'&thumb=1';g.alt=''}else{g=document.createElement('canvas');const w=g.width=176,h=g.height=132;let v=look(...DIR[s],R*3e3,400),b=[];for(const i of[-1,1])for(const j of[-1,1])for(const k of[-1,1])b.push([C[0]+i*M.half[0],C[1]+j*M.half[1],C[2]+k*M.half[2]].map(a=>a*1e3));
   const o=proj(v,b,w,h),k=Math.max(...o.map(a=>Math.max(Math.abs(a[0]-w/2)/(w/2-10),Math.abs(a[1]-h/2)/(h/2-10))));v=look(...DIR[s],R*3e3,400/k);lines(camOf(v,w,h),w,h,[.36,.45,.6,1],1);g.getContext('2d').drawImage(cv,0,0)}
- g.className='pic';e.append(g,T(NM[s]));e.dataset.s=s;if(p||q){const b=document.createElement('em');b.textContent=p?(p.pose?'✓':T('Photo only')):T('Check');e.append(b);if(q||!p.pose)e.className='chk'}else e.className='no';
- e.onclick=()=>p?show(p):q&&!D.locked?align(q):shoot(s);if(D.locked&&!p)e.disabled=true;return e}));need=false;draw()}
-let cur=null;function show(p){cur=p;$('#bigN').textContent=T(NM[p.side]);$('#bigI').textContent=p.uploaded_by+' · '+p.uploaded_at.slice(0,16);$('#big img').src='/api/unitphotos/'+p.id;for(const b of['#bD','#bR'])$(b).style.display=D.locked?'none':'';$('#big').classList.add('on');const[y,q]=SEE[p.side];go(y,q)}
+ g.className='pic';e.append(g,T(NM[s]));e.dataset.s=s;if(p||q){const b=document.createElement('em');b.textContent=p?(p.pose?'✓':T('Photo only')):T('Check');e.append(b);if(q&&q.how=='wait'){e.className='wt';b.textContent=T('Placing…')}else if(q||!p.pose)e.className='chk'}else e.className='no';
+ e.onclick=()=>p?show(p):q&&q.how=='wait'?(watch=q.id,look4()):q&&!D.locked?align(q,q.other):shoot(s);if(D.locked&&!p)e.disabled=true;return e}));need=false;draw()}
+let cur=null;function show(p){cur=p;$('#bigN').textContent=T(NM[p.side]);$('#bigI').textContent=p.uploaded_by+' · '+p.uploaded_at.slice(0,16);$('#big img').src=url(p);for(const b of['#bD','#bR'])$(b).style.display=D.locked?'none':'';$('#big').classList.add('on');const[y,q]=SEE[p.side];go(y,q)}
 $('#bX').onclick=()=>$('#big').classList.remove('on');$('#bR').onclick=()=>shoot(cur.side);
 $('#bD').onclick=async()=>{if(!confirm(T('Remove this photo?')))return;await run(T('Saving…'),async()=>{D=await send('/api/unitphotos/'+cur.id,'DELETE');$('#big').classList.remove('on');await fresh()})};
 async function fresh(){head();await wear();tiles()}
 async function run(t,f){busy(t);try{await f()}catch(e){if(e.message!='login'){console.error(e);alert(e.message)}}busy('')}
 // ---- a new photo
 async function lens(file){try{const d=new DataView(await file.slice(0,262144).arrayBuffer());if(d.getUint16(0)!=0xFFD8)return 0;for(let o=2;o<d.byteLength-12;){const m=d.getUint16(o),n=d.getUint16(o+2);if(m==0xFFE1&&d.getUint32(o+4)==0x45786966){const t=o+10,le=d.getUint16(t)==0x4949,u2=a=>d.getUint16(t+a,le),u4=a=>d.getUint32(t+a,le),find=(b,k)=>{for(let i=0;i<u2(b);i++)if(u2(b+2+i*12)==k)return b+2+i*12;return 0},x=find(u4(4),0x8769);if(!x)return 0;const y=find(u4(x+8),0xA405);return y?u2(y+8):0}if((m&0xFF00)!=0xFF00)return 0;o+=2+n}}catch(e){}return 0}
-function shoot(side){if(!who())return alert(T('Please select your name (top right) before saving.'));const i=document.createElement('input');i.type='file';i.accept='image/*';i.style.display='none';document.body.append(i);i.onchange=()=>{const f=i.files[0];i.remove();if(f)add(side,f)};i.oncancel=()=>i.remove();i.click()}
-async function add(side,file){await run(T('Placing the photo on the product… about 15 seconds'),async()=>{const f35=await lens(file);let b=file;try{const g=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,2048/Math.max(g.width,g.height)),c=document.createElement('canvas');c.width=Math.round(g.width*k);c.height=Math.round(g.height*k);c.getContext('2d').drawImage(g,0,0,c.width,c.height);b=await new Promise(r=>c.toBlob(r,'image/jpeg',.9))||file}catch(e){}
- const d=new FormData();d.append('photo',b,'photo.jpg');d.append('side',side);d.append('worker',who());d.append('f35',f35);D=await api('/api/units/'+UID+'/photos',{method:'POST',body:d});$('#big').classList.remove('on');head();tiles();await align(D.photos.find(p=>p.id==D.new),D.other)})}
+let kS;function shoot(side){if(!who())return alert(T('Please select your name (top right) before saving.'));kS=side;$('#pN').textContent=T(NM[side]);if(matchMedia('(pointer:fine)').matches&&!navigator.maxTouchPoints)return pick(false);$('#pick').classList.add('on')}
+// Android opens only the gallery for a plain picture field, so the camera is asked for by its own button
+function pick(cam){$('#pick').classList.remove('on');document.querySelectorAll('input.pk').forEach(i=>i.remove());const side=kS,i=document.createElement('input');i.type='file';i.className='pk';i.accept='image/*';if(cam)i.setAttribute('capture','environment');i.style.display='none';document.body.append(i);i.onchange=()=>{const f=i.files[0];if(f)add(side,f).finally(()=>i.remove())};i.click()}
+$('#pC').onclick=()=>pick(true);$('#pG').onclick=()=>pick(false);$('#pX').onclick=()=>$('#pick').classList.remove('on');$('#pick').onclick=e=>{if(e.target.id=='pick')$('#pick').classList.remove('on')};
+const nap=t=>new Promise(r=>setTimeout(r,t)),waits=()=>D.photos.filter(p=>p.how=='wait');let watch=0,polling=false;
+// a short break in the connection is not the worker's problem: try again quietly before saying anything
+async function keep(f,n,note){for(let i=0;;i++)try{return await f()}catch(e){if(!e.net||i>=n)throw e;if(note)note();await nap(Math.min(5000,1000*(i+1)))}}
+async function add(side,file){$('#big').classList.remove('on');if(ali)shut();await run(T('Sending the photo…'),async()=>{let buf;try{buf=await file.arrayBuffer()}catch(e){throw Error(T('The phone could not open this photo. Please take it again.'))}
+ file=new Blob([buf],{type:file.type||'image/jpeg'});const f35=await lens(file);let b=file;try{const g=await createImageBitmap(file,{imageOrientation:'from-image'}),k=Math.min(1,2048/Math.max(g.width,g.height)),c=document.createElement('canvas');c.width=Math.round(g.width*k);c.height=Math.round(g.height*k);c.getContext('2d').drawImage(g,0,0,c.width,c.height);g.close();b=await new Promise(r=>c.toBlob(r,'image/jpeg',.9))||file;c.width=c.height=0}catch(e){}
+ const key=[...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('');
+ const j=await keep(()=>{const d=new FormData();d.append('photo',b,'photo.jpg');d.append('side',side);d.append('worker',who());d.append('f35',f35);d.append('key',key);return api('/api/units/'+UID+'/photos',{method:'POST',body:d,signal:AbortSignal.timeout?AbortSignal.timeout(60000):undefined})},5,()=>busy(T('Sending the photo…'),T('The connection is slow. Trying again…')));
+ D=j;head();tiles();watch=j.new});if(watch)look4()}
+// the PC places the photo; ask for the result until every photo is done
+const showing=()=>busy(T('Placing the photo on the product… about 15 seconds'),T('Your photo is safely saved on the PC.'),1);
+async function look4(){if(watch)showing();if(polling)return;polling=true;let bad=0;
+ while(waits().length){await nap(bad?3000:1200);let j;try{j=await api('/api/units/'+UID+'/photos');bad=0}catch(e){if(e.message=='login')break;if(++bad==3&&watch)busy(T('Placing the photo on the product… about 15 seconds'),T('The connection is slow. Trying again…'),1);if(bad>60)break;continue}
+  if(bad==0&&watch)showing();const was=waits().map(p=>p.id);D=j;if(waits().length!=was.length||waits().some(p=>!was.includes(p.id))){if(!ali)head();if(!ali)tiles();else later=1}
+  const p=D.photos.find(p=>p.id==watch);if(watch&&(!p||p.how!='wait')){watch=0;busy('');if(p)await align(p,p.other).catch(e=>console.error(e))}}
+ polling=false;if(watch){watch=0;busy('')}}
+let later=0;$('#bN').onclick=()=>{watch=0;busy('')};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&D&&waits().length)look4()});
 // ---- check the position: the blue lines must lie on the product
-async function align(p,other){const im=await picOf(p.id),m=$('#alt'),el=(n,t,c)=>{const e=document.createElement(n);e.textContent=t;if(c)e.className=c;m.append(e)};ali={p,im,z:1,o:[0,0]};AL=ali;
+async function align(p,other){const im=await picOf(p),m=$('#alt'),el=(n,t,c)=>{const e=document.createElement(n);e.textContent=t;if(c)e.className=c;m.append(e)};ali={p,im,z:1,o:[0,0]};AL=ali;
  m.replaceChildren();if(other)el('div',T('This photo shows another unit')+': '+other,'bad');el('b',T(NM[p.side]));
  if(p.pose)el('span',T('Are the blue lines on the product? If not, take a new photo.'));else{el('span',T('The product was not found in this photo.'),'ask');el('span',' '+T('Show the whole product, straight from this side, with nothing in front of it.'))}
  $('#alS').textContent=T(p.pose?'Yes, save':'Keep photo only');$('#alS').className=p.pose?'pri':'';$('#alR').className=p.pose?'':'pri';$('#al').classList.add('on');need=false;paint()}
@@ -140,7 +162,7 @@ ac.onpointermove=e=>{const a=ap.get(e.pointerId);if(!a||!ali)return;const r=ac.g
 const closer=(f,cx,cy)=>{const z=Math.max(1,Math.min(6,ali.z*f)),k=z/ali.z;ali.o=z==1?[0,0]:[(ali.o[0]-cx)*k+cx,(ali.o[1]-cy)*k+cy];ali.z=z};
 const au=e=>ap.delete(e.pointerId);ac.onpointerup=au;ac.onpointercancel=au;
 ac.addEventListener('wheel',e=>{e.preventDefault();const r=ac.getBoundingClientRect();closer(Math.exp(-e.deltaY*.0015),e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2);paint()},{passive:false});new ResizeObserver(()=>{if(ali)paint()}).observe(ac);
-const shut=()=>{$('#al').classList.remove('on');ali=AL=null};$('#alR').onclick=()=>shoot(ali.p.side);
+const shut=()=>{$('#al').classList.remove('on');ali=AL=null;if(later){later=0;tiles()}};$('#alR').onclick=()=>shoot(ali.p.side);
 $('#alS').onclick=()=>run(T('Saving…'),async()=>{const s=ali.p.side;D=await send('/api/unitphotos/'+ali.p.id,'PATCH');shut();await fresh();go(...SEE[s])});
 async function load(){
  if(!gl)return say(T('This browser cannot show 3D. Please update it.'));
@@ -150,7 +172,7 @@ async function load(){
  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(b,o,M.vbytes),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.enableVertexAttribArray(1);
  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint8Array(b,o+M.vbytes,M.ibytes),gl.STATIC_DRAW);
  C=M.center;R=M.radius;dist=fit();
- await wear();tiles();
+ await wear();tiles();if(waits().length)look4();
  $('#hint').textContent=T(D.locked||saved().length?'Drag to turn · pinch to zoom':'Tap a side below to add its photo');say('');new ResizeObserver(()=>{dist=anim?dist:Math.max(dist,0);draw()}).observe(cv);draw();
 }
 const F=.6,asp=()=>cv.clientWidth/cv.clientHeight,D1=()=>R/Math.sin(F/2)*1.02*Math.max(1,.95/asp());
@@ -158,9 +180,10 @@ function fit(y=yaw,p=pitch){const a=asp(),t=Math.tan(F/2)*.86,cy=Math.cos(y),sy=
  for(const i of[-1,1])for(const j of[-1,1])for(const k of[-1,1]){const x=i*H[0],u=j*H[1],z=k*H[2],f=x*sy*cp+u*sp+z*cy*cp;D=Math.max(D,f+Math.abs(x*cy-z*sy)/(t*a),f+Math.abs(-x*sy*sp+u*cp-z*cy*sp)/t)}return D/D1()}
 function touch(){spin=false;anim=null;vy=vp=0;$('#hint').style.opacity=0}
 function go(y,p){touch();let d=(y-yaw)%(2*Math.PI);if(d>Math.PI)d-=2*Math.PI;if(d<-Math.PI)d+=2*Math.PI;const a={y:yaw,p:pitch,d:dist,x:pan[0],z:pan[1],t:performance.now(),dy:d,p1:p,d1:fit(y,p)};if(calm)a.t-=9e3;anim=a;draw()}
-function cam(){const a=asp(),D=D1()*dist,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),r=[cy,0,-sy],f=[sy*cp,sp,cy*cp],u=[-sy*sp,cp,-cy*sp],dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
- const view=new Float32Array([r[0],u[0],f[0],0,r[1],u[1],f[1],0,r[2],u[2],f[2],0,-dot(r,C)+pan[0],-dot(u,C)+pan[1],-dot(f,C)-D,1]),n=Math.max(R*.02,D-R*2.4),fa=D+R*2.4,t=1/Math.tan(F/2);
- return{view,D,vp:mul(new Float32Array([t/a,0,0,0,0,t,0,0,0,0,(fa+n)/(n-fa),-1,0,0,2*fa*n/(n-fa),0]),view)}}
+// close up the camera stays outside the product and the lens zooms in
+function cam(){const a=asp(),cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),S=D1()*dist,h=M.half,D=Math.max(S,Math.abs(sy*cp)*h[0]+Math.abs(sp)*h[1]+Math.abs(cy*cp)*h[2]+R*.6),r=[cy,0,-sy],f=[sy*cp,sp,cy*cp],u=[-sy*sp,cp,-cy*sp],dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
+ const view=new Float32Array([r[0],u[0],f[0],0,r[1],u[1],f[1],0,r[2],u[2],f[2],0,-dot(r,C)+pan[0],-dot(u,C)+pan[1],-dot(f,C)-D,1]),n=Math.max(R*.02,D-R*2.4),fa=D+R*2.4,t=D/S/Math.tan(F/2);
+ return{view,D:S,vp:mul(new Float32Array([t/a,0,0,0,0,t,0,0,0,0,(fa+n)/(n-fa),-1,0,0,2*fa*n/(n-fa),0]),view)}}
 function render(now){need=false;if(!M||AL)return;const dt=Math.min(50,now-last||16);last=now;let more=false;
  if(anim){const k=Math.min(1,(now-anim.t)/450),e=1-(1-k)**3;yaw=anim.y+anim.dy*e;pitch=anim.p+(anim.p1-anim.p)*e;dist=anim.d+(anim.d1-anim.d)*e;pan=[anim.x*(1-e),anim.z*(1-e)];if(k<1)more=true;else anim=null}
  else if(spin){yaw+=dt*.00035;if(yaw>Y0+2*Math.PI){yaw=Y0;spin=false}more=true}
@@ -173,10 +196,10 @@ function render(now){need=false;if(!M||AL)return;const dt=Math.min(50,now-last||
   geo(P.u);
  if(more)draw()}
 function draw(){if(!need){need=true;requestAnimationFrame(render)}}
-const pt=new Map(),zoom=f=>dist=Math.min(1.8,Math.max(.1,dist*f)),turn=(x,y)=>{yaw-=x;pitch=Math.max(-1.55,Math.min(1.55,pitch+y))};let tm=0;
+const pt=new Map(),zoom=f=>dist=Math.min(1.8,Math.max(.07,dist*f)),turn=(x,y)=>{yaw-=x;pitch=Math.max(-1.55,Math.min(1.55,pitch+y))};let tm=0;
 const move=(dx,dy)=>{const k=cam(),m=2*k.D*Math.tan(F/2)/cv.clientHeight,c=(v,l)=>Math.max(-l,Math.min(l,v));pan=[c(pan[0]+dx*m,R*.9),c(pan[1]-dy*m,R*.9)]};
 cv.onpointerdown=e=>{touch();try{cv.setPointerCapture(e.pointerId)}catch(_){}pt.set(e.pointerId,[e.clientX,e.clientY]);tm=performance.now()};
-cv.onpointermove=e=>{const a=pt.get(e.pointerId);if(!a||!M)return;const n=[e.clientX,e.clientY],dx=n[0]-a[0],dy=n[1]-a[1],s=.008*Math.min(1,.35+dist*.65),now=performance.now(),dt=Math.max(4,now-tm);
+cv.onpointermove=e=>{const a=pt.get(e.pointerId);if(!a||!M)return;const n=[e.clientX,e.clientY],dx=n[0]-a[0],dy=n[1]-a[1],s=.008*Math.min(1,.12+dist*.88),now=performance.now(),dt=Math.max(4,now-tm);
  if(pt.size==1){if(e.shiftKey||e.buttons&2)move(dx,dy);else{turn(dx*s,dy*s);vy=.6*vy+.4*dx*s/dt;vp=.6*vp+.4*dy*s/dt}tm=now}
  else if(pt.size==2){const o=[...pt].find(p=>p[0]!=e.pointerId)[1],d0=Math.hypot(a[0]-o[0],a[1]-o[1]),d1=Math.hypot(n[0]-o[0],n[1]-o[1]);if(d1>5&&d0>5)zoom(d0/d1);move(dx/2,dy/2);vy=vp=0}
  pt.set(e.pointerId,n);draw()};

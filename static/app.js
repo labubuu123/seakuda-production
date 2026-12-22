@@ -2376,6 +2376,29 @@ function fileInput() {
   document.body.appendChild(i);
   return i;
 }
+// On a phone: ask first, take a photo or choose one. Newer Android phones open only the gallery for a plain picture
+// field, without any way to use the camera. any = other files (PDF ...) may be chosen too
+function pickFiles(got, { any = false } = {}) {
+  const open = (cam, all) => {
+    const inp = fileInput(); inp.type = 'file';
+    if (!all) inp.accept = 'image/*';
+    if (cam) inp.setAttribute('capture', 'environment'); else inp.multiple = true;
+    inp.onchange = () => { const list = [...inp.files]; if (list.length) got(list); };
+    inp.click();
+  };
+  if (!navigator.maxTouchPoints || matchMedia('(pointer:fine)').matches) return open(false, any);
+  const w = document.createElement('div');
+  w.className = 'pick-sheet';
+  w.innerHTML = `<div role="dialog" aria-modal="true"><button class="btn pri" data-k="cam">${IC.cam}Take photo</button>
+    <button class="btn" data-k="lib">${IC.img || IC.clip}Choose from phone</button>
+    ${any ? `<button class="btn" data-k="file">${IC.file}Choose a file</button>` : ''}<button class="btn ghost" data-k="">Cancel</button></div>`;
+  w.onclick = e => {
+    const b = e.target.closest('button'); if (!b && e.target !== w) return;
+    e.stopPropagation(); w.remove();
+    if (b && b.dataset.k) open(b.dataset.k === 'cam', b.dataset.k === 'file');
+  };
+  document.body.appendChild(w);
+}
 // take (or choose) a picture: the PC compares it with the photos of every part and shows the closest ones
 function findPartByPhoto() { // the phone's own camera app takes the picture (works on every address)
   const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
@@ -3093,8 +3116,7 @@ function partForm(p, photo, pre, check) {
   if (picList) {
     if (photo) addPic(photo);
     $('#pfPicAdd', m).onclick = () => {
-      const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
-      inp.onchange = () => [...inp.files].forEach(addPic); inp.click();
+      pickFiles(list => list.forEach(addPic));
     };
   }
   if (!p) api('/api/bom').then(all => { S.bomAll = all; const sel = $('#pfUse', m); if (sel) sel.innerHTML = '<option value="">Not now</option>' + all.map(b => `<option value="${b.product}">${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join(''); }).catch(() => { });
@@ -3277,9 +3299,7 @@ const ACT = {
   attachFile: el => {
     if (!requireWorker()) return;
     const sid = +el.dataset.id, uid = S.unitId;
-    const inp = fileInput(); inp.type = 'file'; inp.multiple = true;
-    inp.onchange = () => {
-      const list = [...inp.files]; if (!list.length) return;
+    pickFiles(list => {
       const big = list.find(f => f.size > 50 * 1048576);
       if (big) return toast(`${big.name} is larger than 50 MB`, 'err');
       const fd = new FormData(); fd.append('worker', S.worker); list.forEach(f => fd.append('files', f, f.name));
@@ -3295,8 +3315,7 @@ const ACT = {
       };
       x.onerror = () => { el.disabled = false; el.innerHTML = label; toast('Upload failed - check the connection', 'err'); };
       x.send(fd);
-    };
-    inp.click();
+    }, { any: true });
   },
   delFile: async el => {
     if (!requireWorker()) return;
@@ -3358,14 +3377,12 @@ const ACT = {
   },
   setAttach: el => {
     if (!requireWorker()) return;
-    const sid = S.set.id, inp = fileInput(); inp.type = 'file'; inp.multiple = true;
-    inp.onchange = async () => {
-      const list = [...inp.files]; if (!list.length) return;
+    const sid = S.set.id;
+    pickFiles(async list => {
       try { await uploadFiles(`/api/sets/${sid}/files`, list, el); } catch (e) { return; }
       toast(list.length === 1 ? `${list[0].name} attached` : `${list.length} files attached`);
       if (S.set && S.set.id === sid) showSet(sid);
-    };
-    inp.click();
+    }, { any: true });
   },
   setDelFile: async el => {
     if (!requireWorker()) return;
@@ -3448,9 +3465,7 @@ const ACT = {
   },
   partPhotoAdd: el => {
     if (!requireWorker()) return;
-    const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
-    inp.onchange = async () => { if (!inp.files.length) return; try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [...inp.files], el); toast('Photo added'); partDetail(); partsChanged(); } catch (e) { } };
-    inp.click();
+    pickFiles(async list => { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, list, el); toast('Photo added'); partDetail(); partsChanged(); } catch (e) { } });
   },
   partPhotoEdit: el => photoBgEdit(+el.dataset.id),
   partPhotoOrig: async el => {

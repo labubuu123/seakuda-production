@@ -2020,3 +2020,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .dash-cols>*{min-width:0}
 @media (max-width:700px){.bt-cols>.card{overflow-x:auto}}
 .dr-set.dr-ph{background:#eef4ff;color:#27477f}.dr-set.dr-ph b{color:#1d3a70}
+/* take a photo or choose one (phone) */
+.pick-sheet{position:fixed;inset:0;z-index:400;background:#0f172a99;display:flex;align-items:flex-end;justify-content:center}
+.pick-sheet>div{background:#fff;width:100%;max-width:440px;border-radius:18px 18px 0 0;padding:18px 16px calc(14px + env(safe-area-inset-bottom));display:grid;gap:10px}
+.pick-sheet .btn{min-height:54px;font-size:16px;justify-content:center}

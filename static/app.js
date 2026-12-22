@@ -1003,6 +1003,7 @@ async function showProduct(code) {
       <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p>${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p>
         ${ps.parts ? `<a class="prod-parts ${ps.parts.can_build === 0 ? 'none' : ps.parts.can_build < 5 ? 'few' : ''}" href="#/inventory" data-act="goBom">${IC.box}Parts in store: enough for <b>${ps.parts.can_build ?? '?'}</b> more${ps.parts.can_build !== null && ps.parts.can_build < 5 && ps.parts.limited_by.length ? ` · short of ${ps.parts.limited_by.map(esc).join(', ')}` : ''}</a>` : ''}</div>
       <div class="sp"></div>
+      ${(S.meta.products.find(p => p.code === code) || {}).has_3d ? `<a class="btn" href="/3d/${code}">${IC.box}View in 3D</a>` : ''}
       <a class="btn" href="#/sequences/${code}">${IC.seq}Edit process</a>
       ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}</div>
     ${burnStep(ps) ? '<div class="card bi-card" id="biList"></div>' : ''}

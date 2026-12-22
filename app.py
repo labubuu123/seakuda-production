@@ -20,6 +20,7 @@ import threading
 import time
 
 from flask import Flask, Response, g, has_request_context, jsonify, redirect, request, send_file, send_from_directory, session
+from markupsafe import escape
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import excel_export
@@ -1449,7 +1450,7 @@ def line_pc_image(rid):
 def meta():
     c = db()
     return jsonify({
-        "products": rows(c.execute("SELECT * FROM products ORDER BY sort")),
+        "products": [{**p, "has_3d": bool(model3d_path(p["code"]))} for p in rows(c.execute("SELECT * FROM products ORDER BY sort"))],
         "workers": rows(c.execute("SELECT * FROM workers ORDER BY active DESC, name")),
         "excel": excel.status,
         "excel_path": EXCEL_PATH,
@@ -1484,6 +1485,40 @@ def edit_worker(wid):
     c.execute("UPDATE workers SET active=? WHERE id=?", (1 if d.get("active") else 0, wid))
     changed()
     return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------- 3D view of a product
+# The model files live with the production data (data/models/<PRODUCT>.bin.gz), never on GitHub, and need a login like
+# everything else. A product without a file simply has no "View in 3D" button.
+def model3d_path(code):
+    p = os.path.join(DATA, "models", f"{code}.bin.gz")
+    return p if re.fullmatch(r"[A-Za-z0-9_-]+", code) and os.path.exists(p) else None
+
+
+@app.get("/3d/<code>")
+def view_3d(code):
+    p, r = model3d_path(code), db().execute("SELECT name FROM products WHERE code=?", (code,)).fetchone()
+    if not p or not r:
+        return redirect("/")
+    with open(os.path.join(app.static_folder, "viewer3d.html"), encoding="utf-8") as f:
+        html = f.read()
+    v = int(os.path.getmtime(os.path.join(app.static_folder, "i18n.js")))
+    html = (html.replace("__NAME__", str(escape(r["name"]))).replace("__CODE__", code)
+            .replace("__V__", str(int(os.path.getmtime(p)))).replace('/static/i18n.js"', f'/static/i18n.js?v={v}"'))
+    resp = app.response_class(html, mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/api/model3d/<code>")
+def model_3d(code):
+    p = model3d_path(code)
+    if not p:
+        return jsonify({"error": "No 3D model for this product."}), 404
+    resp = send_file(p, mimetype="application/octet-stream", conditional=False)
+    resp.headers["Content-Encoding"] = "gzip"  # stored compressed
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"  # ?v= changes with the file
+    return resp
 
 
 # ---------------------------------------------------------------- routes: summary

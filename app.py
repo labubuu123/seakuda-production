@@ -10,6 +10,7 @@ Data lives in ./data :
 """
 import datetime as dt
 import json
+import math
 import re
 import csv
 import os
@@ -176,6 +177,10 @@ CREATE TABLE IF NOT EXISTS attachments(
   name TEXT NOT NULL, stored TEXT NOT NULL, size INTEGER, mime TEXT,
   uploaded_by TEXT, uploaded_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_att_unit ON attachments(unit_id, step_id);
+CREATE TABLE IF NOT EXISTS unit_photos(
+  id INTEGER PRIMARY KEY, unit_id INTEGER NOT NULL, side TEXT NOT NULL, stored TEXT NOT NULL, w INTEGER, h INTEGER,
+  f REAL, pose TEXT, how TEXT DEFAULT '', ok INTEGER DEFAULT 0, uploaded_by TEXT, uploaded_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_unit_photos ON unit_photos(unit_id, side);
 CREATE INDEX IF NOT EXISTS ix_units_product ON units(product, status);
 CREATE INDEX IF NOT EXISTS ix_log_ts ON log(ts);
 CREATE TABLE IF NOT EXISTS batches(
@@ -732,6 +737,7 @@ def service_worker():
 LOCK_PATHS = [  # (path pattern, SQL that finds the batch of the thing being changed)
     (re.compile(r"^/api/units/(\d+)(/|$)"), "SELECT batch_id FROM units WHERE id=?"),
     (re.compile(r"^/api/files/(\d+)$"), "SELECT u.batch_id FROM attachments a JOIN units u ON u.id=a.unit_id WHERE a.id=?"),
+    (re.compile(r"^/api/unitphotos/(\d+)(/|$)"), "SELECT u.batch_id FROM unit_photos p JOIN units u ON u.id=p.unit_id WHERE p.id=?"),
     (re.compile(r"^/api/sets/(\d+)(/|$)"), "SELECT batch_id FROM ship_sets WHERE id=?"),
     (re.compile(r"^/api/setfiles/(\d+)$"), "SELECT ss.batch_id FROM set_files f JOIN ship_sets ss ON ss.id=f.set_id WHERE f.id=?"),
 ]
@@ -1450,7 +1456,7 @@ def line_pc_image(rid):
 def meta():
     c = db()
     return jsonify({
-        "products": [{**p, "has_3d": bool(model3d_path(p["code"]))} for p in rows(c.execute("SELECT * FROM products ORDER BY sort"))],
+        "products": rows(c.execute("SELECT * FROM products ORDER BY sort")),
         "workers": rows(c.execute("SELECT * FROM workers ORDER BY active DESC, name")),
         "excel": excel.status,
         "excel_path": EXCEL_PATH,
@@ -1489,32 +1495,17 @@ def edit_worker(wid):
 
 # ---------------------------------------------------------------- 3D view of a product
 # The model files live with the production data (data/models/<PRODUCT>.bin.gz), never on GitHub, and need a login like
-# everything else. A product without a file simply has no "View in 3D" button.
+# everything else. Only the shape for the outside photos of a unit (photo3d.py); a product without a file has no outside photos.
 def model3d_path(code):
     p = os.path.join(DATA, "models", f"{code}.bin.gz")
     return p if re.fullmatch(r"[A-Za-z0-9_-]+", code) and os.path.exists(p) else None
-
-
-@app.get("/3d/<code>")
-def view_3d(code):
-    p, r = model3d_path(code), db().execute("SELECT name FROM products WHERE code=?", (code,)).fetchone()
-    if not p or not r:
-        return redirect("/")
-    with open(os.path.join(app.static_folder, "viewer3d.html"), encoding="utf-8") as f:
-        html = f.read()
-    v = int(os.path.getmtime(os.path.join(app.static_folder, "i18n.js")))
-    html = (html.replace("__NAME__", str(escape(r["name"]))).replace("__CODE__", code)
-            .replace("__V__", str(int(os.path.getmtime(p)))).replace('/static/i18n.js"', f'/static/i18n.js?v={v}"'))
-    resp = app.response_class(html, mimetype="text/html")
-    resp.headers["Cache-Control"] = "no-cache"
-    return resp
 
 
 @app.get("/api/model3d/<code>")
 def model_3d(code):
     p = model3d_path(code)
     if not p:
-        return jsonify({"error": "No 3D model for this product."}), 404
+        return jsonify({"error": "No 3D shape for this product."}), 404
     resp = send_file(p, mimetype="application/octet-stream", conditional=False)
     resp.headers["Content-Encoding"] = "gzip"  # stored compressed
     resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"  # ?v= changes with the file
@@ -1764,6 +1755,7 @@ def unit_payload(c, u):
         "batch": batch_brief(c, u["batch_id"]),
         "burnin": dict(r) if (r := c.execute("SELECT added_by, added_at FROM burnin WHERE unit_id=?", (u["id"],)).fetchone()) else None,
         "steps": checklist(c, u),
+        "photos": photo_count(c, u),
         "history": rows(c.execute("SELECT * FROM log WHERE serial=? ORDER BY id DESC LIMIT 200", (u["serial"],))),
     })
 
@@ -2571,6 +2563,200 @@ def delete_file(fid):
     log(c, w, "File removed", f"{step['name'] if step else ''}: {f['name']}", u["product"], u["serial"])
     changed()
     return jsonify(unit_payload(c, u))
+
+
+# ---------------------------------------------------------------- outside photos of a unit, shown on its 3D shape
+# One photo per side. The PC works out from where it was taken (photo3d.py); the worker checks it, then it counts (ok=1).
+# pose = null: the product was not found in the photo; the worker takes a new one, or keeps it as a plain photo.
+def photo_sides(product):
+    if not model3d_path(product):
+        return []
+    from photo3d import SIDES
+    return SIDES.get(product, [])
+
+
+def photo_count(c, u):
+    sides = photo_sides(u["product"])
+    if not sides:
+        return None
+    n = c.execute("SELECT COUNT(DISTINCT side) FROM unit_photos WHERE unit_id=? AND ok=1", (u["id"],)).fetchone()[0]
+    return {"n": n, "of": len(sides)}
+
+
+def photo_unit(c, uid):
+    u = get_unit(c, uid)
+    if u["state"] in ("scrapped", "shipped"):
+        raise ApiError(f"This unit is {u['state']} - its records are locked.")
+    return u
+
+
+def photo_row(c, fid):
+    p = c.execute("SELECT * FROM unit_photos WHERE id=?", (fid,)).fetchone()
+    if not p:
+        raise ApiError("Photo not found.", 404)
+    return p
+
+
+def photo_drop(c, p):
+    c.execute("DELETE FROM unit_photos WHERE id=?", (p["id"],))
+    for name in (p["stored"], "thumb_" + p["stored"]):
+        try:
+            os.remove(os.path.join(FILES, str(p["unit_id"]), name))
+        except OSError:
+            pass
+
+
+def photo_payload(c, uid):
+    u = get_unit(c, uid)
+    b = batch_brief(c, u["batch_id"])
+    path = model3d_path(u["product"])
+    ph = rows(c.execute("SELECT id, side, w, h, f, pose, how, ok, uploaded_by, uploaded_at FROM unit_photos WHERE unit_id=? ORDER BY id", (uid,)))
+    for p in ph:
+        p["pose"] = json.loads(p["pose"])
+    return {"unit": {k: u[k] for k in ("id", "serial", "product")},
+            "locked": u["state"] in ("scrapped", "shipped") or bool(b and b["status"] == "Closed"),
+            "sides": photo_sides(u["product"]), "photos": ph,
+            "shape": f"/api/model3d/{u['product']}?v={int(os.path.getmtime(path))}" if path else None}
+
+
+def photo_mask(im):
+    """The product cut out of the photo (AI model), as a grey picture; None when it is not installed."""
+    global _cut_session
+    try:
+        import cv2
+        import numpy as np
+        from PIL import Image
+        from rembg import remove, new_session
+        h, w = im.shape[:2]
+        k = min(1, 1024 / max(h, w))
+        small = cv2.cvtColor(cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+        with _cut_lock:
+            if _cut_session is None:
+                _cut_session = new_session("isnet-general-use")
+            return cv2.resize(np.asarray(remove(Image.fromarray(small), session=_cut_session, only_mask=True, post_process_mask=True)), (w, h))
+    except Exception:
+        return None
+
+
+@app.get("/unit3d/<int:uid>")
+def unit_3d(uid):
+    if not photo_sides(get_unit(db(), uid)["product"]):
+        return redirect("/")
+    with open(os.path.join(app.static_folder, "unit3d.html"), encoding="utf-8") as f:
+        html = f.read()
+    v = int(os.path.getmtime(os.path.join(app.static_folder, "i18n.js")))
+    resp = app.response_class(html.replace("__UID__", str(uid)).replace('/static/i18n.js"', f'/static/i18n.js?v={v}"'), mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/api/units/<int:uid>/photos")
+def unit_photos(uid):
+    return jsonify(photo_payload(db(), uid))
+
+
+@app.post("/api/units/<int:uid>/photos")
+def add_unit_photo(uid):
+    import cv2
+    import numpy as np
+    import photo3d
+    from PIL import Image, ImageOps
+    w = (request.form.get("worker") or "").strip()
+    if not w:
+        raise ApiError("Please select your name (top right) before saving.")
+    c = db()
+    u = photo_unit(c, uid)
+    side, got = request.form.get("side"), request.files.get("photo")
+    if side not in photo_sides(u["product"]) or not got:
+        raise ApiError("No photo received.")
+    try:
+        raw = Image.open(got.stream)
+        f35 = request.form.get("f35", type=float) or 0
+        im = ImageOps.exif_transpose(raw).convert("RGB")
+    except Exception:
+        raise ApiError("This file is not a photo.")
+    im.thumbnail((2048, 2048))
+    if min(im.size) < 300:
+        raise ApiError("This photo is too small. Please take a new one.")
+    f35 = f35 if 10 <= f35 <= 200 else 26  # the main camera of a phone
+    f = f35 / 43.27 * math.hypot(*im.size)
+    bgr = cv2.cvtColor(np.asarray(im), cv2.COLOR_RGB2BGR)
+    # photos of other units of this product, already checked by a worker, show the PC what this side looks like
+    known = []
+    for p in c.execute("""SELECT p.* FROM unit_photos p JOIN units u ON u.id=p.unit_id WHERE u.product=? AND p.side=? AND p.ok=1 AND p.pose<>'null'
+                          ORDER BY p.id DESC LIMIT 6""", (u["product"], side)).fetchall():
+        a = cv2.imdecode(np.fromfile(os.path.join(FILES, str(p["unit_id"]), p["stored"]), np.uint8), 1) if os.path.isfile(
+            os.path.join(FILES, str(p["unit_id"]), p["stored"])) else None
+        if a is not None:
+            known.append((a, json.loads(p["pose"])))
+    c.commit()  # nothing stays open in the database while the photo is worked on
+    path = model3d_path(u["product"])
+    with photo3d.LOCK:
+        pose, how, sure = photo3d.place(path, u["product"], side, bgr, f, known, photo_mask)
+    if not sure:
+        pose = None  # never lay a photo on the shape in a doubtful place
+    other = None  # the label in the photo belongs to a different unit?
+    try:
+        import zxingcpp
+        texts = {t.strip() for r in zxingcpp.read_barcodes(np.asarray(im)) for t in re.split(r"[\s,;]+", r.text) if t.strip()}
+        found = [r["serial"] for t in texts if (r := c.execute("SELECT serial FROM units WHERE serial=?", (t,)).fetchone())]
+        if found and u["serial"] not in found:
+            other = found[0]
+    except Exception:
+        pass
+    folder = os.path.join(FILES, str(uid))
+    os.makedirs(folder, exist_ok=True)
+    stored = os.urandom(12).hex() + ".jpg"
+    im.save(os.path.join(folder, stored), "JPEG", quality=88)
+    for p in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0", (uid, side)).fetchall():
+        photo_drop(c, p)  # an earlier try that was never saved
+    fid = c.execute("""INSERT INTO unit_photos(unit_id, side, stored, w, h, f, pose, how, ok, uploaded_by, uploaded_at)
+                       VALUES (?,?,?,?,?,?,?,?,0,?,?)""", (uid, side, stored, *im.size, f, json.dumps(pose), how, w, now())).lastrowid
+    c.commit()
+    return jsonify({**photo_payload(c, uid), "new": fid, "sure": sure, "other": other})
+
+
+@app.patch("/api/unitphotos/<int:fid>")
+def save_unit_photo(fid):
+    w = need_worker(body())
+    c = db()
+    p = photo_row(c, fid)
+    u = photo_unit(c, p["unit_id"])
+    for q in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND id<>?", (u["id"], p["side"], fid)).fetchall():
+        photo_drop(c, q)
+    c.execute("UPDATE unit_photos SET ok=1 WHERE id=?", (fid,))
+    log(c, w, "Outside photo saved", p["side"].capitalize(), u["product"], u["serial"])
+    changed()
+    return jsonify(photo_payload(c, u["id"]))
+
+
+@app.delete("/api/unitphotos/<int:fid>")
+def delete_unit_photo(fid):
+    w = need_worker(body())
+    c = db()
+    p = photo_row(c, fid)
+    u = photo_unit(c, p["unit_id"])
+    photo_drop(c, p)
+    if p["ok"]:
+        log(c, w, "Outside photo removed", p["side"].capitalize(), u["product"], u["serial"])
+    changed()
+    return jsonify(photo_payload(c, u["id"]))
+
+
+@app.get("/api/unitphotos/<int:fid>")
+def get_unit_photo(fid):
+    p = photo_row(db(), fid)
+    folder, name = os.path.join(FILES, str(p["unit_id"])), p["stored"]
+    if request.args.get("thumb"):
+        name = "thumb_" + name
+        if not os.path.exists(os.path.join(folder, name)):
+            from PIL import Image
+            with Image.open(os.path.join(folder, p["stored"])) as im:
+                im.thumbnail((240, 240))
+                im.save(os.path.join(folder, name), "JPEG", quality=80)
+    r = send_from_directory(folder, name, mimetype="image/jpeg")
+    r.headers["Cache-Control"] = "private, max-age=31536000, immutable"  # a photo never changes: a new one gets a new number
+    return r
 
 
 # ---------------------------------------------------------------- shipping sets

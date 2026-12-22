@@ -2019,3 +2019,4 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 @media (max-width:700px){.slot-ser .ser{font-size:15px}}
 .dash-cols>*{min-width:0}
 @media (max-width:700px){.bt-cols>.card{overflow-x:auto}}
+.dr-set.dr-ph{background:#eef4ff;color:#27477f}.dr-set.dr-ph b{color:#1d3a70}

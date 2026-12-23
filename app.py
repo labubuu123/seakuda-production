@@ -3527,6 +3527,30 @@ def part_payload(c, pid):
             "used_in": used, "code": part_code(p)}
 
 
+@app.get("/api/partmoves")
+def part_moves_list():
+    """Everything taken in and out of the store, newest first (the In / Out list of the inventory)."""
+    c = db()
+    a = request.args
+    where, args = ["1=1"], []
+    if a.get("dir") in ("in", "out"):
+        where.append("m.delta>0" if a["dir"] == "in" else "m.delta<0")
+    if a.get("worker"):
+        where.append("m.worker=?"); args.append(a["worker"])
+    if a.get("date"):
+        where.append("m.at LIKE ?"); args.append(a["date"] + "%")
+    if (a.get("q") or "").strip():
+        where.append("(p.name LIKE ? OR p.part_no LIKE ? OR m.reason LIKE ? OR m.worker LIKE ?)"); args += [f"%{a['q'].strip()}%"] * 4
+    n = min(max(a.get("limit", 50, type=int), 1), 5000)
+    got = c.execute(f"""SELECT m.id, m.part_id, m.delta, m.qty_after, m.reason, m.worker, m.at, p.name, p.part_no, p.unit, p.active,
+                        (SELECT MIN(f.id) FROM part_photos f WHERE f.part_id=p.id AND f.ref=0) AS photo
+                        FROM part_moves m JOIN parts p ON p.id=m.part_id WHERE {' AND '.join(where)} ORDER BY m.id DESC LIMIT ?""", args + [n + 1]).fetchall()
+    moves = [{**dict(r), "delta": num_out(r["delta"]), "qty_after": num_out(r["qty_after"]), "no_name": not r["name"],
+              "name": r["name"] or r["part_no"] or f"SKP-{r['part_id']}"} for r in got[:n]]
+    return jsonify({"moves": moves, "more": len(got) > n,
+                    "workers": [r[0] for r in c.execute("SELECT DISTINCT worker FROM part_moves WHERE worker<>'' ORDER BY worker COLLATE NOCASE")]})
+
+
 @app.get("/api/parts/check")
 def check_part():
     """Before saving a part: is the name taken (not allowed), or the part number shared (the worker is asked)?"""

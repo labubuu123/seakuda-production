@@ -2335,8 +2335,8 @@ async function showInventory() {
   view().innerHTML = `
     <div class="page-h inv-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
       <div class="sp"></div><a class="btn inv-card" href="/measure-card" target="_blank" rel="noopener" title="Print the measuring card (once), to measure screws and small parts">${IC.ruler}<span>Measuring card</span></a><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a>${S.invView === 'bom' ? `<button class="btn pri lg inv-add" data-act="bomNew">${IC.plus}New product</button><button class="btn pri inv-addm" data-act="bomNew">${IC.plus}New product</button>` : `<button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn pri inv-addm" data-act="partAddAsk">${IC.plus}Add part</button>`}<button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
-    <div class="ss-tabs inv-tabs"><button class="${S.invView !== 'bom' ? 'on' : ''}" data-act="invView" data-v="parts">Parts</button><button class="${S.invView === 'bom' ? 'on' : ''}" data-act="invView" data-v="bom">Parts per product</button></div>
-    ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar ${S.invFiltOpen ? 'f-open' : ''}">
+    <div class="ss-tabs inv-tabs">${[['parts', 'Parts'], ['bom', 'Parts per product'], ['moves', 'In / Out']].map(([v, n]) => `<button class="${(S.invView || 'parts') === v ? 'on' : ''}" data-act="invView" data-v="${v}">${n}</button>`).join('')}</div>
+    ${S.invView === 'moves' ? '<div id="mvView"></div>' : S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar ${S.invFiltOpen ? 'f-open' : ''}">
       <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="${matchMedia('(max-width:700px)').matches ? 'Search parts' : 'Search name, part no., location…'}" value="${esc(f.q)}" autocomplete="off"></div>
         <button class="btn inv-find1" data-act="invFindAsk" aria-label="Find a part with the camera" title="Find a part with the camera"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9v6M12 9v6M16 9v6"/></svg></button>
         <button class="btn inv-filt ${S.invFiltOpen ? 'on' : ''}" id="invFilt" aria-label="Filter and sort" title="Filter and sort"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span class="inv-fn" id="invFn"></span></button>
@@ -2355,6 +2355,7 @@ async function showInventory() {
     <div id="invList"><div class="empty">Loading…</div></div>
     <div class="inv-foot"><button class="btn sm" data-act="labelsList">${IC.file}Print QR labels for this list</button></div>`}`;
   if (S.invView === 'bom') return loadBom();
+  if (S.invView === 'moves') return showMoves();
   $('#invSort').value = f.sort;
   let tm; $('#invQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); loadParts(); }, 250); };
   // phone: filters fold away behind one button (the list matters most); the button shows how many are set
@@ -2367,6 +2368,44 @@ async function showInventory() {
   $('#invSort').onchange = e => { f.sort = e.target.value; loadParts(); };
   $('#invLow').onclick = () => { f.low = f.low ? '' : '1'; $('#invLow').classList.toggle('on', !!f.low); loadParts(); };
   await loadParts();
+}
+const dayName = d => d === today() ? 'Today' : (() => { const y = new Date(); y.setDate(y.getDate() - 1); return d === `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`; })() ? 'Yesterday'
+      : new Date(d + 'T00:00').toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+// In / Out: everything taken out of the store and put into it, newest first
+const MV_PAGE = 50;
+function showMoves() {
+  const f = S.mv = S.mv || { q: '', dir: '', worker: '', date: '' };
+  $('#mvView').innerHTML = `<div class="card mv-bar"><div class="toolbar ${f.worker || f.date ? 'f-open' : ''}">
+      <div class="search">${IC.search}<input class="inp" id="mvQ" type="search" enterkeyhint="search" aria-label="Search the history" placeholder="Part, worker, used for…" value="${esc(f.q)}" autocomplete="off"></div>
+      <button class="btn ph-filt" type="button" data-act="phFilt" aria-label="Filter"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button>
+      <label class="lg-f"><span>Worker</span><select class="inp" id="mvW"><option value="">All workers</option></select></label>
+      <label class="lg-f"><span>Date</span><input class="inp" id="mvD" type="date" value="${f.date}"></label></div>
+      <div class="mv-dir" role="group">${[['', 'All'], ['out', 'Taken out'], ['in', 'Added']].map(([v, n]) => `<button type="button" class="chip ${f.dir === v ? 'on' : ''}" data-v="${v}" aria-pressed="${f.dir === v}">${n}</button>`).join('')}<span class="grow"></span><button type="button" class="btn sm ghost" id="mvClear" hidden>Clear filters</button></div></div>
+    <div id="mvList"><div class="empty">Loading…</div></div>`;
+  const go = () => { S.mvN = MV_PAGE; loadMoves(); };
+  let tm; $('#mvQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); go(); }, 250); };
+  $('#mvW').onchange = e => { f.worker = e.target.value; go(); };
+  $('#mvD').onchange = e => { f.date = e.target.value; go(); };
+  $('#mvView').querySelectorAll('.mv-dir .chip').forEach(b => b.onclick = () => { f.dir = b.dataset.v; $('#mvView').querySelectorAll('.mv-dir .chip').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); go(); });
+  $('#mvClear').onclick = () => { S.mv = null; showMoves(); };
+  S.mvN = MV_PAGE; return loadMoves();
+}
+async function loadMoves() {
+  const f = S.mv, my = S.mvSeq = (S.mvSeq || 0) + 1, d = await api('/api/partmoves?' + new URLSearchParams({ ...f, limit: S.mvN }));
+  if (my !== S.mvSeq || !$('#mvList')) return; // a newer search is on its way, or the page was left
+  $('#mvW').innerHTML = '<option value="">All workers</option>' + [...new Set([...d.workers, ...(f.worker ? [f.worker] : [])])].map(w => `<option ${w === f.worker ? 'selected' : ''}>${esc(w)}</option>`).join('');
+  const filtered = f.q || f.dir || f.worker || f.date; $('#mvClear').hidden = !filtered;
+  let day = '';
+  $('#mvList').innerHTML = d.moves.length ? d.moves.map(v => {
+    const dd = v.at.slice(0, 10), head = dd === day ? '' : `${day ? '</div>' : ''}<div class="lg-day">${esc(dayName(dd))}</div><div class="card mv-day">`; day = dd;
+    return `${head}<div class="mv-r" ${v.active ? `data-act="partOpen" data-id="${v.part_id}" tabindex="0"` : ''}>
+      <div class="inv-ph">${v.photo ? `<img src="/api/partphotos/${v.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</div>
+      <div class="grow"><b class="mv-n">${esc(v.name)}</b>${v.part_no && !v.no_name ? `<span class="mono mv-pn">${esc(v.part_no)}</span>` : ''}${v.reason ? `<span class="mv-why">${esc(v.reason)}</span>` : ''}
+        <small><span>${esc(v.worker || '')}</span> · ${esc(v.at.slice(11, 16))}</small></div>
+      <div class="mv-q"><b class="${v.delta < 0 ? 'out' : 'in'}">${v.delta > 0 ? '+' : '−'}${fmtQ(Math.abs(v.delta))}</b><small><span>Stock</span> ${fmtQ(v.qty_after)}</small></div></div>`;
+  }).join('') + `</div>${d.more ? '<div class="lg-more"><button class="btn" id="mvMore">Show more</button></div>' : ''}`
+    : `<div class="card empty"><b>${filtered ? 'Nothing matches' : 'Nothing taken in or out yet'}</b></div>`;
+  if ($('#mvMore')) $('#mvMore').onclick = e => { e.target.disabled = true; S.mvN += MV_PAGE; loadMoves().catch(() => { S.mvN -= MV_PAGE; e.target.disabled = false; }); };
 }
 async function loadParts() {
   const my = S.invSeq = (S.invSeq || 0) + 1, f = S.inv;
@@ -3099,7 +3138,7 @@ function partMove(kind) {
   });
   m.querySelectorAll('input').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') $('#pmSave', m).click(); });
 }
-const partsChanged = () => { if ($('#invList')) loadParts(); };
+const partsChanged = () => { if ($('#invList')) loadParts(); else if ($('#mvList')) loadMoves(); };
 // add / edit a part
 function partForm(p, photo, pre, check) {
   if (!requireWorker()) return;
@@ -3335,8 +3374,6 @@ async function showLog() {
     const my = S.logSeq = (S.logSeq || 0) + 1, got = await api('/api/log?' + new URLSearchParams({ ...q, limit: n + 1 })), rowsL = got.slice(0, n);
     if (my !== S.logSeq || !$('#logTable')) return; // a newer search is on its way, or the page was left
     let day = '';
-    const dayName = d => d === today() ? 'Today' : (() => { const y = new Date(); y.setDate(y.getDate() - 1); return d === `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`; })() ? 'Yesterday'
-      : new Date(d + 'T00:00').toLocaleDateString(LOCALE, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
     const cards = rowsL.map(l => {
       const d = (l.ts || '').slice(0, 10), head = d !== day ? `<div class="lg-day">${esc(dayName(d))}</div>` : '';
       day = d;

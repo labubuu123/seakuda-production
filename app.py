@@ -3820,8 +3820,9 @@ def labels_page():
     copies = max(1, min(int(request.args.get("copies") or 1) if (request.args.get("copies") or "1").isdigit() else 1, 50))
     parts = [p for i in ids for p in [c.execute("SELECT * FROM parts WHERE id=? AND active=1", (i,)).fetchone()] if p]
     from html import escape as h
-    cells = "".join(f"""<div class="lb"><div class="qr">{qr_svg(part_code(p))}</div><div class="tx"><b>{h(p['name'])}</b>
-        <span class="pn">{h(part_code(p))}</span>{f'<span>{h(p["location"])}</span>' if p['location'] else ''}</div></div>"""
+    cells = "".join(f"""<div class="lb al"><div class="qr">{qr_svg(part_code(p))}</div><div class="tx"><b>{h(p['name'])}</b>
+        <span class="pn">{h(part_code(p))}</span>{f'<span>{h(p["location"])}</span>' if p['location'] else ''}</div>
+        <div class="do"><b>&#9888; SCAN &amp; TAKE OUT THE QUANTITY</b><span>Scan in Seakuda, tap Take out, enter how many</span></div></div>"""
                     for p in parts for _ in range(copies))
     for code in [x for x in (request.args.get("prods") or "").split(",") if x][:100]:  # product numbers
         pr = c.execute("SELECT name, item_no FROM products WHERE code=?", (code,)).fetchone() or \
@@ -3846,6 +3847,10 @@ body{{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;color:#111}}
 .pn{{font-family:Consolas,monospace;font-weight:600}}
 .small .sheet{{grid-template-columns:repeat(3,1fr)}} .small .lb{{height:25mm}} .small .qr{{width:20mm;height:20mm;flex:none}} .small .tx{{font-size:8.5pt}}
 .large .sheet{{grid-template-columns:repeat(2,1fr)}} .large .lb{{height:42mm}} .large .qr{{width:36mm;height:36mm;flex:none}} .large .tx{{font-size:12pt}}
+.al{{flex-wrap:wrap;align-content:center;row-gap:1.5mm}} .al .tx{{flex:1 1 0}}
+.do{{flex:0 0 100%;box-sizing:border-box;border:.5mm solid #111;border-radius:1.2mm;text-align:center;line-height:1.2;padding:.7mm 1mm;white-space:nowrap;overflow:hidden}}
+.do b,.do span{{display:block}} .small .do b{{font-size:7.6pt}} .small .do span{{display:none}} .large .do b{{font-size:11.5pt}} .large .do span{{font-size:9pt}}
+.small .al{{height:31mm}} .large .al{{height:55mm}}
 @media print{{.bar{{display:none}} .sheet{{padding:0}} @page{{margin:8mm}}}}
 @media screen and (max-width:700px){{.sheet{{grid-template-columns:1fr!important;padding:12px}} .bar span{{font-size:13px}}}}
 </style></head><body class="small">

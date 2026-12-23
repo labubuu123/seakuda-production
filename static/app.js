@@ -1631,7 +1631,7 @@ async function scan(serial) {
   if (d && d.bom) { // a product number: that product's parts list
     $('#drawerWrap').classList.remove('open'); S.unitId = null; S.invView = 'bom';
     if (location.hash !== '#/inventory') location.hash = '#/inventory'; else showInventory();
-    toast(`${d.name} - parts list`); setTimeout(() => bomEdit(d.bom), 600); return;
+    toast(`${d.name} - parts list`); setTimeout(() => bomOpen(d.bom), 600); return;
   }
   if (d && d.part_id) { // the part number of something in the store
     $('#drawerWrap').classList.remove('open'); S.unitId = null;
@@ -2327,7 +2327,7 @@ async function showInventory() {
   const f = S.inv;
   view().innerHTML = `
     <div class="page-h inv-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
-      <div class="sp"></div><a class="btn inv-card" href="/measure-card" target="_blank" rel="noopener" title="Print the measuring card (once), to measure screws and small parts">${IC.ruler}<span>Measuring card</span></a><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn pri inv-addm" data-act="partAddAsk">${IC.plus}Add part</button><button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
+      <div class="sp"></div><a class="btn inv-card" href="/measure-card" target="_blank" rel="noopener" title="Print the measuring card (once), to measure screws and small parts">${IC.ruler}<span>Measuring card</span></a><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a>${S.invView === 'bom' ? `<button class="btn pri lg inv-add" data-act="bomNew">${IC.plus}New product</button><button class="btn pri inv-addm" data-act="bomNew">${IC.plus}New product</button>` : `<button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn pri inv-addm" data-act="partAddAsk">${IC.plus}Add part</button>`}<button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
     <div class="ss-tabs inv-tabs"><button class="${S.invView !== 'bom' ? 'on' : ''}" data-act="invView" data-v="parts">Parts</button><button class="${S.invView === 'bom' ? 'on' : ''}" data-act="invView" data-v="bom">Parts per product</button></div>
     ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar ${S.invFiltOpen ? 'f-open' : ''}">
       <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="${matchMedia('(max-width:700px)').matches ? 'Search parts' : 'Search name, part no., location…'}" value="${esc(f.q)}" autocomplete="off"></div>
@@ -2584,22 +2584,27 @@ async function loadBom() {
   const all = await api('/api/bom');
   const el = $('#bomView'); if (!el) return;
   S.bomAll = all;
-  el.innerHTML = `<div class="bom-top"><p class="small muted bom-intro"><span class="bom-short">Which parts one unit uses, and how many more units the stock is enough for.</span><span class="bom-long">Write which parts one unit uses. The store then shows how many more units its stock is enough for. For Battery, UPS, LCD, Cradle and BUB the parts can also leave the stock by themselves when a chosen process step is ticked. Add your own products or kits (a new model, a repair kit…) with <b>New product or kit</b>.</span></p>
-      <button class="btn pri" data-act="bomNew">${IC.plus}New product or kit</button></div>
-    <div class="bom-grid">${all.map(b => {
-      const pc = prod(b.product);
-      return `<div class="card bom-card"><div class="card-b">
-        <div class="bom-h">${b.own ? `<div class="prod-ic sm bom-own">${IC.box}</div>` : `<div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div>`}<span class="grow"><b>${esc(b.name)}</b><small class="bom-no">${b.item_no ? `No. <span class="mono">${esc(b.item_no)}</span>` : 'No product number yet'}</small></span>
-          ${b.item_no ? `<a class="btn sm ghost" href="/labels?prods=${encodeURIComponent(b.product)}" target="_blank" rel="noopener" title="Print a QR label with the product number">${IC.file}</a>` : ''}<button class="btn sm" data-act="bomEdit" data-p="${b.product}">${IC.edit}Edit</button></div>
-        ${b.lines.length ? `<div class="bom-can ${b.can_build === 0 ? 'none' : b.can_build < 5 ? 'few' : ''}"><b>${b.can_build ?? '–'}</b><span>more ${esc(b.name)} can be built with the parts in store${b.limited_by.length ? `<small>Fewest: ${b.limited_by.map(esc).join(', ')}</small>` : ''}</span></div>
-          <div class="bom-lines">${b.lines.map(l => `<div class="bom-l" data-act="partOpen" data-id="${l.id}"><span class="inv-ph">${l.photo ? `<img src="/api/partphotos/${l.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</span>
-            <span class="grow"><b>${esc(l.name)}</b><small>${l.part_no ? `<span class="mono">${esc(l.part_no)}</span> · ` : ''}${fmtQ(l.per_unit)} ${esc(l.unit || '')} per unit</small></span>
-            <span class="bom-st ${l.enough_for === 0 ? 'none' : l.low ? 'few' : ''}"><b>${fmtQ(l.qty)}</b><small>in stock · for ${l.enough_for ?? '–'}</small></span></div>`).join('')}</div>
-          <div class="bom-foot"><span class="small muted bom-auto">${b.step ? `${IC.check} Taken out of stock when <b>${esc(b.step.name)}</b> is ticked` : b.own ? 'Take parts out with the button' : 'Parts are only counted, not taken out by themselves'}</span>
-            <button class="btn sm" data-act="bomUse" data-p="${b.product}">− Take out parts for…</button></div>`
-        : '<div class="bom-empty small muted">No parts listed yet - tap Edit to add them.</div>'}
-      </div></div>`;
-    }).join('')}</div>`;
+  // a simple list: tap a product to see its parts
+  el.innerHTML = `<p class="small muted bl-tip">How many can be built with the parts in store. Tap a product to see its parts.</p>
+    <div class="bl">${all.map(b => `<button class="bl-r" data-act="bomOpen" data-p="${b.product}">${bomIcon(b)}
+      <span class="grow"><b>${esc(b.name)}</b><small>${b.lines.length ? `<span>${b.lines.length}</span> <span>${b.lines.length === 1 ? 'part' : 'parts'}</span>` : 'No parts yet'}</small></span>
+      ${b.lines.length ? `<span class="bl-n ${bomTone(b)}"><b>${fmtQ(b.can_build ?? 0)}</b><small>can build</small></span>` : ''}<i class="bl-c">›</i></button>`).join('')}</div>`;
+}
+const bomIcon = b => b.own ? `<span class="prod-ic sm bom-own">${IC.box}</span>` : `<span class="prod-ic sm" style="background:${prod(b.product).color}">${prod(b.product).icon}</span>`;
+const bomTone = b => !b.can_build ? 'none' : b.can_build < 5 ? 'few' : '';
+// one product: its parts, and what can be done with them
+async function bomOpen(code) {
+  const b = await api('/api/bom?product=' + code), short = b.lines.length > 1 ? b.limited_by : [];
+  modal({
+    title: esc(b.name), sub: b.item_no ? `No. <span class="mono">${esc(b.item_no)}</span>` : '',
+    body: b.lines.length ? `<div class="bom-can ${bomTone(b)}"><b>${fmtQ(b.can_build ?? 0)}</b><span>can be built with the parts in store${short.length ? `<small>Fewest: ${short.map(esc).join(', ')}</small>` : ''}</span></div>
+      <div class="bom-lines">${b.lines.map(l => `<div class="bom-l" data-act="partOpen" data-id="${l.id}"><span class="inv-ph">${l.photo ? `<img src="/api/partphotos/${l.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</span>
+        <span class="grow"><b>${esc(l.name)}</b><small>${fmtQ(l.per_unit)} ${esc(l.unit || '')} per unit</small></span>
+        <span class="bom-st ${l.enough_for === 0 ? 'none' : l.low ? 'few' : ''}"><b>${fmtQ(l.qty)}</b><small>in stock</small></span></div>`).join('')}</div>
+      ${b.step ? `<p class="small muted bom-auto">${IC.check}<span>Taken out of stock when <b>${esc(b.step.name)}</b> is ticked</span></p>` : ''}`
+      : '<div class="empty">No parts yet. Press Edit to add them.</div>',
+    foot: `${b.item_no ? `<a class="btn" href="/labels?prods=${encodeURIComponent(b.product)}" target="_blank" rel="noopener">${IC.file}QR label</a>` : ''}<button class="btn" data-act="bomEdit" data-p="${b.product}">${IC.edit}Edit</button>${b.lines.length ? `<button class="btn pri" data-act="bomUse" data-p="${b.product}">− Take out parts</button>` : ''}`,
+  });
 }
 async function bomEdit(code) {
   if (!requireWorker()) return;
@@ -2841,19 +2846,6 @@ async function measureFile(file) {
 async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
 // remove (or bring back) parts of a photo's background by hand: paint over the picture. Its own layer above
 // everything, so a form underneath (Add part) keeps what was typed.
-function photoBgEdit(fid) {
-  if (!requireWorker()) return;
-  bgEditor({
-    photo: `/api/partphotos/${fid}/edit/photo`, mask: `/api/partphotos/${fid}/edit/mask`,
-    auto: async () => { const r = await fetch(`/api/partphotos/${fid}/automask`); if (!r.ok) throw new Error((await r.json()).error); return r.blob(); },
-    save: async blob => {
-      const fd = new FormData(); fd.append('worker', S.worker); fd.append('mask', blob, 'mask.png');
-      const r = await fetch(`/api/partphotos/${fid}/mask`, { method: 'POST', body: fd }); const j = await r.json();
-      if (!r.ok) throw new Error(j.error);
-      S.part = j; toast('Picture saved', 'ok'); partDetail(); partsChanged();
-    },
-  });
-}
 async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   // automatic removal: the part photo's own, or else the photo sent to the PC to work it out (as Add part does)
   auto = auto || (async () => {
@@ -2980,28 +2972,49 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   });
 }
 
+// a small menu from the bottom of the screen: [key, icon, text, class, link]
+function sheet(items, got) {
+  const w = document.createElement('div'); w.className = 'pick-sheet';
+  w.innerHTML = `<div role="dialog" aria-modal="true">${items.map(([k, ic, text, cls, href]) => href ? `<a class="btn ${cls || ''}" href="${href}" target="_blank" rel="noopener">${ic}${text}</a>`
+    : `<button class="btn ${cls || ''}" data-k="${k}">${ic}${text}</button>`).join('')}<button class="btn ghost" data-k="">Cancel</button></div>`;
+  w.onclick = e => {
+    const b = e.target.closest('button,a'); if (!b && e.target !== w) return;
+    e.stopPropagation(); w.remove(); if (b && b.dataset.k) got(b.dataset.k);
+  };
+  document.body.appendChild(w);
+}
 function partDetail() {
-  const { part: p, photos, moves } = S.part;
-  const info = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
-  modal({
-    title: esc(p.name), sub: [p.part_no && `<span class="mono">${esc(p.part_no)}</span>`, p.category && esc(p.category)].filter(Boolean).join(' · '), wide: true,
-    body: `<div class="pd">
-      <div class="pd-stock ${p.low ? 'low' : ''}"><div><small>In stock</small><div><b>${fmtQ(p.qty)}</b> ${esc(p.unit || '')}</div>
-          ${p.min_qty !== null ? `<small>${p.low ? '<b>Low on stock</b> · ' : ''}low-stock level ${fmtQ(p.min_qty)}</small>` : ''}</div>
-        <div class="pd-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button><button class="btn" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div>
-      <div class="pd-photos">${photos.map(ph => `<div class="pd-ph"><a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}?thumb=1" alt="${esc(ph.name)}"></a><button data-act="partPhotoDel" data-id="${ph.id}" title="Remove picture" aria-label="Remove picture">${IC.x}</button><button class="pd-edit" data-act="partPhotoEdit" data-id="${ph.id}" title="Remove the background by hand" aria-label="Edit background">${IC.edit}</button>${ph.cut ? `<button class="pd-orig" data-act="partPhotoOrig" data-id="${ph.id}" title="Background removed - tap to put back the original photo" aria-label="Put back the original photo">↺</button>` : ''}</div>`).join('')}
-        <button class="pd-add" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button><button class="pd-add pd-meas" data-act="partMeasureThis" title="Measure this part on the measuring card and keep its size and photo">${IC.ruler}<span>Measure</span></button></div>
-      <div class="small pd-used">${S.part.used_in && S.part.used_in.length ? `Used in: ${S.part.used_in.map(x => `<b>${esc(x.name)}</b> ×${fmtQ(x.qty)}`).join(' · ')}` : '<span class="muted">Not in any product\'s parts list</span>'}
-        <button class="btn sm ghost" data-act="partUsedIn">${IC.plus}Add to a product</button></div>
-      ${S.part.learned ? `<div class="small muted pd-learn">${IC.img} ${S.part.learned} more picture${S.part.learned > 1 ? 's' : ''} kept from confirmed photo searches (help find it)</div>` : ''}
-      <dl class="pd-info">${info('Part number', p.part_no && `<span class="mono">${esc(p.part_no)}</span>`)}${info('Category', esc(p.category))}${info('Location', esc(p.location))}${info('Size', [p.size_len !== null && p.size_len !== undefined && `length ${fmtQ(p.size_len)} mm`, p.size_dia !== null && p.size_dia !== undefined && `Ø ${fmtQ(p.size_dia)} mm`].filter(Boolean).join(' · '))}
-        ${info('Description', esc(p.description))}${info('Added', `${esc(p.created_by || '')} · ${fmtT(p.created_at)}`)}${info('Last change', `${esc(p.updated_by || '')} · ${fmtT(p.updated_at)}`)}</dl>
-      <h4 class="pd-h">Stock history</h4>
-      ${moves.length ? `<div class="pd-hist">${moves.map(m => `<div class="pd-mv"><span class="pd-d ${m.delta < 0 ? 'out' : 'in'}">${m.delta > 0 ? '+' : ''}${fmtQ(m.delta)}</span>
-        <span class="grow">${esc(m.reason || '')}<small>${esc(m.worker || '')} · ${fmtT(m.at)}</small></span><span class="pd-after">→ ${fmtQ(m.qty_after)}</span></div>`).join('')}</div>` : '<div class="muted small">No stock changes yet.</div>'}
+  const { part: p, photos, moves, used_in: used = [], learned } = S.part, out = !(p.qty > 0);
+  const row = (k, v) => v ? `<div class="p2-i"><span>${k}</span><b>${v}</b></div>` : '';
+  const size = [p.size_len !== null && p.size_len !== undefined && `${fmtQ(p.size_len)} mm`, p.size_dia !== null && p.size_dia !== undefined && `Ø ${fmtQ(p.size_dia)} mm`].filter(Boolean).join(' · ');
+  const FEW = 3;
+  const m = modal({
+    title: esc(p.name), sub: p.part_no ? `<span class="mono">${esc(p.part_no)}</span>` : '', wide: true,
+
+    body: `<div class="p2">
+      <div class="p2-top">${photos.length > 1 ? `<span class="p2-many"><b>${photos.length}</b> <span>photos</span></span>` : ''}
+        <div class="p2-ph ${photos.length > 1 ? 'many' : ''}">${photos.map(ph => `<a href="/api/partphotos/${ph.id}" target="_blank" rel="noopener"><img src="/api/partphotos/${ph.id}" style="background:url(/api/partphotos/${ph.id}?thumb=1) center/contain no-repeat" alt="${esc(p.name)}"></a>`).join('')
+          || `<button class="p2-noph" data-act="partPhotoAdd">${IC.cam}<span>Add photo</span></button>`}</div>
+        <div class="p2-st ${p.low || out ? 'low' : ''}">
+          <div class="p2-q"><b>${fmtQ(p.qty)}</b><span>${esc(p.unit || '')}</span>${out ? '<em>None left</em>' : p.low ? '<em>Low</em>' : ''}</div>
+          <small>In stock</small>
+          <div class="p2-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button></div>
+          <button class="p2-count" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div>
+      <div class="p2-info">${row('Location', p.location ? esc(p.location) : '<i>No location</i>')}
+        <div class="p2-i"><span>Used in</span><b>${used.length ? used.map(x => `<span class="ip-p">${prodDot(x.product)}<span>${esc(x.name)}</span> ×${fmtQ(x.qty)}</span>`).join('') : `<button class="p2-link" data-act="partUsedIn">${IC.plus}Add to a product</button>`}</b></div>
+        ${row('Size', size)}${row('Category', esc(p.category))}${row('Low-stock level', p.min_qty !== null ? `${fmtQ(p.min_qty)} ${esc(p.unit || '')}` : '')}${row('Description', esc(p.description))}</div>
+      <h4 class="p2-h">Stock history</h4>
+      ${moves.length ? `<div class="p2-hist">${moves.map((v, i) => `<div class="p2-mv" ${i >= FEW ? 'hidden' : ''}><b class="${v.delta < 0 ? 'out' : 'in'}">${v.delta > 0 ? '+' : ''}${fmtQ(v.delta)}</b>
+        <span class="grow">${v.reason ? `${esc(v.reason)}` : v.delta < 0 ? 'Taken out' : 'Stock added'}<small>${esc(v.worker || '')} · ${fmtT(v.at)}</small></span><span class="p2-after">${fmtQ(v.qty_after)}</span></div>`).join('')}
+        ${moves.length > FEW ? '<button class="p2-all" id="p2All">Show all</button>' : ''}</div>` : '<div class="muted small">No stock changes yet.</div>'}
+      <p class="p2-by">Added: ${esc(p.created_by || '')} · ${fmtT(p.created_at)}<br>Last change: ${esc(p.updated_by || '')} · ${fmtT(p.updated_at)}${learned ? `<br>${learned} more picture${learned > 1 ? 's' : ''} kept from confirmed photo searches (help find it)` : ''}</p>
     </div>`,
-    foot: `<button class="btn ghost" style="color:var(--red)" data-act="partRemove">Remove</button><span class="grow"></span><a class="btn" href="/labels?ids=${p.id}" target="_blank" rel="noopener">${IC.file}QR label</a><button class="btn" data-act="partEdit">${IC.edit}Edit</button><button class="btn" onclick="closeModal()">Close</button>`,
+    foot: `<button class="btn p2-more" id="p2More">${IC.more}More</button><span class="grow p2-gap"></span><button class="btn" onclick="closeModal()">Close</button><button class="btn pri" data-act="partEdit">${IC.edit}Edit</button>`,
   });
+  if ($('#p2All', m)) $('#p2All', m).onclick = e => { m.querySelectorAll('.p2-mv[hidden]').forEach(x => { x.hidden = false; }); e.target.remove(); };
+  $('#p2More', m).onclick = () => sheet([
+    ['partPhotoAdd', IC.cam, 'Add photo'], ['partMeasureThis', IC.ruler, 'Measure'], ['partUsedIn', IC.plus, 'Add to a product'],
+    ['qr', IC.file, 'QR label', '', `/labels?ids=${p.id}`], ['partRemove', IC.x, 'Remove this part', 'p2-rm']], k => ACT[k]($('#p2More', m)));
 }
 // take out / add stock / count
 function partMove(kind) {
@@ -3527,28 +3540,11 @@ const ACT = {
   },
   invProd: el => { S.inv.product = el.dataset.v; loadParts(); },
   // phone: the three ways to find a part with the camera, behind one button
-  invFindAsk: () => {
-    const w = document.createElement('div'); w.className = 'pick-sheet';
-    w.innerHTML = `<div role="dialog" aria-modal="true"><button class="btn" data-k="partCam">${IC.cam}Scan label</button><button class="btn" data-k="partPhotoFind">${IC.img}Find by photo</button>
-      <button class="btn" data-k="partMeasure">${IC.ruler}Measure</button><button class="btn ghost" data-k="">Cancel</button></div>`;
-    w.onclick = e => {
-      const b = e.target.closest('button'); if (!b && e.target !== w) return;
-      e.stopPropagation(); w.remove(); if (b && b.dataset.k) ACT[b.dataset.k](b);
-    };
-    document.body.appendChild(w);
-  },
+  invFindAsk: () => sheet([['partCam', IC.cam, 'Scan label'], ['partPhotoFind', IC.img, 'Find by photo'], ['partMeasure', IC.ruler, 'Measure']], k => ACT[k]()),
   // phone: with a photo first (it also warns when the part is already there), or straight to the form
   partAddAsk: () => {
     if (!requireWorker()) return;
-    const w = document.createElement('div'); w.className = 'pick-sheet';
-    w.innerHTML = `<div role="dialog" aria-modal="true"><button class="btn pri" data-k="cam">${IC.cam}Take a photo of the part</button>
-      <button class="btn" data-k="form">${IC.edit}Fill in without a photo</button><button class="btn ghost" data-k="">Cancel</button></div>`;
-    w.onclick = e => {
-      const b = e.target.closest('button'); if (!b && e.target !== w) return;
-      e.stopPropagation(); w.remove();
-      if (b && b.dataset.k === 'cam') ACT.partNewPhoto(); else if (b && b.dataset.k) partForm(null);
-    };
-    document.body.appendChild(w);
+    sheet([['cam', IC.cam, 'Take a photo of the part', 'pri'], ['form', IC.edit, 'Fill in without a photo']], k => k === 'cam' ? ACT.partNewPhoto() : partForm(null));
   },
   invMenu: () => modal({
     title: 'Inventory', body: `<div class="mm">
@@ -3559,6 +3555,7 @@ const ACT = {
     foot: '<button class="btn" onclick="closeModal()">Close</button>' }),
   invView: el => { closeModal(); S.invView = el.dataset.v; showInventory(); },
   goBom: () => { S.invView = 'bom'; if (location.hash === '#/inventory') showInventory(); else location.hash = '#/inventory'; },
+  bomOpen: el => bomOpen(el.dataset.p),
   bomEdit: el => bomEdit(el.dataset.p),
   bomNew: () => bomNew(),
   bomUse: el => bomUse(el.dataset.p),
@@ -3576,7 +3573,7 @@ const ACT = {
   partCam: () => cameraScan({ title: 'Scan a part number label', onCode: async t => {
     const d = await api('/api/lookup?serial=' + encodeURIComponent(t));
     if (d && d.part_id) return openPart(d.part_id);
-    if (d && d.bom) { S.invView = 'bom'; showInventory(); return setTimeout(() => bomEdit(d.bom), 600); }
+    if (d && d.bom) { S.invView = 'bom'; showInventory(); return setTimeout(() => bomOpen(d.bom), 600); }
     S.inv.q = t; if ($('#invQ')) $('#invQ').value = t; loadParts(); toast(`No part number “${t}” - searching for it instead`, 'err');
   } }),
   partOpen: el => openPart(+el.dataset.id),
@@ -3592,17 +3589,6 @@ const ACT = {
   partPhotoAdd: el => {
     if (!requireWorker()) return;
     pickFiles(async list => { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, list, el); toast('Photo added'); partDetail(); partsChanged(); } catch (e) { } });
-  },
-  partPhotoEdit: el => photoBgEdit(+el.dataset.id),
-  partPhotoOrig: async el => {
-    if (!requireWorker()) return;
-    if (!await ask({ title: 'Put back the original photo?', message: 'The background was removed from this photo. Use the original photo (with background) instead?', okText: 'Use original' })) return partDetail();
-    S.part = await api('/api/partphotos/' + el.dataset.id + '/original', { method: 'POST', body: {} }); partDetail(); partsChanged();
-  },
-  partPhotoDel: async el => {
-    if (!requireWorker()) return;
-    if (!await ask({ title: 'Remove this picture?', okText: 'Remove', danger: true })) return partDetail();
-    S.part = await api('/api/partphotos/' + el.dataset.id, { method: 'DELETE', body: {} }); partDetail(); partsChanged();
   },
   listMore: () => { S.listLimit = (S.listLimit || 500) + 500; loadUnits(S.lastProduct); },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },

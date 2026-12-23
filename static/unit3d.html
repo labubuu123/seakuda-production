@@ -185,8 +185,9 @@ function fill(){const m=$('#alt'),el=(n,t,c)=>{const e=document.createElement(n)
   if(mv)el('div',T('This is the {a}, not the {b}. It was put in the right place.').replace('{a}',T(NM[p.side])).replace('{b}',T(NM[p.asked])),'inf');
   if(p.block){el('b',T(NM[p.side]));el('span',T('It cannot be saved here. Take a photo of this unit. If the other unit is only in the background, move it away first.'),'ask')}
   else{el('b',T(NM[p.side]));if(p.pose)el('span',T('Are the blue lines on the product? If not, take a new photo.'));else{el('span',T('The product was not found in this photo.'),'ask');el('span',' '+T('Show the whole product, straight from this side, with nothing in front of it.'))}}
-  if(saved().some(x=>x.side==p.side)){K.style.display='';if(p.pose&&!p.block)el('div',T('Saving replaces the photo you saved before.'),'ask')}
+  if(saved().some(x=>x.side==p.side)){if(p.pose&&!p.block)el('div',T('Saving replaces the photo you saved before.'),'ask')}
   t=p.pose?'Yes, save':'Keep photo only';pri=!!p.pose;ali.go=()=>{const s=p.side,a=mv&&!D.photos.some(x=>x.side==p.asked)&&![...out.values(),...waits()].some(x=>x.side==p.asked||x.side==s)?p.asked:'';fresh.delete(p.v);$('#al').classList.remove('on');ali=AL=null;tell(p,'PATCH',okd,'The photo was not saved.');if(!ali)go(...SEE[s]);if(a&&!ali)shoot(a,T('Now take the {a}').replace('{a}',T(NM[a])))}}
+ if(p&&p.how!='wait'){const old=saved().some(x=>x.side==p.side);K.style.display='';K.textContent=T(old?'Keep the old photo':'Delete photo');K.className=old?'':'red'}
  S.style.display=p&&p.block&&p.how!='wait'?'none':'';S.textContent=T(t);S.className=pri?'pri':'';R.className=pri&&!(p&&p.block)?'':'pri';if(!o&&p.how!='wait')fresh.delete(ali.v);paint()}
 const ac=$('#a'),ax=ac.getContext('2d');let pq=false;const paint=()=>{if(!pq){pq=true;requestAnimationFrame(()=>{pq=false;drawA()})}};
 const vw=()=>{const w=ac.clientWidth,h=ac.clientHeight,p=ali,k=Math.min((w-16)/p.w,(h-16)/p.h)*ali.z;return{w,h,k,x:w/2-p.w/2*k+ali.o[0],y:h/2-p.h/2*k+ali.o[1]}};
@@ -203,7 +204,7 @@ const closer=(f,cx,cy)=>{const z=Math.max(1,Math.min(6,ali.z*f)),k=z/ali.z;ali.o
 const au=e=>ap.delete(e.pointerId);ac.onpointerup=au;ac.onpointercancel=au;
 ac.addEventListener('wheel',e=>{e.preventDefault();const r=ac.getBoundingClientRect();closer(Math.exp(-e.deltaY*.0015),e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2);paint()},{passive:false});new ResizeObserver(()=>{if(ali)paint()}).observe(ac);
 const shut=()=>{$('#al').classList.remove('on');ali=AL=null;if(later)refresh();else{draw();next()}};
-$('#alR').onclick=()=>shoot(ali.p&&ali.p.asked||ali.side);$('#alS').onclick=()=>ali.go();$('#alK').onclick=()=>{const p=ali.p;fresh.delete(p.v);shut();drop(p)};
+$('#alR').onclick=()=>shoot(ali.p&&ali.p.asked||ali.side);$('#alS').onclick=()=>ali.go();$('#alK').onclick=()=>{const p=ali.p;if(!saved().some(x=>x.side==p.side)&&!confirm(T('Remove this photo?')))return;fresh.delete(p.v);shut();drop(p)};
 async function load(){
  if(!gl)return say(T('This browser cannot show 3D. Please update it.'));
  D=__DATA__;head();const r=await shape0.catch(()=>fetch(D.shape));if(!r.ok)throw Error(r.status);const b=await r.arrayBuffer(),L=new DataView(b).getUint32(0,true);

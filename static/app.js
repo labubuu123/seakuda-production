@@ -3158,24 +3158,34 @@ function partForm(p, photo, pre, check) {
   const drawUses = () => {
     useBox.innerHTML = `<div class="pf-uh"><label class="f">Used in product <span class="muted">(optional)</span></label><label class="f">How many in one unit</label></div>` + uses.map((u, i) => {
       const opts = prods.some(b => b.product === u.product) || !u.product ? prods : [{ product: u.product, name: u.name }, ...prods];
-      return `<div class="pf-u"><select class="inp" data-i="${i}" aria-label="Used in product"><option value="">Not now</option>${opts.map(b => `<option value="${b.product}"${b.product === u.product ? ' selected' : ''}>${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join('')}</select>
-        <input class="inp" data-i="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(String(u.qty))}" aria-label="How many in one unit"><button type="button" class="btn ghost pf-ux" data-i="${i}" title="Remove" aria-label="Remove">${IC.x}</button></div>`;
-    }).join('') + `<button type="button" class="btn sm ghost pf-ua">${IC.plus}Add another product</button>`;
-    useBox.querySelectorAll('select').forEach(s => s.onchange = () => { uses[s.dataset.i].product = s.value; });
-    useBox.querySelectorAll('input').forEach(n => n.oninput = () => { uses[n.dataset.i].qty = n.value; });
+      return `<div class="pf-u">${u.fresh ? `<input class="inp pf-un" data-i="${i}" maxlength="60" value="${esc(u.name || '')}" placeholder="New product name" aria-label="New product name" autocomplete="off">` : `<select class="inp" data-i="${i}" aria-label="Used in product"><option value="">Not now</option>${opts.map(b => `<option value="${b.product}"${b.product === u.product ? ' selected' : ''}>${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join('')}<option value="__new">+ New product…</option></select>`}
+        <input class="inp pf-uq" data-i="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(String(u.qty))}" aria-label="How many in one unit"><button type="button" class="btn ghost pf-ux" data-i="${i}" title="Remove" aria-label="Remove">${IC.x}</button></div>`;
+    }).join('') + (uses.some(u => u.fresh) ? '<div class="small muted pf-ut">A new product is only for the inventory. It is not added to the production records.</div>' : '') + `<button type="button" class="btn sm ghost pf-ua">${IC.plus}Add another product</button>`;
+    useBox.querySelectorAll('select').forEach(s => s.onchange = () => {
+      const u = uses[s.dataset.i];
+      if (s.value !== '__new') { u.product = s.value; return; }
+      u.product = ''; u.name = ''; u.fresh = true; drawUses(); useBox.querySelector(`.pf-un[data-i="${s.dataset.i}"]`).focus();
+    });
+    useBox.querySelectorAll('.pf-un').forEach(n => n.oninput = () => { uses[n.dataset.i].name = n.value; });
+    useBox.querySelectorAll('.pf-uq').forEach(n => n.oninput = () => { uses[n.dataset.i].qty = n.value; });
     useBox.querySelectorAll('.pf-ux').forEach(b => b.onclick = () => { uses.splice(+b.dataset.i, 1); if (!uses.length) uses.push({ product: '', qty: 1 }); drawUses(); });
     useBox.querySelector('.pf-ua').onclick = () => { uses.push({ product: '', qty: 1 }); drawUses(); };
   };
   drawUses();
-  api('/api/bom').then(all => { S.bomAll = prods = all; if (useBox.isConnected) drawUses(); }).catch(() => { });
+  api('/api/bom').then(all => { S.bomAll = prods = all; if (useBox.isConnected && !useBox.contains(document.activeElement)) drawUses(); }).catch(() => { });
   $('#pfBack', m).onclick = () => p ? partDetail() : closeModal();
   $('#pfSave', m).onclick = once(async function () {
     const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: $('#pfCat', m).value, location: $('#pfLoc', m).value,
       unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value, size_len: $('#pfLen', m).value, size_dia: $('#pfDia', m).value };
     if (!body.name.trim()) { $('#pfName', m).focus(); return toast('Please enter the part name', 'err'); }
-    const use = uses.filter(u => u.product);
+    const clean = s => (s || '').trim().replace(/\s+/g, ' ');
+    if (uses.some(u => u.fresh && !clean(u.name))) { useBox.querySelector('.pf-un').focus(); return toast('Please enter the product name', 'err'); }
+    for (const u of uses) if (u.fresh) { // the name is already in the list: use that one
+      const b = prods.find(x => x.name.toLowerCase() === clean(u.name).toLowerCase()); if (b) { u.product = b.product; u.fresh = false; drawUses(); }
+    }
+    const use = uses.filter(u => u.product || u.fresh);
     if (use.some(u => !(+u.qty > 0))) return toast('Enter how many of this part one unit uses', 'err');
-    if (new Set(use.map(u => u.product)).size < use.length) return toast('The same product is chosen twice', 'err');
+    if (new Set(use.map(u => u.product || clean(u.name).toLowerCase())).size < use.length) return toast('The same product is chosen twice', 'err');
     const saveUses = async () => { // only what was changed
       const id = S.part.part.id, put = (product, qty) => api(`/api/parts/${id}/usedin`, { method: 'POST', body: { product, qty } });
       for (const x of was) if (!use.some(u => u.product === x.product)) S.part = await put(x.product, 0);
@@ -3204,11 +3214,16 @@ function partForm(p, photo, pre, check) {
       if (bad) throw bad;
       while (gone.length) { S.part = await api('/api/partphotos/' + gone[0], { method: 'DELETE', body: {} }); gone.shift(); }
     };
+    for (const u of use) if (u.fresh) { // made first, so a problem with the name shows before the part is saved
+      const b = await api('/api/bomgroups', { method: 'POST', body: { name: clean(u.name) } }); u.product = b.product; u.fresh = false; prods = [...prods, b]; S.bomAll = prods; drawUses();
+    }
     if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); await saveUses(); await savePics(this); toast('Part saved'); }
     else {
       S.part = await api('/api/parts', { method: 'POST', body: { ...body, qty: $('#pfQty', m).value } });
+      let missed = false;
+      try { await saveUses(); } catch (e) { missed = true; } // before the photos: they take longer
       try { await savePics(this); } catch (e) { }
-      try { await saveUses(); } catch (e) { }
+      if (missed) toast('The part is saved, but not the product it is used in. Press Edit to add it.', 'err');
       toast(`${S.part.part.name} added`);
     }
     partDetail(); partsChanged();

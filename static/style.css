@@ -2039,3 +2039,4 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 /* a part in the activity: opens the part */
 .lg-part{color:var(--blue);font-weight:600;cursor:pointer;text-decoration:none;padding:4px 0}
 .lg-part:hover{text-decoration:underline}
+.pf-ut{margin-top:6px}

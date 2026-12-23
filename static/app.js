@@ -2998,7 +2998,8 @@ function partDetail() {
         <div class="p2-st ${p.low || out ? 'low' : ''}">
           <div class="p2-q"><b>${fmtQ(p.qty)}</b><span>${esc(p.unit || '')}</span>${out ? '<em>None left</em>' : p.low ? '<em>Low</em>' : ''}</div>
           <small>In stock</small>
-          <div class="p2-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button><button class="btn" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div></div>
+          <div class="p2-btns"><button class="btn" data-act="partMove" data-k="out">− Take out</button><button class="btn ok" data-act="partMove" data-k="in">+ Add stock</button></div>
+          <button class="p2-count" data-act="partMove" data-k="count" title="Set the number actually counted on the shelf">Count</button></div></div>
       <div class="p2-info">${row('Location', p.location ? esc(p.location) : '<i>No location</i>')}
         <div class="p2-i"><span>Used in</span><b>${used.length ? used.map(x => `<span class="ip-p">${prodDot(x.product)}<span>${esc(x.name)}</span> ×${fmtQ(x.qty)}</span>`).join('') : `<button class="p2-link" data-act="partUsedIn">${IC.plus}Add to a product</button>`}</b></div>
         ${row('Size', size)}${row('Category', esc(p.category))}${row('Low-stock level', p.min_qty !== null ? `${fmtQ(p.min_qty)} ${esc(p.unit || '')}` : '')}${row('Description', esc(p.description))}</div>

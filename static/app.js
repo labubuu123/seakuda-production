@@ -3030,15 +3030,14 @@ function partForm(p, photo, pre, check) {
       <div><label class="f">Unit</label><input class="inp" id="pfUnit" list="pfUnits" value="${esc(v.unit || 'pcs')}">${list('pfUnits', d.units)}</div>
       ${p ? '' : `<div><label class="f">Quantity in stock now</label><input class="inp" id="pfQty" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>`}
       <div><label class="f">Low-stock level <span class="muted">(optional)</span></label><input class="inp" id="pfMin" type="number" inputmode="decimal" min="0" step="any" value="${v.min_qty ?? ''}" placeholder="warn at or below"></div>
-      ${p ? '' : `<div><label class="f">Used in product <span class="muted">(optional)</span></label><select class="inp" id="pfUse"><option value="">Not now</option></select></div>
-      <div><label class="f">How many in one unit</label><input class="inp" id="pfUseQ" type="number" inputmode="decimal" min="0" step="any" value="1"></div>`}
+      <div class="full pf-use" id="pfUses"></div>
       <div><label class="f">Length, mm <span class="muted">(optional)</span></label><input class="inp" id="pfLen" type="number" inputmode="decimal" min="0" step="any" value="${v.size_len ?? ''}" placeholder="screw: without head, e.g. 8"></div>
       <div><label class="f">Diameter / width, mm <span class="muted">(optional)</span></label><input class="inp" id="pfDia" type="number" inputmode="decimal" min="0" step="any" value="${v.size_dia ?? ''}" placeholder="screw: thread, e.g. 3"></div>
       <div class="full small muted" style="margin-top:-6px">The size lets the measuring card tell parts that look alike apart (M3×8 and M3×10 screws).</div>
       <div class="full"><label class="f">Description</label><textarea class="inp" id="pfDesc" rows="3" placeholder="Size, supplier, which product it is for…">${esc(v.description || '')}</textarea></div>
-      ${p ? '' : `<div class="full ${photo ? 'pf-first' : ''}"><label class="f">Photos <span class="muted">(optional)</span></label>
+      <div class="full ${photo ? 'pf-first' : ''}"><label class="f">Photos <span class="muted">(optional)</span></label>
         <div class="pf-pics" id="pfPicList"><button type="button" class="pd-add pf-add" id="pfPicAdd">${IC.cam}<span>Add photo</span></button></div>
-        <div class="small muted pf-pics-tip">The background is removed automatically. Tap <b>Original</b> on a photo to keep it as taken.</div></div>`}
+        <div class="small muted pf-pics-tip">The background is removed automatically. Tap <b>Original</b> on a photo to keep it as taken.</div></div>
     </div>`,
     foot: `<button class="btn" id="pfBack">Cancel</button><button class="btn pri" id="pfSave">${p ? 'Save' : 'Add part'}</button>`,
   });
@@ -3064,14 +3063,21 @@ function partForm(p, photo, pre, check) {
     if (sure && navigator.vibrate) navigator.vibrate(200);
   }).catch(() => { });
   // photos: each one shown with its background removed (worked out on the server), or as taken
-  const pics = [];
+  // a photo that is already saved has an id: it is only changed on the server when Save is pressed
+  const pics = [], gone = [];
   const picList = $('#pfPicList', m);
   const showPic = pic => {
     const t = document.createElement('div'); t.className = 'pf-pic';
-    let url = URL.createObjectURL(pic.file);
+    let url = pic.id ? `/api/partphotos/${pic.id}/edit/photo` : URL.createObjectURL(pic.file);
     // a quarter turn to the right: the photo itself, and the cut-out / hand-painted background with it
     // all or nothing: the turned photo, cut-out and background are all made first, then put in place together,
     // so the photo and its background can never end up facing different ways
+    const grey2alpha = async b => { // the saved cut-out is black and white; the PC expects what is kept as the see-through part of the picture
+      const im = await createImageBitmap(b), c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height);
+      for (let i = 0; i < d.data.length; i += 4) d.data[i + 3] = d.data[i];
+      x.putImageData(d, 0, 0); return new Promise(r => c.toBlob(r, 'image/png'));
+    };
     const turn = async () => {
       const pic2img = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('picture')); i.src = src; });
       const rot = async (src, type) => {
@@ -3083,19 +3089,24 @@ function partForm(p, photo, pre, check) {
         x.translate(h, 0); x.rotate(Math.PI / 2); x.drawImage(im, 0, 0, w, h);
         const b = await new Promise(r => c.toBlob(r, type, 0.92)); if (!b) throw new Error('turn'); return b;
       };
+      if (!pic.file) {
+        const get = async u => { const r = await fetch(u); if (!r.ok) throw new Error('picture'); return r.blob(); };
+        const file = await get(url), mk = pic.cut && !pic.mask ? await grey2alpha(await get(pic.maskUrl)) : pic.mask;
+        pic.file = new File([file], pic.name || 'photo.jpg', { type: 'image/jpeg' }); pic.mask = mk;
+      }
       const f = await rot(pic.file, 'image/jpeg');
       const cut = pic.cut ? await new Promise(async (ok, no) => { try { const b = await rot(pic.cut, 'image/jpeg'); const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(b); } catch (e) { no(e); } }) : null;
       const mask = pic.mask ? await rot(pic.mask, 'image/png') : null;
       const maskUrl = mask ? URL.createObjectURL(mask) : pic.maskUrl ? URL.createObjectURL(await rot(pic.maskUrl, 'image/png')) : null;
       pic.file = new File([f], (pic.file.name || 'photo').replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
       URL.revokeObjectURL(url); url = URL.createObjectURL(pic.file);
-      pic.cut = cut; pic.mask = mask || undefined; pic.maskUrl = maskUrl;
+      pic.cut = cut; pic.mask = mask || undefined; pic.maskUrl = maskUrl; pic.turned = true;
     };
     const paint = () => {
-      t.innerHTML = `<img src="${!pic.keep && pic.cut ? pic.cut : url}" alt="">${pic.busy ? '<span class="pf-busy">Removing background…</span>' : ''}
+      t.innerHTML = `<img src="${!pic.keep && pic.cut ? pic.cut : pic.thumb && !pic.cut && !pic.turned ? pic.thumb : url}" alt="">${pic.busy ? '<span class="pf-busy">Removing background…</span>' : ''}
         <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>${pic.busy ? '' : `<button type="button" class="pf-ed" aria-label="Edit background" title="Remove the background by hand">${IC.edit}</button><button type="button" class="pf-rot" aria-label="Turn the photo" title="Turn the photo a quarter to the right">↻</button>`}
         ${pic.busy ? '' : pic.cut ? `<button type="button" class="pf-bg ${pic.keep ? '' : 'on'}">${pic.keep ? 'Original' : 'No background'}</button>` : '<span class="pf-bg off">As taken</span>'}`;
-      t.querySelector('.pf-x').onclick = () => { pics.splice(pics.indexOf(pic), 1); t.remove(); };
+      t.querySelector('.pf-x').onclick = () => { pics.splice(pics.indexOf(pic), 1); if (pic.id) gone.push(pic.id); t.remove(); };
       const b = t.querySelector('button.pf-bg'); if (b) b.onclick = () => { pic.keep = !pic.keep; paint(); };
       const rb = t.querySelector('.pf-rot');
       if (rb) rb.onclick = async () => { rb.disabled = true; try { await turn(); } catch (e) { toast('This photo cannot be turned here', 'err'); } paint(); };
@@ -3109,11 +3120,12 @@ function partForm(p, photo, pre, check) {
           cg.globalCompositeOperation = 'destination-over'; cg.fillStyle = '#fff'; cg.fillRect(0, 0, c.width, c.height);
           const k = Math.min(1, 700 / Math.max(c.width, c.height)), c2 = document.createElement('canvas'); c2.width = c.width * k; c2.height = c.height * k;
           c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
-          pic.cut = c2.toDataURL('image/jpeg', 0.85); pic.mask = blob; pic.maskUrl = URL.createObjectURL(blob); pic.keep = false; paint();
+          pic.cut = c2.toDataURL('image/jpeg', 0.85); pic.mask = blob; pic.maskUrl = URL.createObjectURL(blob); pic.keep = false; pic.painted = true; paint();
         },
       });
     };
     pic.paint = paint; paint(); picList.insertBefore(t, $('#pfPicAdd', m));
+    if (pic.id) return;
     const fd = new FormData(); fd.append('photo', pic.file, pic.file.name || 'photo.jpg');
     pic.busy = true; paint();
     fetch('/api/photo/cut', { method: 'POST', body: fd }).then(r => r.json()).then(d => { pic.cut = d.preview || null; pic.maskUrl = d.mask || null; })
@@ -3121,29 +3133,73 @@ function partForm(p, photo, pre, check) {
   };
   const addPic = f => { if (!f || !/^image\//.test(f.type || 'image/')) return; const pic = { file: f, keep: false }; pics.push(pic); showPic(pic); };
   if (picList) {
+    if (p && S.part && S.part.part.id === p.id) for (const ph of S.part.photos) {
+      const th = `/api/partphotos/${ph.id}?thumb=1`, pic = { id: ph.id, name: ph.name, thumb: th, wasCut: ph.cut, cut: ph.cut ? th : null, keep: !ph.cut, maskUrl: ph.cut ? `/api/partphotos/${ph.id}/edit/mask` : null };
+      pics.push(pic); showPic(pic);
+    }
     if (photo) addPic(photo);
     $('#pfPicAdd', m).onclick = () => {
       pickFiles(list => list.forEach(addPic));
     };
   }
-  if (!p) api('/api/bom').then(all => { S.bomAll = all; const sel = $('#pfUse', m); if (sel) sel.innerHTML = '<option value="">Not now</option>' + all.map(b => `<option value="${b.product}">${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join(''); }).catch(() => { });
+  // which products use the part, and how many in one unit: one line per product
+  const was = p && S.part && S.part.part.id === p.id ? S.part.used_in || [] : [], useBox = $('#pfUses', m);
+  let uses = was.map(x => ({ product: x.product, name: x.name, qty: x.qty })), prods = S.bomAll || [];
+  if (!uses.length) uses.push({ product: '', qty: 1 });
+  const drawUses = () => {
+    useBox.innerHTML = `<div class="pf-uh"><label class="f">Used in product <span class="muted">(optional)</span></label><label class="f">How many in one unit</label></div>` + uses.map((u, i) => {
+      const opts = prods.some(b => b.product === u.product) || !u.product ? prods : [{ product: u.product, name: u.name }, ...prods];
+      return `<div class="pf-u"><select class="inp" data-i="${i}" aria-label="Used in product"><option value="">Not now</option>${opts.map(b => `<option value="${b.product}"${b.product === u.product ? ' selected' : ''}>${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join('')}</select>
+        <input class="inp" data-i="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(String(u.qty))}" aria-label="How many in one unit"><button type="button" class="btn ghost pf-ux" data-i="${i}" title="Remove" aria-label="Remove">${IC.x}</button></div>`;
+    }).join('') + `<button type="button" class="btn sm ghost pf-ua">${IC.plus}Add another product</button>`;
+    useBox.querySelectorAll('select').forEach(s => s.onchange = () => { uses[s.dataset.i].product = s.value; });
+    useBox.querySelectorAll('input').forEach(n => n.oninput = () => { uses[n.dataset.i].qty = n.value; });
+    useBox.querySelectorAll('.pf-ux').forEach(b => b.onclick = () => { uses.splice(+b.dataset.i, 1); if (!uses.length) uses.push({ product: '', qty: 1 }); drawUses(); });
+    useBox.querySelector('.pf-ua').onclick = () => { uses.push({ product: '', qty: 1 }); drawUses(); };
+  };
+  drawUses();
+  api('/api/bom').then(all => { S.bomAll = prods = all; if (useBox.isConnected) drawUses(); }).catch(() => { });
   $('#pfBack', m).onclick = () => p ? partDetail() : closeModal();
   $('#pfSave', m).onclick = once(async function () {
     const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: $('#pfCat', m).value, location: $('#pfLoc', m).value,
       unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value, size_len: $('#pfLen', m).value, size_dia: $('#pfDia', m).value };
     if (!body.name.trim()) { $('#pfName', m).focus(); return toast('Please enter the part name', 'err'); }
+    const use = uses.filter(u => u.product);
+    if (use.some(u => !(+u.qty > 0))) return toast('Enter how many of this part one unit uses', 'err');
+    if (new Set(use.map(u => u.product)).size < use.length) return toast('The same product is chosen twice', 'err');
+    const saveUses = async () => { // only what was changed
+      const id = S.part.part.id, put = (product, qty) => api(`/api/parts/${id}/usedin`, { method: 'POST', body: { product, qty } });
+      for (const x of was) if (!use.some(u => u.product === x.product)) S.part = await put(x.product, 0);
+      for (const u of use) { const x = was.find(y => y.product === u.product); if (!x || +x.qty !== +u.qty) S.part = await put(u.product, u.qty); }
+    };
     if (dupe && (dupe.sure || !dupe.asked)) { // it looks like a part that is already there: say so before adding (a sure match: until answered)
       dupe.asked = true;
       const box = $('.pf-dupe', m); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake');
       return toast(dupe.sure ? `It looks like ${dupe.name} is already in the inventory. Tap it to add stock, or tap “It is a different part”.`
         : `Check first: it may be ${dupe.name}, already in the inventory. Press “Add part” again to add it as new.`, 'err');
     }
-    if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); toast('Part saved'); }
+    const savePics = async btn => { // each one is ticked off when done, so pressing Save again after an error does nothing twice
+      const id = S.part.part.id;
+      const up = async pic => { S.part = await uploadFiles(`/api/parts/${id}/photos`, [pic.file], btn, pic.keep ? { keep_bg: '1' } : pic.mask ? { mask: pic.mask } : {}); };
+      let bad = null;
+      for (const pic of [...pics]) try {
+        if (pic.done) continue;
+        if (!pic.id) await up(pic);
+        else if (pic.turned) { await up(pic); gone.push(pic.id); }
+        else if (!pic.keep && pic.painted) {
+          const fd = new FormData(); fd.append('worker', S.worker); fd.append('mask', pic.mask, 'mask.png');
+          const r = await fetch(`/api/partphotos/${pic.id}/mask`, { method: 'POST', body: fd }), j = await r.json(); if (!r.ok) { toast(j.error, 'err'); throw new Error(j.error); } S.part = j;
+        } else if (pic.keep && pic.wasCut) S.part = await api(`/api/partphotos/${pic.id}/original`, { method: 'POST', body: {} });
+        pic.done = true;
+      } catch (e) { bad = e; } // the other photos are still saved
+      if (bad) throw bad;
+      while (gone.length) { S.part = await api('/api/partphotos/' + gone[0], { method: 'DELETE', body: {} }); gone.shift(); }
+    };
+    if (p) { S.part = await api('/api/parts/' + p.id, { method: 'PATCH', body }); await saveUses(); await savePics(this); toast('Part saved'); }
     else {
       S.part = await api('/api/parts', { method: 'POST', body: { ...body, qty: $('#pfQty', m).value } });
-      for (const pic of pics) { try { S.part = await uploadFiles(`/api/parts/${S.part.part.id}/photos`, [pic.file], this, pic.keep ? { keep_bg: '1' } : pic.mask ? { mask: pic.mask } : {}); } catch (e) { } }
-      const use = $('#pfUse', m)?.value;
-      if (use) { try { S.part = await api(`/api/parts/${S.part.part.id}/usedin`, { method: 'POST', body: { product: use, qty: $('#pfUseQ', m).value } }); } catch (e) { } }
+      try { await savePics(this); } catch (e) { }
+      try { await saveUses(); } catch (e) { }
       toast(`${S.part.part.name} added`);
     }
     partDetail(); partsChanged();

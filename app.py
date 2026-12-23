@@ -3671,9 +3671,12 @@ def part_used_in(pid):
     code = str(d.get("product") or "")
     name, _ = bom_owner(c, code)
     q = qty_in(d.get("qty") or 0, "How many per unit")
+    was = c.execute("SELECT qty FROM bom WHERE product=? AND part_id=?", (code, pid)).fetchone()
+    if q == (was["qty"] if was else 0):
+        return jsonify(part_payload(c, pid))
     if q:
         c.execute("INSERT OR REPLACE INTO bom(product, part_id, qty) VALUES(?,?,?)", (code, pid, q))
-        log(c, w, "Parts list edited", f"{name}: {part_label(p)} x{num_out(q)}")
+        log(c, w, "Parts list edited", f"{name}: {part_label(p)} " + (f"x{num_out(was['qty'])} -> " if was else "") + f"x{num_out(q)}")
     else:
         c.execute("DELETE FROM bom WHERE product=? AND part_id=?", (code, pid))
         log(c, w, "Parts list edited", f"{name}: -{part_label(p)}")

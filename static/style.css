@@ -2032,3 +2032,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .po-l a{display:block;background:#fff;border:1px solid #fcd34d;border-radius:10px;padding:8px 12px;min-height:44px;color:#1f2937;font-weight:600;text-decoration:none;overflow-wrap:anywhere}
 .po-l em{display:block;font-style:normal;font-weight:400;font-size:12.5px;color:#78350f}
 .ph-chk{display:block;color:#b45309;font-weight:600;margin-top:2px}
+/* part form: the products that use the part */
+.pf-uh,.pf-u{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;gap:14px;align-items:center}
+.pf-uh{align-items:end}.pf-u+.pf-u{margin-top:8px}.pf-ux{width:44px;height:44px;padding:0;justify-content:center}.pf-ua{margin-top:6px}
+@media(max-width:700px){.pf-uh,.pf-u{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 44px;gap:8px}}

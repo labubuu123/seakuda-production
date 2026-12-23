@@ -2034,7 +2034,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .ph-chk{display:block;color:#b45309;font-weight:600;margin-top:2px}
 /* part form: the products that use the part */
 .pf-uh,.pf-u{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 44px;gap:14px;align-items:center}
-.pf-uh{align-items:end}.pf-u+.pf-u{margin-top:8px}.pf-ux{width:44px;height:44px;padding:0;justify-content:center}.pf-ua{margin-top:6px}
+.pf-uh{align-items:end}.pf-u+.pf-u{margin-top:8px}.pf-ux{width:44px;height:44px;padding:0;justify-content:center}
 @media(max-width:700px){.pf-uh,.pf-u{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 44px;gap:8px}}
 /* a part in the activity: opens the part */
 .lg-part{color:var(--blue);font-weight:600;cursor:pointer;text-decoration:none;padding:4px 0}

@@ -3160,7 +3160,7 @@ function partForm(p, photo, pre, check) {
       const opts = prods.some(b => b.product === u.product) || !u.product ? prods : [{ product: u.product, name: u.name }, ...prods];
       return `<div class="pf-u">${u.fresh ? `<input class="inp pf-un" data-i="${i}" maxlength="60" value="${esc(u.name || '')}" placeholder="New product name" aria-label="New product name" autocomplete="off">` : `<select class="inp" data-i="${i}" aria-label="Used in product"><option value="">Not now</option>${opts.map(b => `<option value="${b.product}"${b.product === u.product ? ' selected' : ''}>${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join('')}<option value="__new">+ New product…</option></select>`}
         <input class="inp pf-uq" data-i="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(String(u.qty))}" aria-label="How many in one unit"><button type="button" class="btn ghost pf-ux" data-i="${i}" title="Remove" aria-label="Remove">${IC.x}</button></div>`;
-    }).join('') + (uses.some(u => u.fresh) ? '<div class="small muted pf-ut">A new product is only for the inventory. It is not added to the production records.</div>' : '') + `<button type="button" class="btn sm ghost pf-ua">${IC.plus}Add another product</button>`;
+    }).join('') + (uses.some(u => u.fresh) ? '<div class="small muted pf-ut">A new product is only for the inventory. It is not added to the production records.</div>' : '');
     useBox.querySelectorAll('select').forEach(s => s.onchange = () => {
       const u = uses[s.dataset.i];
       if (s.value !== '__new') { u.product = s.value; return; }
@@ -3169,7 +3169,6 @@ function partForm(p, photo, pre, check) {
     useBox.querySelectorAll('.pf-un').forEach(n => n.oninput = () => { uses[n.dataset.i].name = n.value; });
     useBox.querySelectorAll('.pf-uq').forEach(n => n.oninput = () => { uses[n.dataset.i].qty = n.value; });
     useBox.querySelectorAll('.pf-ux').forEach(b => b.onclick = () => { uses.splice(+b.dataset.i, 1); if (!uses.length) uses.push({ product: '', qty: 1 }); drawUses(); });
-    useBox.querySelector('.pf-ua').onclick = () => { uses.push({ product: '', qty: 1 }); drawUses(); };
   };
   drawUses();
   api('/api/bom').then(all => { S.bomAll = prods = all; if (useBox.isConnected && !useBox.contains(document.activeElement)) drawUses(); }).catch(() => { });

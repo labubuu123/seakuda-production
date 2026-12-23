@@ -982,9 +982,18 @@ async function stepUnits(id, tab = 'now') {
 const logDetail = l => l.action === 'Serial mismatch checked'
   ? l.detail.replace(/^(\S+): /, '$1 - ').replace(/([A-Z]+):(\S+?)>(\S+?)(,|$)/g, (m, c, t, p, end) => `${prodName(c)} tested ${t}, packed ${p}${end ? ';' : ''}`)
   : l.detail;
+// the same, as HTML: a part in the line opens that part
+const logHtml = l => {
+  let s = logDetail(l) || '', out = '';
+  for (const [t, id] of l.parts || []) {
+    const i = s.indexOf(t); if (i < 0) continue;
+    out += `${esc(s.slice(0, i))}<a class="lg-part" data-act="partOpen" data-id="${id}">${esc(t)}</a>`; s = s.slice(i + t.length);
+  }
+  return out + esc(s);
+};
 function feedItem(l) {
   return `<div class="feed-i">${avatar(l.worker)}<div class="grow"><div><b>${esc(l.worker)}</b> · ${esc(l.action)}${l.serial ? ` · <a data-act="openSerial" data-serial="${esc(l.serial)}">${esc(l.serial)}</a>` : ''}</div>
-    <div class="muted small feed-d">${esc(logDetail(l))}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}</div></div></div>`;
+    <div class="muted small feed-d">${logHtml(l)}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}</div></div></div>`;
 }
 
 // ------------------------------------------------------------------ product list
@@ -3233,11 +3242,11 @@ async function showLog() {
         <div class="grow"><div class="lg-top"><b>${esc(l.worker)}</b><span class="lg-t">${esc((l.ts || '').slice(11, 16))}</span></div>
           <div class="lg-act">${esc(l.action)}${l.product ? ` <span class="lg-p">${esc(prodName(l.product))}</span>` : ''}</div>
           ${l.serial ? `<div class="lg-sn mono">${serTail(l.serial)}</div>` : ''}
-          ${l.detail ? `<div class="lg-d">${esc(logDetail(l))}</div>` : ''}</div></div>`;
+          ${l.detail ? `<div class="lg-d">${logHtml(l)}</div>` : ''}</div></div>`;
     }).join('');
     $('#logTable').innerHTML = rowsL.length ? `<div class="lg-cards">${cards}</div><table class="t lg-tbl"><thead><tr><th>Time</th><th>Worker</th><th>Product</th><th>Serial</th><th>Action</th><th>Detail</th></tr></thead><tbody>
       ${rowsL.map(l => `<tr ${l.serial ? `data-act="openSerial" data-serial="${esc(l.serial)}"` : ''}><td class="small" style="white-space:nowrap">${esc(l.ts)}</td><td><div class="row">${avatar(l.worker).replace('class="avatar"', 'class="avatar" style="width:26px;height:26px;font-size:10px;background:hsl(' + hue(l.worker) + ' 60% 33%)"')}${esc(l.worker)}</div></td>
-        <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${esc(logDetail(l))}</td></tr>`).join('')}</tbody></table>
+        <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${logHtml(l)}</td></tr>`).join('')}</tbody></table>
       ${got.length > n ? `<div class="lg-more"><span class="small muted">Showing the latest ${n}</span><button class="btn" id="lgMore">Show more</button></div>` : ''}` : '<div class="empty">No matching activity</div>';
     if ($('#lgMore')) $('#lgMore').onclick = e => { e.target.disabled = true; S.logN = n + LOG_PAGE; load().catch(() => { S.logN = n; e.target.disabled = false; }); };
   };

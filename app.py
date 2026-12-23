@@ -1625,7 +1625,7 @@ def summary():
             "item_no": p["item_no"] if "item_no" in p.keys() else "",
             "steps": steps,
         })
-    recent = rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25"))
+    recent = log_parts(c, rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25")))
     sets = set_counts(c, bid)
     low = [part_row(r) for r in c.execute("""SELECT * FROM parts WHERE active=1 AND min_qty IS NOT NULL AND qty<=min_qty
                                               ORDER BY qty / (min_qty + 1), name COLLATE NOCASE""")]
@@ -5407,6 +5407,35 @@ def download_batch_excel(bid):
 
 
 # ---------------------------------------------------------------- routes: log / excel
+def log_parts(c, entries):
+    """Which parts an activity line is about: [[the words in the line, part id]], so the page can open the part from there.
+    Found by the part number, or by the whole name for a part without one. Parts taken out of the inventory have no link."""
+    mine = [e for e in entries if (e["action"] or "").startswith(("Part ", "Parts list", "Stock ", "Photo search"))]
+    if not mine:
+        return entries
+    numbers, names, pats = {}, {}, []
+    for p in c.execute("SELECT id, part_no, name FROM parts WHERE active=1 ORDER BY id"):
+        no, name = (p["part_no"] or "").strip(), p["name"].strip()
+        (numbers if no else names)[(no or name).lower()] = p["id"]
+        pats.append((len(no or name), re.escape(no) + r"(?: " + re.escape(name) + r")?(?![\w-])" if no else
+                     re.escape(name) + r"(?=:| @| \(| x[\d.]|;|$)"))
+    if not pats:
+        return entries
+    any_part = "(" + "|".join(p for _, p in sorted(pats, key=lambda x: -x[0])) + ")"
+    first, listed = re.compile("^" + any_part, re.I), re.compile(r"(?:: |; )[+-]?" + any_part, re.I)
+    for e in mine:
+        got = []
+        for m in (listed.finditer(e["detail"] or "") if e["action"].startswith("Parts list") else [first.match(e["detail"] or "")]):
+            if m:
+                t = m.group(1).lower()
+                pid = names.get(t) or next((numbers[k] for k in sorted(numbers, key=len, reverse=True) if t == k or t.startswith(k + " ")), None)
+                if pid:
+                    got.append([m.group(1), pid])
+        if got:
+            e["parts"] = got
+    return entries
+
+
 @app.get("/api/log")
 def get_log():
     c = db()
@@ -5420,7 +5449,7 @@ def get_log():
     if request.args.get("date"):
         where.append("ts LIKE ?"); args.append(request.args["date"] + "%")
     n = min(max(request.args.get("limit", 1000, type=int), 1), 20000)
-    return jsonify(rows(c.execute(f"SELECT * FROM log WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", args + [n])))
+    return jsonify(log_parts(c, rows(c.execute(f"SELECT * FROM log WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", args + [n]))))
 
 
 @app.post("/api/export")

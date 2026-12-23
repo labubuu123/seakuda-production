@@ -2082,7 +2082,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
   #invList{padding-bottom:16px}
 }
 @media (max-width:350px){.ip .inv-ph{width:58px;height:58px}.card.ip{gap:10px;padding:10px}.ip .inv-q{min-width:54px;padding-left:8px}.ip .inv-q b{font-size:22px}}
-/* phone: a simple list - photo, name, part number and stock; the rest is on the part's page */
+/* phone: a simple list - photo, name, part number, location and stock; the rest is on the part's page */
 .inv-psel{display:none}
 @media (max-width:700px){
   .inv-h{align-items:center;margin-bottom:8px}
@@ -2100,7 +2100,8 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
   .ip .inv-ph{width:60px;height:60px;border:0;padding:0;border-radius:10px}
   .ip .inv-name{font-size:16px;font-weight:600}
   .ip .inv-pn{font-size:14px;color:var(--ink3)}
-  .ip-loc,.ip-use{display:none}
+  .ip-loc.none,.ip-use{display:none}
+  .ip-loc{font-size:13.5px;font-weight:500;margin-top:3px}.ip-loc>span{white-space:normal}
   .ip .inv-q{border:0;padding:0;min-width:56px;align-items:flex-end}
   .ip .inv-q b{font-size:24px}
 }

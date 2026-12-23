@@ -2323,35 +2323,38 @@ function lowStockAlert(low) {
 }
 const fmtQ = v => v === null || v === undefined ? '' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
 async function showInventory() {
-  S.inv = S.inv || { q: '', category: '', location: '', low: '', sort: 'name' };
+  S.inv = S.inv || { q: '', category: '', location: '', low: '', product: '', sort: 'name' };
   const f = S.inv;
   view().innerHTML = `
     <div class="page-h inv-h"><div><h1>Inventory</h1><p id="invSub">Parts and components in the store</p></div>
-      <div class="sp"></div><a class="btn inv-card" href="/measure-card" target="_blank" rel="noopener" title="Print the measuring card (once), to measure screws and small parts">${IC.ruler}<span>Measuring card</span></a><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
+      <div class="sp"></div><a class="btn inv-card" href="/measure-card" target="_blank" rel="noopener" title="Print the measuring card (once), to measure screws and small parts">${IC.ruler}<span>Measuring card</span></a><a class="btn inv-xl" href="/download/inventory" title="Export the inventory to Excel" aria-label="Export Excel">${IC.xl}<span>Export Excel</span></a><button class="btn pri lg inv-add" data-act="partNew">${IC.plus}Add part</button><button class="btn pri inv-addm" data-act="partAddAsk">${IC.plus}Add part</button><button class="btn inv-menu" data-act="invMenu" aria-label="More: Excel, labels, measuring card">${IC.more}</button></div>
     <div class="ss-tabs inv-tabs"><button class="${S.invView !== 'bom' ? 'on' : ''}" data-act="invView" data-v="parts">Parts</button><button class="${S.invView === 'bom' ? 'on' : ''}" data-act="invView" data-v="bom">Parts per product</button></div>
     ${S.invView === 'bom' ? '<div id="bomView"><div class="empty">Loading…</div></div>' : `<div class="card inv-bar ${S.invFiltOpen ? 'f-open' : ''}">
-      <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="Search name, part no., location…" value="${esc(f.q)}" autocomplete="off"></div>
+      <div class="inv-row1"><div class="search grow">${IC.search}<input class="inp" id="invQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="${matchMedia('(max-width:700px)').matches ? 'Search parts' : 'Search name, part no., location…'}" value="${esc(f.q)}" autocomplete="off"></div>
+        <button class="btn inv-find1" data-act="invFindAsk" aria-label="Find a part with the camera" title="Find a part with the camera"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9v6M12 9v6M16 9v6"/></svg></button>
         <button class="btn inv-filt ${S.invFiltOpen ? 'on' : ''}" id="invFilt" aria-label="Filter and sort" title="Filter and sort"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span class="inv-fn" id="invFn"></span></button>
         <div class="inv-tools">
           <button class="btn inv-tool cam-only" data-act="partCam" title="Scan a part number label (QR / barcode)">${IC.cam}<span>Scan label</span></button>
           <button class="btn inv-tool" data-act="partPhotoFind" title="Point the camera at a part to find which one it is">${IC.img}<span>Find by photo</span></button>
           <button class="btn inv-tool" data-act="partMeasure" title="Measure a part (e.g. a screw) on the measuring card">${IC.ruler}<span>Measure</span></button></div></div>
       <div class="inv-row2">
+        <select class="inp inv-psel" id="invPsel" aria-label="Product"></select>
         <select class="inp" id="invCat" aria-label="Category"></select>
         <select class="inp" id="invLoc" aria-label="Location"></select>
         <button class="chip ${f.low ? 'on' : ''}" id="invLow" title="Only parts at or below their low-stock level">Low stock <span class="c">0</span></button>
         <select class="inp" id="invSort" aria-label="Sort"><option value="name">Name A–Z</option><option value="part_no">Part number</option><option value="low">Low stock first</option><option value="qty">Fewest first</option><option value="updated">Recently changed</option></select>
       </div></div>
+    <div class="inv-prods" id="invProds"></div>
     <div id="invList"><div class="empty">Loading…</div></div>
-    <div class="inv-foot"><button class="btn sm" data-act="labelsList">${IC.file}Print QR labels for this list</button></div>`}
-    ${S.invView === 'bom' ? '' : `<button class="inv-fab" data-act="partNewPhoto" aria-label="Take a photo to add a part" title="Take a photo to add a part">${IC.cam}</button>`}`;
+    <div class="inv-foot"><button class="btn sm" data-act="labelsList">${IC.file}Print QR labels for this list</button></div>`}`;
   if (S.invView === 'bom') return loadBom();
   $('#invSort').value = f.sort;
   let tm; $('#invQ').oninput = e => { clearTimeout(tm); tm = setTimeout(() => { f.q = e.target.value.trim(); loadParts(); }, 250); };
   // phone: filters fold away behind one button (the list matters most); the button shows how many are set
-  const updFilt = () => { const n = [f.category, f.location, f.low, f.sort && f.sort !== 'name'].filter(Boolean).length, b = $('#invFn'); if (b) { b.textContent = n || ''; b.hidden = !n; } };
+  const updFilt = () => { const n = [f.category, f.location, f.low, f.product, f.sort && f.sort !== 'name'].filter(Boolean).length, b = $('#invFn'); if (b) { b.textContent = n || ''; b.hidden = !n; } };
   $('#invFilt').onclick = () => { S.invFiltOpen = !S.invFiltOpen; $('.inv-bar').classList.toggle('f-open', S.invFiltOpen); $('#invFilt').classList.toggle('on', S.invFiltOpen); };
   updFilt(); S.invUpdFilt = updFilt;
+  $('#invPsel').onchange = e => { f.product = e.target.value; loadParts(); };
   $('#invCat').onchange = e => { f.category = e.target.value; loadParts(); };
   $('#invLoc').onchange = e => { f.location = e.target.value; loadParts(); };
   $('#invSort').onchange = e => { f.sort = e.target.value; loadParts(); };
@@ -2370,16 +2373,28 @@ async function loadParts() {
   $('#invLow .c').textContent = d.low;
   if (S.invUpdFilt) S.invUpdFilt();
   $('#invSub').textContent = `Parts and components in the store · ${d.total} item${d.total === 1 ? '' : 's'}${d.low ? ` · ${d.low} low on stock` : ''}`;
-  const filtered = f.q || f.category || f.location || f.low;
+  // one tap: only the parts of one product
+  const chip = (v, name, n, dot) => `<button class="ip-c ${(f.product || '') === v ? 'on' : ''}" data-act="invProd" data-v="${v}" aria-pressed="${(f.product || '') === v}">${dot || ''}<span>${esc(name)}</span><em>${n}</em></button>`;
+  if (f.product && f.product !== '-' && !d.products.some(x => x.product === f.product)) { f.product = ''; return loadParts(); }
+  const pb = $('#invProds'), sx = pb.scrollLeft;
+  pb.innerHTML = d.products.length ? chip('', 'All', d.total) + d.products.map(x => chip(x.product, x.name, x.n, prodDot(x.product))).join('') + (d.no_product || f.product === '-' ? chip('-', 'No product', d.no_product) : '') : '';
+  pb.scrollLeft = sx;
+  $('#invPsel').innerHTML = [['', 'Product: all'], ...d.products.map(x => [x.product, x.name]), ['-', 'No product']].map(([v, n]) => `<option value="${v}" ${v === (f.product || '') ? 'selected' : ''}>${esc(n)}</option>`).join('');
+  $('#invPsel').classList.toggle('on', !!f.product);
+  const filtered = f.q || f.category || f.location || f.low || f.product;
   $('#invList').innerHTML = (f.low ? '' : lowStockAlert(d.low_parts)) + (d.parts.length ? `<div class="inv-grid">${d.parts.map(partCard).join('')}</div>`
     : `<div class="card empty"><div class="big">📦</div><b>${filtered ? 'Nothing matches' : 'No parts yet'}</b><p>${filtered ? 'Try another search, or clear the filters.' : 'Press “Add part” to add the first component or part in the store.'}</p></div>`);
 }
+const prodDot = code => `<i class="ip-d" style="background:${prod(code).color}"></i>`;
+const PIN = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.500C5 14.900 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/></svg>';
 function partCard(p) {
-  return `<div class="card inv-card ${p.low ? 'low' : ''}" data-act="partOpen" data-id="${p.id}" tabindex="0">
+  const out = !(p.qty > 0);
+  return `<div class="card inv-card ip ${p.low || out ? 'low' : ''}" data-act="partOpen" data-id="${p.id}" tabindex="0">
     <div class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</div>
     <div class="inv-b"><b class="inv-name">${esc(p.name)}</b>${p.part_no ? `<span class="mono inv-pn">${esc(p.part_no)}</span>` : ''}
-      <span class="inv-loc">${[p.location && '📍 ' + esc(p.location), p.category && esc(p.category)].filter(Boolean).join(' · ') || ''}</span></div>
-    <div class="inv-q"><b>${fmtQ(p.qty)}</b><small>${esc(p.unit || '')}</small>${p.low ? '<span class="inv-lowtag">Low</span>' : ''}</div>
+      <span class="ip-loc ${p.location ? '' : 'none'}">${PIN}<span>${p.location ? esc(p.location) : 'No location'}</span></span>
+      <span class="ip-use">${p.used_in.length ? p.used_in.map(x => `<span class="ip-p">${prodDot(x.product)}<span>${esc(x.name)}</span> ×${fmtQ(x.qty)}</span>`).join('') : '<span class="ip-p none">No product</span>'}${p.category ? `<span class="ip-cat">${esc(p.category)}</span>` : ''}</span></div>
+    <div class="inv-q"><b>${fmtQ(p.qty)}</b><small>${esc(p.unit || '')}</small>${out ? '<span class="inv-lowtag">None left</span>' : p.low ? '<span class="inv-lowtag">Low</span>' : ''}</div>
   </div>`;
 }
 // a hidden file / camera picker. It is put on the page (not left floating): on iPhones a picker that is not on the
@@ -2574,7 +2589,7 @@ async function loadBom() {
     <div class="bom-grid">${all.map(b => {
       const pc = prod(b.product);
       return `<div class="card bom-card"><div class="card-b">
-        <div class="bom-h">${b.own ? `<div class="prod-ic sm bom-own">${IC.box}</div>` : `<div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div>`}<span class="grow"><b>${esc(b.name)}${b.own ? ' <span class="pill bt-tag">own</span>' : ''}</b><small class="bom-no">${b.item_no ? `No. <span class="mono">${esc(b.item_no)}</span>` : 'No product number yet'}</small></span>
+        <div class="bom-h">${b.own ? `<div class="prod-ic sm bom-own">${IC.box}</div>` : `<div class="prod-ic sm" style="background:${pc.color}">${pc.icon}</div>`}<span class="grow"><b>${esc(b.name)}</b><small class="bom-no">${b.item_no ? `No. <span class="mono">${esc(b.item_no)}</span>` : 'No product number yet'}</small></span>
           ${b.item_no ? `<a class="btn sm ghost" href="/labels?prods=${encodeURIComponent(b.product)}" target="_blank" rel="noopener" title="Print a QR label with the product number">${IC.file}</a>` : ''}<button class="btn sm" data-act="bomEdit" data-p="${b.product}">${IC.edit}Edit</button></div>
         ${b.lines.length ? `<div class="bom-can ${b.can_build === 0 ? 'none' : b.can_build < 5 ? 'few' : ''}"><b>${b.can_build ?? '–'}</b><span>more ${esc(b.name)} can be built with the parts in store${b.limited_by.length ? `<small>Fewest: ${b.limited_by.map(esc).join(', ')}</small>` : ''}</span></div>
           <div class="bom-lines">${b.lines.map(l => `<div class="bom-l" data-act="partOpen" data-id="${l.id}"><span class="inv-ph">${l.photo ? `<img src="/api/partphotos/${l.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</span>
@@ -2660,7 +2675,7 @@ async function partUsedIn(pid, back) {
   const all = S.bomAll = await api('/api/bom');
   const m = modal({
     title: 'Used in which product?', sub: 'The part is added to that product\'s parts list.',
-    body: `<label class="f">Product</label><select class="inp" id="uiP">${all.map(b => `<option value="${b.product}">${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join('')}<option value="__new">+ New product or kit…</option></select>
+    body: `<label class="f">Product</label><select class="inp" id="uiP">${all.map(b => `<option value="${b.product}">${esc(b.name)}</option>`).join('')}<option value="__new">+ New product or kit…</option></select>
       <label class="f" style="margin-top:12px">How many in one unit</label><input class="inp" id="uiQ" type="number" inputmode="decimal" min="0" step="any" value="1">`,
     foot: `<button class="btn" id="uiBack">Cancel</button><button class="btn pri" id="uiSave">Save</button>`,
   });
@@ -3158,7 +3173,7 @@ function partForm(p, photo, pre, check) {
   const drawUses = () => {
     useBox.innerHTML = `<div class="pf-uh"><label class="f">Used in product <span class="muted">(optional)</span></label><label class="f">How many in one unit</label></div>` + uses.map((u, i) => {
       const opts = prods.some(b => b.product === u.product) || !u.product ? prods : [{ product: u.product, name: u.name }, ...prods];
-      return `<div class="pf-u">${u.fresh ? `<input class="inp pf-un" data-i="${i}" maxlength="60" value="${esc(u.name || '')}" placeholder="New product name" aria-label="New product name" autocomplete="off">` : `<select class="inp" data-i="${i}" aria-label="Used in product"><option value="">Not now</option>${opts.map(b => `<option value="${b.product}"${b.product === u.product ? ' selected' : ''}>${esc(b.name)}${b.own ? ' (own)' : ''}</option>`).join('')}<option value="__new">+ New product…</option></select>`}
+      return `<div class="pf-u">${u.fresh ? `<input class="inp pf-un" data-i="${i}" maxlength="60" value="${esc(u.name || '')}" placeholder="New product name" aria-label="New product name" autocomplete="off">` : `<select class="inp" data-i="${i}" aria-label="Used in product"><option value="">Not now</option>${opts.map(b => `<option value="${b.product}"${b.product === u.product ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}<option value="__new">+ New product…</option></select>`}
         <input class="inp pf-uq" data-i="${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(String(u.qty))}" aria-label="How many in one unit"><button type="button" class="btn ghost pf-ux" data-i="${i}" title="Remove" aria-label="Remove">${IC.x}</button></div>`;
     }).join('') + (uses.some(u => u.fresh) ? '<div class="small muted pf-ut">A new product is only for the inventory. It is not added to the production records.</div>' : '');
     useBox.querySelectorAll('select').forEach(s => s.onchange = () => {
@@ -3509,6 +3524,31 @@ const ACT = {
     const inp = fileInput(); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
     inp.onchange = async () => { const f = inp.files[0]; if (f) partForm(null, await smallPhoto(f, 1600), null, true); }; // smaller: the background comes off faster
     inp.click();
+  },
+  invProd: el => { S.inv.product = el.dataset.v; loadParts(); },
+  // phone: the three ways to find a part with the camera, behind one button
+  invFindAsk: () => {
+    const w = document.createElement('div'); w.className = 'pick-sheet';
+    w.innerHTML = `<div role="dialog" aria-modal="true"><button class="btn" data-k="partCam">${IC.cam}Scan label</button><button class="btn" data-k="partPhotoFind">${IC.img}Find by photo</button>
+      <button class="btn" data-k="partMeasure">${IC.ruler}Measure</button><button class="btn ghost" data-k="">Cancel</button></div>`;
+    w.onclick = e => {
+      const b = e.target.closest('button'); if (!b && e.target !== w) return;
+      e.stopPropagation(); w.remove(); if (b && b.dataset.k) ACT[b.dataset.k](b);
+    };
+    document.body.appendChild(w);
+  },
+  // phone: with a photo first (it also warns when the part is already there), or straight to the form
+  partAddAsk: () => {
+    if (!requireWorker()) return;
+    const w = document.createElement('div'); w.className = 'pick-sheet';
+    w.innerHTML = `<div role="dialog" aria-modal="true"><button class="btn pri" data-k="cam">${IC.cam}Take a photo of the part</button>
+      <button class="btn" data-k="form">${IC.edit}Fill in without a photo</button><button class="btn ghost" data-k="">Cancel</button></div>`;
+    w.onclick = e => {
+      const b = e.target.closest('button'); if (!b && e.target !== w) return;
+      e.stopPropagation(); w.remove();
+      if (b && b.dataset.k === 'cam') ACT.partNewPhoto(); else if (b && b.dataset.k) partForm(null);
+    };
+    document.body.appendChild(w);
   },
   invMenu: () => modal({
     title: 'Inventory', body: `<div class="mm">

@@ -3453,12 +3453,29 @@ def list_parts():
             where.append(f"{k}=?"); args.append(request.args[k])
     if request.args.get("low"):
         where.append("min_qty IS NOT NULL AND qty<=min_qty")
+    used = {}  # part -> the products it is used in
+    for r in c.execute("""SELECT b.part_id, b.product, b.qty, COALESCE(pr.name, g.name) AS name FROM bom b JOIN parts p ON p.id=b.part_id AND p.active=1
+                           LEFT JOIN products pr ON pr.code=b.product LEFT JOIN bom_groups g ON g.code=b.product AND g.active=1
+                           WHERE COALESCE(pr.name, g.name) IS NOT NULL ORDER BY pr.sort IS NULL, pr.sort, g.name COLLATE NOCASE"""):
+        used.setdefault(r["part_id"], []).append({"product": r["product"], "name": r["name"], "qty": num_out(r["qty"])})
     order = PART_SORTS.get(request.args.get("sort"), PART_SORTS["name"])
     photos = {r[0]: r[1] for r in c.execute("SELECT part_id, MIN(id) FROM part_photos WHERE ref=0 GROUP BY part_id")}
     parts = [part_row(r, photos.get(r["id"])) for r in
              c.execute(f"SELECT * FROM parts WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 5000", args)]
+    for p in parts:
+        p["used_in"] = used.get(p["id"], [])
+    products = {}  # the buttons above the list: each product with how many parts it has
+    for lst in used.values():
+        for x in lst:
+            products.setdefault(x["product"], {"product": x["product"], "name": x["name"], "n": 0})["n"] += 1
+    order_of = [r["code"] for r in c.execute("SELECT code FROM products ORDER BY sort")]
+    products = sorted(products.values(), key=lambda x: (order_of.index(x["product"]) if x["product"] in order_of else 999, x["name"].lower()))
+    want = request.args.get("product")
+    if want:  # '-' = parts that are in no product yet
+        parts = [p for p in parts if (not p["used_in"] if want == "-" else any(x["product"] == want for x in p["used_in"]))]
     facet = lambda k: [r[0] for r in c.execute(f"SELECT DISTINCT {k} FROM parts WHERE active=1 AND {k}<>'' ORDER BY {k} COLLATE NOCASE")]
-    return jsonify({"parts": parts, "categories": facet("category"), "locations": facet("location"),
+    return jsonify({"parts": parts, "products": products,
+                    "no_product": c.execute("SELECT COUNT(*) FROM parts WHERE active=1").fetchone()[0] - len(used), "categories": facet("category"), "locations": facet("location"),
                     "units": sorted({"pcs", "m", "kg", "box", "roll", "set", *facet("unit")}),
                     "low_parts": [part_row(r) for r in c.execute("""SELECT * FROM parts WHERE active=1 AND min_qty IS NOT NULL
                                     AND qty<=min_qty ORDER BY qty / (min_qty + 1), name COLLATE NOCASE""")],

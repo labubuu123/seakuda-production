@@ -4387,12 +4387,32 @@ def cut_background(path):
         return None
 
 
+def _clean_mask(a):
+    """What is kept (0..1) without specks. Newer iPhones change the pixels a web page reads from a drawn picture a
+    little (against tracking), so a background painted on the phone comes back with faint dots all over it."""
+    import numpy as np
+    import cv2
+    a = np.clip(np.asarray(a, "float32"), 0, 1)
+    a = np.where(a < 0.06, 0, np.where(a > 0.94, 1, a)).astype("float32")
+    n = cv2.connectedComponents((a > 0.5).astype("uint8"), connectivity=8)[0]
+    if n > 200:  # dots everywhere: smooth them away, the part itself is solid
+        k = cv2.medianBlur((a * 255).astype("uint8"), 7)
+        k = cv2.medianBlur(np.where(k > 127, 255, 0).astype("uint8"), 7)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(k, connectivity=8)
+        small = st[:, cv2.CC_STAT_AREA] < 0.0003 * k.size
+        k[small[lab]] = 0
+        a = cv2.GaussianBlur(k, (0, 0), 1).astype("float32") / 255
+        a = np.where(a < 0.06, 0, np.where(a > 0.94, 1, a)).astype("float32")
+    return a
+
+
 def _save_cut(folder, base, im, a):
     """Write <base>.jpg (the part on white, cropped around it) and mask_<base>.png (what is kept, for editing by
     hand). `im` is the original (RGB, at most 2000 px), `a` 0..1 of the same size. Returns the file name."""
     import numpy as np
     from PIL import Image
     h, w = a.shape
+    a = _clean_mask(a)
     mask = Image.fromarray((np.clip(a, 0, 1) * 255).astype("uint8"))
     mask.save(os.path.join(folder, f"mask_{base}.png"))
     white = Image.new("RGB", im.size, (255, 255, 255))

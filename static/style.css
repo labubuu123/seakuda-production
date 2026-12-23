@@ -2269,3 +2269,11 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .pick-sheet .pk-part{justify-content:flex-start;text-align:left;height:auto;padding:10px 12px;gap:12px;white-space:normal;width:100%}
 .pk-part .inv-ph{width:46px;height:46px;flex:none}.pk-part .grow{min-width:0}.pk-part b{display:block;font-size:15px;overflow-wrap:anywhere}.pk-part small{color:var(--ink3);font-weight:500}.pk-q{flex:none;font-weight:600}
 @media (min-width:701px){.pick-sheet:has(.pk-h){align-items:center}.pick-sheet:has(.pk-h)>div{border-radius:18px;padding:22px}}
+/* photo editor: zoom and "Result" (on white, as it will be saved) */
+.be-stage.white{background:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+.be-zoom{position:absolute;right:8px;bottom:8px;display:flex;gap:6px;z-index:2}
+.be-zoom button,.be-res{border:1px solid var(--line);background:#fffffff0;border-radius:12px;height:42px;min-width:42px;font:inherit;font-size:22px;font-weight:600;color:var(--ink);cursor:pointer;box-shadow:0 2px 8px rgba(15,23,42,.12)}
+.be-zoom button:disabled{opacity:.45;cursor:default}
+.be-res{position:absolute;left:8px;bottom:8px;z-index:2;font-size:14px;padding:0 14px}
+.be-res.on{background:var(--blue);border-color:var(--blue);color:#fff}
+@media (max-width:420px){.be-start .be-l{display:none}.be-start .be-s{display:inline}}

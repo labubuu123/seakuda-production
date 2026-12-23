@@ -2854,6 +2854,9 @@ async function measureFile(file) {
 async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail(); }
 // remove (or bring back) parts of a photo's background by hand: paint over the picture. Its own layer above
 // everything, so a form underneath (Add part) keeps what was typed.
+// how much of a point is kept: the mask comes as black and white, or (painted here before) as white that is more or
+// less see-through. Very faint = nothing: newer iPhones add tiny noise to what a page reads from a picture.
+const keptOf = (d, i) => { const v = d[i] * d[i + 3] / 255; return v < 16 ? 0 : v > 239 ? 255 : v; };
 async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   // automatic removal: the part photo's own, or else the photo sent to the PC to work it out (as Add part does)
   auto = auto || (async () => {
@@ -2871,7 +2874,7 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
         <button class="be-smart on" id="beSmart" title="Smart: a rough stroke finds the whole area. Tap for an exact brush." aria-pressed="true">✨<span> Smart</span></button>
         <button class="be-ib" id="beSize" title="Brush size" aria-label="Brush size: medium"><i class="be-dot" style="--d:12px"></i></button>
         <button class="be-ib" id="beUndo" disabled title="Undo" aria-label="Undo">↶</button></div>
-      <div class="be-stage"><canvas id="beCv"></canvas><div class="be-busy" id="beBusy" hidden>Finding the area…</div><div class="pls-wait" id="beWait">Loading…</div></div>
+      <div class="be-stage"><canvas id="beCv"></canvas><button type="button" class="be-res" id="beRes" aria-pressed="false">Result</button><div class="be-zoom"><button type="button" id="beOut" aria-label="Zoom out" disabled>−</button><button type="button" id="beIn" aria-label="Zoom in">+</button></div><div class="be-busy" id="beBusy" hidden>Finding the area…</div><div class="pls-wait" id="beWait">Loading…</div></div>
       <div class="be-start"><button class="btn" id="beAll">↺ Keep everything</button><button class="btn" id="beAuto" title="Work out the background again, automatically">✨ <span class="be-l">Remove background</span><span class="be-s">Auto remove</span></button></div></div>
     <div class="be-foot"><button class="btn" id="beCancel">Cancel</button><span class="grow"></span><button class="btn pri" id="beSave">${IC.check}Save</button></div></div>`;
   document.body.appendChild(m);
@@ -2888,7 +2891,7 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     mg.globalCompositeOperation = 'copy';
     if (im) mg.drawImage(im, 0, 0, W, H); else { mg.fillStyle = '#fff'; mg.fillRect(0, 0, W, H); }
     mg.globalCompositeOperation = 'source-over';
-    const d = mg.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = d.data[i]; d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; } mg.putImageData(d, 0, 0);
+    const d = mg.getImageData(0, 0, W, H); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = keptOf(d.data, i); d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; } mg.putImageData(d, 0, 0);
   };
   setMask(mk);
   // shown live as the result: what is kept as it is, what is removed only as a faint ghost (so it can be brought
@@ -2896,11 +2899,11 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tg = tmp.getContext('2d');
   const hints = document.createElement('canvas'); hints.width = W; hints.height = H; const hg = hints.getContext('2d'); // every smart stroke
   const cur = document.createElement('canvas'); cur.width = W; cur.height = H; const cg = cur.getContext('2d'); // the stroke being painted
-  let frame = 0;
+  let frame = 0, result = false; // result: on white, as it will be saved
   const paintNow = () => {
     frame = 0;
     g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, W, H);
-    g.globalAlpha = 0.16; g.drawImage(img, 0, 0); g.globalAlpha = 1;
+    if (!result) { g.globalAlpha = 0.16; g.drawImage(img, 0, 0); g.globalAlpha = 1; }
     tg.globalCompositeOperation = 'source-over'; tg.clearRect(0, 0, W, H); tg.drawImage(img, 0, 0);
     tg.globalCompositeOperation = 'destination-in'; tg.drawImage(mask, 0, 0);
     g.drawImage(tmp, 0, 0);
@@ -2908,6 +2911,24 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   };
   const draw = () => { if (!frame) frame = requestAnimationFrame(paintNow); }; // once a frame, so painting stays smooth on a phone
   draw();
+  $('#beRes', m).onclick = function () { result = !result; this.classList.toggle('on', result); this.setAttribute('aria-pressed', result); $('.be-stage', m).classList.toggle('white', result); draw(); };
+  // closer in for the small edges: two fingers, the mouse wheel or + / -. The brush keeps its size on the screen, so it gets finer
+  const stage = $('.be-stage', m), view = { z: 1, x: 0, y: 0 };
+  const place = () => {
+    const w = cv.offsetWidth, h = cv.offsetHeight, l = cv.offsetLeft, t = cv.offsetTop, keepIn = (v, off, len, box) => len * view.z <= box ? (box - len * view.z) / 2 - off : Math.min(-off, Math.max(box - off - len * view.z, v));
+    if (view.z <= 1.01) { view.z = 1; view.x = view.y = 0; } else { view.x = keepIn(view.x, l, w, stage.clientWidth); view.y = keepIn(view.y, t, h, stage.clientHeight); }
+    cv.style.transformOrigin = '0 0'; cv.style.transform = view.z === 1 ? '' : `translate(${view.x}px,${view.y}px) scale(${view.z})`;
+    $('#beOut', m).disabled = view.z === 1; $('#beIn', m).disabled = view.z >= 8;
+  };
+  const zoomAt = (z, cx, cy) => { // the point under the finger stays where it is
+    const r = stage.getBoundingClientRect(), px = cx - r.left - cv.offsetLeft, py = cy - r.top - cv.offsetTop; z = Math.min(8, Math.max(1, z));
+    view.x = px - (px - view.x) * z / view.z; view.y = py - (py - view.y) * z / view.z; view.z = z; place();
+  };
+  const step = f => { const r = stage.getBoundingClientRect(); zoomAt(view.z * f, r.left + r.width / 2, r.top + r.height / 2); };
+  $('#beIn', m).onclick = () => step(2); $('#beOut', m).onclick = () => step(0.5);
+  stage.addEventListener('wheel', e => { e.preventDefault(); zoomAt(view.z * (e.deltaY < 0 ? 1.25 : 0.8), e.clientX, e.clientY); }, { passive: false });
+  const fingers = new Map(); let pinch = null;
+  const two = () => { const [a, b] = [...fingers.values()]; return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1 }; };
   let mode = 'erase', size = 22, last = null, smart = true, busy = false, token = '';
   $('#beSmart', m).onclick = function () {
     if (allKept) { if (!smart) { smart = true; this.classList.add('on'); this.setAttribute('aria-pressed', true); this.innerHTML = '✨<span> Smart</span>'; $('#beTip', m).textContent = 'Scribble roughly over the background – the whole area goes.'; } return runAuto(); }
@@ -2920,7 +2941,7 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     this.firstChild.style.setProperty('--d', SIZES[k][1] + 'px'); this.setAttribute('aria-label', 'Brush size: ' + SIZES[k][2]); };
   const snap = () => { undo.push([mg.getImageData(0, 0, W, H), hg.getImageData(0, 0, W, H)]); if (undo.length > 12) undo.shift(); undoBtn.disabled = false; };
   undoBtn.onclick = () => { const u = undo.pop(); if (u) { mg.putImageData(u[0], 0, 0); hg.putImageData(u[1], 0, 0); draw(); } undoBtn.disabled = !undo.length; };
-  let allKept = !maskSrc; // nothing removed (just opened that way, or "Keep everything")
+  let wasAll = false, allKept = !maskSrc; // nothing removed (just opened that way, or "Keep everything")
   const autoBtn = $('#beAuto', m);
   const runAuto = once(async function () {
     const lbl = autoBtn.innerHTML; autoBtn.disabled = true; autoBtn.innerHTML = 'Removing…'; $('#beBusy', m).textContent = 'Removing the background…'; $('#beBusy', m).hidden = false; busy = true; $('.be-stage', m).classList.add('working');
@@ -2971,9 +2992,24 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
     }
     cg.clearRect(0, 0, W, H); busy = false; $('#beBusy', m).hidden = true; draw();
   };
-  cv.onpointerdown = e => { if (busy) return; e.preventDefault(); cv.setPointerCapture(e.pointerId); snap(); last = null; allKept = false; const [x, y, k] = at(e); paint(x, y, k); };
-  cv.onpointermove = e => { if (busy || !cv.hasPointerCapture(e.pointerId)) return; const [x, y, k] = at(e); paint(x, y, k); };
-  cv.onpointerup = cv.onpointercancel = () => { if (last && smart && !busy) smartStroke(); last = null; };
+  cv.onpointerdown = e => {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size === 2) { // a second finger: not painting but zooming, what the first one painted is taken back
+      e.preventDefault(); cv.setPointerCapture(e.pointerId);
+      if (last && !busy) { last = null; cg.clearRect(0, 0, W, H); undoBtn.onclick(); allKept = wasAll; }
+      pinch = two(); return;
+    }
+    if (busy || pinch || fingers.size > 1) return; e.preventDefault(); wasAll = allKept; cv.setPointerCapture(e.pointerId); snap(); last = null; allKept = false; const [x, y, k] = at(e); paint(x, y, k); };
+  cv.onpointermove = e => {
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch) {
+      if (fingers.size < 2) return;
+      const n = two(); view.x += n.x - pinch.x; view.y += n.y - pinch.y; zoomAt(view.z * n.d / pinch.d, n.x, n.y); pinch = n; return;
+    }
+    if (!last || busy || !cv.hasPointerCapture(e.pointerId)) return; const [x, y, k] = at(e); paint(x, y, k); };
+  cv.onpointerup = cv.onpointercancel = e => {
+    fingers.delete(e.pointerId); if (pinch) { if (!fingers.size) pinch = null; return; }
+    if (last && smart && !busy) smartStroke(); last = null; };
   $('#beSave', m).onclick = once(async function () {
     const blob = await new Promise(r => mask.toBlob(r, 'image/png'));
     try { await save(blob, { img, mask }); close(); } catch (e) { toast(e.message || 'Could not save', 'err'); }
@@ -3124,7 +3160,7 @@ function partForm(p, photo, pre, check) {
     const grey2alpha = async b => { // the saved cut-out is black and white; the PC expects what is kept as the see-through part of the picture
       const im = await createImageBitmap(b), c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
       const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height);
-      for (let i = 0; i < d.data.length; i += 4) d.data[i + 3] = d.data[i];
+      for (let i = 0; i < d.data.length; i += 4) d.data[i + 3] = keptOf(d.data, i);
       x.putImageData(d, 0, 0); return new Promise(r => c.toBlob(r, 'image/png'));
     };
     const turn = async () => {

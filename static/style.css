@@ -2301,3 +2301,12 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 @media (max-width:700px){.inv-tool,body.touch .inv-tool.cam-only{height:44px;white-space:nowrap}.inv-tools{gap:8px}}
 @media (max-width:380px){.inv-tool,body.touch .inv-tool.cam-only{flex-direction:column;height:56px;gap:3px;white-space:normal;line-height:1.1;font-size:12px}}
 .pf-ms{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:-4px}.pf-ms .btn svg{color:var(--blue)}.pf-ms #pfMsg{font-weight:600;color:var(--green);flex:1 1 auto}.pf-ms #pfMsg.bad{color:var(--red);flex-basis:100%;order:3}
+/* choose the parts to print QR labels for */
+.ql-top{display:flex;gap:10px;align-items:center;position:sticky;top:-20px;background:#fff;z-index:2;padding:6px 0 12px;margin-top:-6px}.ql-top .search{min-width:0}
+.ql-top .btn{flex:none;min-width:112px;justify-content:center;height:46px}
+.ql{border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.ql-i{display:flex;align-items:center;gap:12px;padding:9px 14px;cursor:pointer}.ql-i[hidden]{display:none}.ql-i+.ql-i{border-top:1px solid var(--line2)}
+.ql-i.on{background:#eff4ff}.ql-i input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--blue)}
+.ql-i .inv-ph{width:44px;height:44px;flex:none}.ql-i .grow{min-width:0}.ql-i b{display:block;font-size:15px;overflow-wrap:anywhere}.ql-i small{color:var(--ink3);font-size:13px}
+.ql-n{background:rgba(255,255,255,.25);border-radius:99px;padding:0 9px}
+@media (max-width:700px){.ql-top{top:-16px;gap:8px}.ql-top .btn{min-width:100px;padding:0 10px}.ql-i{padding:10px 12px}}

@@ -2352,7 +2352,7 @@ async function showInventory() {
       </div></div>
     <div class="inv-prods" id="invProds"></div>
     <div id="invList"><div class="empty">Loading…</div></div>
-    <div class="inv-foot"><button class="btn sm" data-act="labelsList">${IC.file}Print QR labels for this list</button></div>`}`;
+    <div class="inv-foot"><button class="btn sm" data-act="labelsList">${IC.file}Print QR labels</button></div>`}`;
   if (S.invView === 'bom' || S.invView === 'moves') api('/api/parts').then(d => invTotal(d.total)).catch(() => { });
   if (S.invView === 'bom') return loadBom();
   if (S.invView === 'moves') return showMoves();
@@ -2629,6 +2629,34 @@ async function partLiveScan() {
   };
   // two looks at a time, a moment apart: while one picture is being checked the next is already on its way
   tick(); CAM.timer = setTimeout(tick, 200);
+}
+
+// QR labels: tick the parts to print (the ones in the list now, so a filter there also shortens this list)
+async function labelsPick() {
+  const parts = $('#invList') && S.invData ? S.invData.parts : (await api('/api/parts')).parts, on = new Set();
+  if (!parts.length) return toast('No parts in the list', 'err');
+  const m = modal({
+    title: 'Print QR labels', sub: 'Tick the parts to print.', wide: true,
+    body: `<div class="ql-top"><div class="search grow">${IC.search}<input class="inp" id="qlQ" type="search" enterkeyhint="search" aria-label="Search parts" placeholder="Search parts" autocomplete="off"></div>
+        <button type="button" class="btn" id="qlAll"></button></div>
+      <div class="ql">${parts.map(p => `<label class="ql-i" data-s="${esc([p.name, p.part_no, p.location, p.category].filter(Boolean).join(' ').toLowerCase())}"><input type="checkbox" value="${p.id}">
+        <span class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</span>
+        <span class="grow"><b>${esc(p.name)}</b>${p.part_no && !p.no_name ? `<small class="mono">${esc(p.part_no)}</small>` : ''}</span></label>`).join('')}</div>
+      <div class="empty small" id="qlNone" hidden>Nothing matches</div>`,
+    foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="qlGo">${IC.file}<span>Print labels</span> <span class="ql-n" id="qlN"></span></button>`,
+  });
+  const all = $('#qlAll', m), rowsQ = [...m.querySelectorAll('.ql-i')], shown = () => rowsQ.filter(r => !r.hidden);
+  const draw = () => {
+    rowsQ.forEach(r => { const c = r.firstElementChild; c.checked = on.has(+c.value); r.classList.toggle('on', c.checked); });
+    const s = shown(); all.textContent = s.length && s.every(r => r.firstElementChild.checked) ? 'Deselect all' : 'Select all'; all.disabled = !s.length;
+    $('#qlN', m).textContent = on.size || ''; $('#qlN', m).hidden = !on.size; $('#qlGo', m).disabled = !on.size;
+  };
+  m.querySelector('.ql').onchange = e => { const id = +e.target.value; if (e.target.checked) on.add(id); else on.delete(id); draw(); };
+  // all = the ones shown: with a search it ticks only what was found
+  all.onclick = () => { const s = shown(), off = s.every(r => r.firstElementChild.checked); s.forEach(r => { const id = +r.firstElementChild.value; if (off) on.delete(id); else on.add(id); }); draw(); };
+  $('#qlQ', m).oninput = e => { const q = e.target.value.trim().toLowerCase(); rowsQ.forEach(r => { r.hidden = !r.dataset.s.includes(q); }); $('#qlNone', m).hidden = !!shown().length; draw(); };
+  $('#qlGo', m).onclick = () => { window.open('/labels?ids=' + parts.filter(p => on.has(p.id)).map(p => p.id).join(','), '_blank'); closeModal(); };
+  draw();
 }
 
 // ---- parts list per product: what one unit is made of, and how many more units the stock is enough for
@@ -3683,7 +3711,7 @@ const ACT = {
   invMenu: () => modal({
     title: 'Inventory', body: `<div class="mm">
       <a class="mm-row" href="/download/inventory" onclick="closeModal()"><i class="mi">${IC.xl}</i><span><b>Export Excel</b><small>Parts, parts lists and stock history</small></span></a>
-      <button class="mm-row" data-act="labelsList"><i class="mi">${IC.file}</i><span><b>Print QR labels</b><small>For the parts in the list now</small></span></button>
+      <button class="mm-row" data-act="labelsList"><i class="mi">${IC.file}</i><span><b>Print QR labels</b><small>Choose the parts to print</small></span></button>
       <a class="mm-row" href="/measure-card" target="_blank" rel="noopener" onclick="closeModal()"><i class="mi">${IC.ruler}</i><span><b>Measuring card</b><small>Print once, to measure screws and small parts</small></span></a>
       <button class="mm-row" data-act="invView" data-v="bom"><i class="mi">${IC.layers}</i><span><b>Parts per product</b><small>What each product is made of</small></span></button></div>`,
     foot: '<button class="btn" onclick="closeModal()">Close</button>' }),
@@ -3694,7 +3722,7 @@ const ACT = {
   bomNew: () => bomNew(),
   bomUse: el => bomUse(el.dataset.p),
   partUsedIn: () => partUsedIn(S.part.part.id, partDetail),
-  labelsList: () => { const ids = (S.invData?.parts || []).map(p => p.id); if (!ids.length) return toast('No parts in the list', 'err'); window.open('/labels?ids=' + ids.join(','), '_blank'); },
+  labelsList: () => labelsPick(),
   goLowStock: () => {
     S.inv = { q: '', category: '', location: '', sort: 'low', ...(S.inv || {}), low: '1' };
     if (location.hash === '#/inventory') showInventory(); else location.hash = '#/inventory';

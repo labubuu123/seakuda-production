@@ -2420,7 +2420,7 @@ async function loadParts() {
   $('#invLoc').innerHTML = opts(d.locations, f.location, 'Location: all'); $('#invLoc').classList.toggle('on', !!f.location);
   $('#invLow .c').textContent = d.low;
   if (S.invUpdFilt) S.invUpdFilt();
-  $('#invSub').textContent = `Parts and components in the store · ${d.total} item${d.total === 1 ? '' : 's'}${d.low ? ` · ${d.low} low on stock` : ''}`;
+  $('#invSub').innerHTML = `<span>Parts and components in the store</span>${d.low ? ` · <span>${d.low} low on stock</span>` : ''}`; // how many: on the Parts tab
   // one tap: only the parts of one product
   const chip = (v, name, n, dot) => `<button class="ip-c ${(f.product || '') === v ? 'on' : ''}" data-act="invProd" data-v="${v}" aria-pressed="${(f.product || '') === v}">${dot || ''}<span>${esc(name)}</span><em>${n}</em></button>`;
   if (f.product && f.product !== '-' && !d.products.some(x => x.product === f.product)) { f.product = ''; return loadParts(); }

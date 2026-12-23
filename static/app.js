@@ -539,7 +539,7 @@ function goList(code, extra) {
 function showTrace(q = '') {
   view().innerHTML = `
     ${lineTabs('trace')}
-    <div class="page-h"><div><h1>Trace</h1><p>Look up a serial number or work order in the production line records: what is inside it, what it is fitted in, and every station's result. Read only.</p></div></div>
+    <div class="page-h"><div><h1>Trace</h1><p class="ph-hide">Look up a serial number or work order in the production line records: what is inside it, what it is fitted in, and every station's result. Read only.</p></div></div>
     <div class="card tr-search"><div class="search">${IC.search}<input class="inp mono" id="trQ" aria-label="Serial number or work order" placeholder="Serial number or work order" value="${esc(q)}" autocomplete="off" enterkeyhint="search"></div>
       <button class="btn" id="trScan" aria-label="Scan">${IC.cam}<span>Scan</span></button><button class="btn pri" id="trGo">Search</button></div>
     <div id="trOut"></div>`;
@@ -716,7 +716,7 @@ async function showLineOverview(again) {
   clearTimeout(S.lineTm); // while the page stays open it fetches the latest every minute (the server keeps it 30 s)
   S.lineTm = setTimeout(() => { if (seq === S.navSeq && location.hash.replace(/\/$/, '') === '#/line' && !document.hidden) showLineOverview(true); }, 60000);
   if (again) { try { const y = scrollY; await lineOverviewDraw(await api('/api/line/overview')); scrollTo(0, y); } catch (e) { /* keep what is shown */ } return; }
-  view().innerHTML = `${lineTabs('ov')}<div class="page-h"><div><h1>Line overview</h1><p>Today and the last 14 days at every station of the production line. Updates by itself every minute.</p></div></div><div id="lnOut"><div class="card"><div class="empty">Loading…</div></div></div>`;
+  view().innerHTML = `${lineTabs('ov')}<div class="page-h"><div><h1>Line overview</h1><p class="ph-hide">Today and the last 14 days at every station of the production line. Updates by itself every minute.</p></div></div><div id="lnOut"><div class="card"><div class="empty">Loading…</div></div></div>`;
   let d; try { d = await api('/api/line/overview'); } catch (e) { if (seq === S.navSeq) $('#lnOut').innerHTML = lineErr(e); return; }
   if (seq !== S.navSeq) return;
   lineOverviewDraw(d);
@@ -779,7 +779,7 @@ function lineWoRows(ws) {
 }
 async function showLineWos() {
   const seq = S.navSeq;
-  view().innerHTML = `${lineTabs('wo')}<div class="page-h"><div><h1>Work orders</h1><p>The production line's work orders. Open one to see every serial number and its result at each station.</p></div></div>
+  view().innerHTML = `${lineTabs('wo')}<div class="page-h"><div><h1>Work orders</h1><p class="ph-hide">The production line's work orders. Open one to see every serial number and its result at each station.</p></div></div>
     <div class="card"><div class="toolbar"><div class="search">${IC.search}<input class="inp" id="lwQ" placeholder="Search work order or product" aria-label="Search work orders"></div></div><div id="lwF"></div><div class="ln-list" id="lwList"><div class="empty">Loading…</div></div></div>`;
   let ws; try { ws = await api('/api/line/workorders'); } catch (e) { if (seq === S.navSeq) $('#lwList').outerHTML = lineErr(e); return; }
   if (seq !== S.navSeq) return;
@@ -838,7 +838,7 @@ async function showLineWo(id) {
 }
 async function showLineFt() {
   const f = S.lineFt = S.lineFt || { wo: '', model: '', type: '', start: '', end: '' };
-  view().innerHTML = `${lineTabs('ft')}<div class="page-h"><div><h1>FT export</h1><p>Functional test results as CSV files, one file per test run (named serial number + test time), packed in one ZIP. The same columns as the production line's own export.</p></div></div>
+  view().innerHTML = `${lineTabs('ft')}<div class="page-h"><div><h1>FT export</h1><p class="ph-hide">Functional test results as CSV files, one file per test run (named serial number + test time), packed in one ZIP. The same columns as the production line's own export.</p></div></div>
     <div class="card ln-ft"><div class="ln-ftg">
       <label><span>Work order</span><select class="inp" id="ftWo"></select></label>
       <label><span>Product / part</span><select class="inp" id="ftModel"></select></label>
@@ -894,11 +894,11 @@ async function showDashboard() {
   const wip = sum(p => c(p, 'New') + c(p, 'In Progress'));
   const kpi = (lab, n, sub, icon, col, bg, act = '') => `<div class="card kpi ${act ? 'click' : ''}" ${act}><div class="kic" style="background:${bg};color:${col}">${icon}</div><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `${batchBar()}
-    <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
-      <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
+    <div class="page-h one"><div><h1>Production Summary</h1><p class="ph-hide">Live status of all Seakuda products · ${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
+      <div class="sp"></div><a class="btn hide-m" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
     ${lowStockAlert(S.summary.parts_low)}
     ${photosOpenAlert(S.summary.photos_open)}
-    <div class="kpis">
+    <div class="kpis strip">
       ${kpi('Total units', sum(p => p.total), 'All products in ' + esc(viewBatch().name || 'this batch'), IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
       ${kpi(sum(p => c(p, 'On Hold')) ? 'Failed / on hold' : 'Failed', sum(p => c(p, 'Failed') + c(p, 'On Hold')), 'Needs attention · tap to go through them', IC.alert, '#dc2626', '#fde8e8', 'data-act="queueFailed"')}
@@ -932,7 +932,7 @@ function prodCard(p) {
         <span class="n"></span><span class="nm"><span class="t">${esc(s.none_done.names)}: ${s.none_done.both ? 'both not done' : '2 or more not done'}</span></span>
         <div class="bar"><i style="width:${100 * s.none_done.ids.length / maxW}%;background:${pc.color}"></i></div>
         <span class="w ${s.none_done.ids.length ? '' : 'zero'}">${s.none_done.ids.length}</span></div>` : ''}`).join('') || `<div class="small muted" style="padding:6px">No steps yet. <a href="#/sequences/${p.code}">Add them in Process &amp; Tests</a></div>`}</div>
-    ${p.steps.some(s => !stepBusy(s)) ? `<button class="pipe-more" data-act="pipeAll" data-p="${p.code}" data-n="${p.steps.length}">${pipeMoreText(S.pipeAll?.has(p.code), p.steps.length)}</button>` : ''}
+    ${p.steps.length ? `<button class="pipe-more ${p.steps.some(s => !stepBusy(s)) ? '' : 'only-ph'}" data-act="pipeAll" data-p="${p.code}" data-n="${p.steps.length}">${pipeMoreText(S.pipeAll?.has(p.code), p.steps.length)}</button>` : ''}
     <div class="row" style="margin-top:14px"><a class="btn sm" href="#/product/${p.code}">Open ${esc(p.name)}</a>${p.burnin != null ? `<button class="btn sm bi-btn" data-act="goBurnIn" data-p="${p.code}">Burn In list <b>${p.burnin}</b></button>` : ''}</div>
   </div>`;
 }
@@ -1016,18 +1016,18 @@ async function showProduct(code) {
   const ps = S.summary.products.find(p => p.code === code) || { counts: {}, total: 0, steps: [] };
   view().innerHTML = `${batchBar()}
     ${prodSwitch(code)}
-    <div class="page-h"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
-      <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p>${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p>
+    <div class="page-h one"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
+      <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p class="ph-hide">${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p>
         ${ps.parts ? `<a class="prod-parts ${ps.parts.can_build === 0 ? 'none' : ps.parts.can_build < 5 ? 'few' : ''}" href="#/inventory" data-act="goBom">${IC.box}Parts in store: enough for <b>${ps.parts.can_build ?? '?'}</b> more${ps.parts.can_build !== null && ps.parts.can_build < 5 && ps.parts.limited_by.length ? ` · short of ${ps.parts.limited_by.map(esc).join(', ')}` : ''}</a>` : ''}</div>
       <div class="sp"></div>
-      <a class="btn" href="#/sequences/${code}">${IC.seq}Edit process</a>
-      ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}</div>
+      <a class="btn hide-m" href="#/sequences/${code}">${IC.seq}Edit process</a>
+      ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}<button class="btn ph-dots" data-act="prodMore" data-p="${code}" aria-label="More">${IC.more}</button></div>
     ${burnStep(ps) ? '<div class="card bi-card" id="biList"></div>' : ''}
     <div class="card">
       <div class="toolbar">
         <div class="chips">${['', ...STATUSES.filter(s => s !== 'Shipped' || ps.in_set || ps.counts[s])].map(s => `<button class="chip ${S.list.status === s ? 'on' : ''}" data-act="filterStatus" data-s="${s}">${s || 'All'} <span class="c">${s ? (ps.counts[s] || 0) : ps.total}</span></button>`).join('')}</div>
         <span class="grow"></span>
-        <div class="search">${IC.search}<input class="inp" id="listQ" aria-label="Search serial or remark" placeholder="Search serial or remark…" value="${esc(S.list.q)}"></div>
+        <div class="search">${IC.search}<input class="inp" id="listQ" aria-label="Search serial or remark" placeholder="Search serial or remark…" value="${esc(S.list.q)}"></div><button class="btn ph-filt" type="button" data-act="phFilt" aria-label="Filter and sort"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button>
         <select class="inp ${S.list.step ? 'on' : ''}" id="listStep" aria-label="Process step" title="Show only units at this process step">
           <option value="">All processes</option>${(nos => ps.steps.map((st, i) => `<option value="${st.id}">At ${nos[i]}. ${esc(st.name)}</option>`).join(''))(stepNos(ps.steps))}</select>
         <select class="inp" id="listSort" aria-label="Sort">
@@ -1048,7 +1048,8 @@ async function loadBurnIn(code, st, pre) {
   const units = await (pre || api('/api/burnin?' + new URLSearchParams({ product: code, batch: viewBatchId() || '' })));
   const el = $('#biList'); if (!el) return;
   const typing = document.activeElement && document.activeElement.id === 'biScan';
-  el.innerHTML = `<div class="bi-h"><div class="grow"><b>Burn In list</b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit below when it goes into burn in'}</span></div></div>
+  el.classList.toggle('shut', !units.length && !S.biOpen);
+  el.innerHTML = `<div class="bi-h" data-act="biOpen"><div class="grow"><b>Burn In list <em class="ph-only">${units.length}</em></b><span class="muted small">${units.length ? `${units.length} unit${units.length > 1 ? 's' : ''} in burn in · tick Burn In when finished and it leaves the list` : 'Empty · scan a unit below when it goes into burn in'}</span></div>${units.length ? '' : `<i class="bi-chev ph-only">${IC.down}</i>`}</div>
     ${isCurView() ? `<form class="bi-scan" id="biForm" autocomplete="off"><input class="inp mono" id="biScan" aria-label="Scan a serial number into the Burn In list" placeholder="Scan serial no." enterkeyhint="go"><button class="btn cam-only" type="button" data-act="biCam" title="Scan with the camera">${IC.cam}</button><button class="btn bi-pick" type="button" data-act="biPick" data-p="${esc(code)}" title="Choose from the units waiting for Burn In">${IC.seq}<span>Choose</span></button><button class="btn pri" type="submit">Add</button></form>` : ''}
     ${units.length ? `<div class="bi-list">${units.map(u => {
       const other = (u.next_step || '').split(' / ').filter(n => n.trim() && n.trim().toLowerCase() !== 'burn in');
@@ -1127,7 +1128,7 @@ async function loadUnits(code, pre) {
     ${units.map(u => {
       const pct = u.total_count ? 100 * u.done_count / u.total_count : 0;
       const col = u.status === 'Failed' ? 'var(--red)' : u.status === 'Completed' || u.status === 'Shipped' ? 'var(--green)' : prod(code).color;
-      return `<tr data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}${u.batch_id !== viewBatchId() ? ` <span class="pill bt-tag" title="This unit is in another batch">${esc(u.batch_name || '')}</span>` : ''}</td>
+      return `<tr class="${u.status === 'Completed' || u.status === 'Shipped' ? 'u-ok' : ''}" data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}${u.batch_id !== viewBatchId() ? ` <span class="pill bt-tag" title="This unit is in another batch">${esc(u.batch_name || '')}</span>` : ''}</td>
         <td class="c-st">${pill(u.status)}</td><td class="c-prog"><div class="prog"><div class="bar"><i style="width:${pct}%;background:${col}"></i></div><span>${u.done_count}/${u.total_count}</span></div></td>
         <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>${u.fail_remark || u.fail_value ? `<div class="fail-rmk">${u.fail_value ? `<b>${esc(u.fail_value)}</b>${u.fail_remark ? ' · ' : ''}` : ''}${u.fail_remark ? '“' + esc(u.fail_remark) + '”' : ''}</div>` : ''}` : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
         <td class="small c-upd"><div>${esc(u.updated_by || u.created_by)}</div><div class="faint">${fmtT(u.updated_at || u.created_at)}</div></td></tr>`;
@@ -1270,9 +1271,9 @@ function renderDrawer() {
         <div class="ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="25" fill="none" stroke="#eef1f6" stroke-width="4.5"/><circle cx="29" cy="29" r="25" fill="none" stroke="${col}" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="${C * pct} ${C}"/></svg><b>${Math.round(pct * 100)}<small>%</small></b></div>
         <div class="grow"><div class="row"><span class="small" style="color:${pc.color};font-weight:700;text-transform:uppercase;letter-spacing:.08em">${esc(prodName(u.product))}</span>${pill(u.status)}</div>
           <h2>${esc(u.serial)}</h2></div>
-        <button class="btn icon ghost" data-act="closeDrawer" title="Close (Esc)">${IC.x}</button>
+        ${ub && ub.status === 'Closed' ? '' : `<button class="btn icon ghost ph-dots" data-act="unitMore" aria-label="More">${IC.more}</button>`}<button class="btn icon ghost" data-act="closeDrawer" title="Close (Esc)">${IC.x}</button>
       </div>
-      <div class="dr-meta"><span>Steps <b>${u.done_count}/${u.total_count}</b></span><span>Created <b>${fmtT(u.created_at)}</b> by <b>${esc(u.created_by)}</b></span>
+      <div class="dr-meta"><span>Steps <b>${u.done_count}/${u.total_count}</b></span><span class="ph-hide">Created <b>${fmtT(u.created_at)}</b> by <b>${esc(u.created_by)}</b></span>
         ${u.remark ? `<span>Remark <b>${esc(u.remark)}</b></span>` : ''}</div>
       ${uset ? `<div class="dr-set on">${IC.ship}<span class="grow">${uset.status === 'Shipped' ? 'Shipped in set' : 'In set'} <b>${esc(uset.set_no)}</b>${uset.serial ? ` <span class="ser small">· ${esc(uset.serial)}</span>` : ''}${u.status === 'Failed' && uset.status !== 'Shipped' ? '<small class="dr-set-fail">Failed: retest it, or replace it in the set</small>' : ''}</span><button class="btn sm pri" data-act="openSet" data-id="${uset.id}">Open set</button></div>`
         : (S.meta?.products.find(p => p.code === u.product) || {}).in_set ? `<div class="dr-set">${IC.ship}<span class="grow">Not in a set yet</span></div>` : ''}
@@ -1280,7 +1281,7 @@ function renderDrawer() {
         ${u.state !== 'shipped' && u.state !== 'scrapped' && !u.set_id ? `<button class="btn sm" data-act="moveUnitBatch">Move to current batch</button>` : ''}</div>` : ''}
       ${drDischarge(u, uset)}
       ${S.unit.photos ? `<div class="dr-set dr-ph ${S.unit.photos.n ? 'on' : ''}">${IC.cam}<span class="grow">Outside photos <b>${S.unit.photos.n} / ${S.unit.photos.of}</b>${S.unit.photos.check && !locked ? `<small class="ph-chk"><span>Not saved yet</span>: ${S.unit.photos.check}</small>` : ''}</span>${S.unit.photos.n || !locked ? `<a class="btn sm" href="/unit3d/${u.id}">${S.unit.photos.check && !locked ? 'Check photos' : S.unit.photos.n ? 'View in 3D' : 'Add photos'}</a>` : ''}</div>` : ''}
-      <div class="dr-actions">
+      <div class="dr-actions ${u.state === 'active' ? 'hide-m' : ''}">
         ${ub && ub.status === 'Closed' ? '<span class="small muted">Closed batch · read-only</span>' : `<button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
         ${u.state !== 'active' ? `<button class="btn sm" data-act="setState" data-state="active">${u.state === 'hold' ? 'Resume' : 'Reactivate'}</button>` : ''}
         ${u.state !== 'scrapped' && u.state !== 'shipped' ? `<button class="btn sm ghost dr-scrap" style="color:var(--red)" data-act="setState" data-state="scrapped">Scrap</button>` : ''}`}
@@ -1335,7 +1336,7 @@ function stepCard(s, i, u, locked) {
   const cls = ['step', !s.applies ? 'na' : '', s.done && s.result === 'FAIL' ? 'fail' : s.done ? 'done' : '', isNext ? 'next' : ''].join(' ');
   const lim = limitText(s);
   let out = `<div class="${cls}" data-step="${s.step_id}"><div class="num">${s.done ? (s.result === 'FAIL' ? '✕' : s.result === 'N/A' ? '–' : '✓') : i}</div><div>
-    <div class="step-name">${esc(s.name)}<span class="kind k-type">${KIND[s.kind].label}</span>${!s.applies ? '<span class="kind">not required</span>' : ''}${isNext ? '<span class="kind" style="color:var(--blue);border-color:#bcd0ff">next</span>' : ''}</div>
+    <div class="step-name" ${s.done && s.result !== 'FAIL' && !editing ? 'data-act="stepOpen"' : ''}>${esc(s.name)}${(s.files || []).length ? `<span class="st-clip ph-only">${IC.clip}${s.files.length}</span>` : ''}${s.done && s.result !== 'FAIL' && !editing ? `<i class="st-chev ph-only">${IC.down}</i>` : ''}<span class="kind k-type">${KIND[s.kind].label}</span>${!s.applies ? '<span class="kind">not required</span>' : ''}${isNext ? '<span class="kind" style="color:var(--blue);border-color:#bcd0ff">next</span>' : ''}</div>
     ${s.instructions ? `<div class="step-ins">${esc(s.instructions)}</div>` : ''}${lim ? `<div class="step-lim">${lim}</div>` : ''}`;
   if (s.done && !editing) {
     const shown = s.result === 'N/A' || (s.kind === 'check' && s.result === 'FAIL') ? '' : s.kind === 'check' ? '<span style="color:var(--green)">Done</span>' : s.kind === 'passfail' ? '' : `${esc(s.value)}${s.unit ? ' <span class="muted" style="font-weight:500">' + esc(s.unit) + '</span>' : ''}`;
@@ -1666,7 +1667,7 @@ async function showAnalysis() {
   d.products.forEach(p => { const x = fpy[p.code] || {}; p.fpy = x.first_pass_yield ?? null; p.done_today = x.completed_today || 0; p.new_today = x.created_today || 0; });
   const period = PERIODS.find(p => p[0] === days)[1].toLowerCase();
   view().innerHTML = `${batchBar()}
-    <div class="page-h"><div><h1>Failure analysis</h1><p>How many times each process step has failed${days ? ' · ' + (days === '1' ? 'today' : 'last ' + period) : ''}. Click a bar to see the serial numbers.</p></div>
+    <div class="page-h"><div><h1>Failure analysis</h1><p class="ph-hide">How many times each process step has failed${days ? ' · ' + (days === '1' ? 'today' : 'last ' + period) : ''}. Click a bar to see the serial numbers.</p></div>
       <div class="sp"></div><div class="seg">${PERIODS.map(([v, l]) => `<button class="${v === days ? 'on' : ''}" data-act="anDays" data-d="${v}">${l}</button>`).join('')}</div></div>
     <div class="an-grid">${d.products.map(p => anCard(p, days)).join('')}</div>`;
 }
@@ -1748,7 +1749,7 @@ async function showShipping() {
   const nP = setProducts().length, vb = viewBatch(), canAdd = isCurView() && vb.status !== 'Closed';
   const ssv = S.ssView || 'cards';
   view().innerHTML = `${batchBar()}
-    <div class="page-h"><div><h1>Sets</h1><p>Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
+    <div class="page-h one"><div><h1>Sets</h1><p class="ph-hide">Final stage: one of each product (${setProducts().map(p => esc(p.name)).join(' + ')}) is packed together as a set.</p></div>
       <div class="sp"></div>${canAdd ? `<button class="btn pri lg" data-act="newSet">${IC.plus}New set</button>` : ''}</div>
     <div class="ss-tabs">${[['cards', 'Sets', sets.length], ['dis', 'Battery discharge', packing.filter(x => x.units.some(u => u.product === 'BATTERY') && !x.dis_at).length], ['soc', 'SOC Chart', sets.filter(x => (x.files || []).some(isCsv)).length]].map(([v, l, n]) => `<button class="${ssv === v ? 'on' : ''}" data-act="ssView" data-v="${v}"><span class="ss-tl">${l === 'Battery discharge' ? '<span class="ph-hide">Battery discharge</span><span class="ph-only">Discharge</span>' : l}</span><span class="c">${n}</span></button>`).join('')}</div>
     ${ssv === 'soc' ? '<div id="socTab"></div>' : ssv === 'dis' ? dischargeList(sets) : `<div class="ss-top"><h3 class="sec-h">Packing <span class="c">${packing.length}</span>
@@ -1797,11 +1798,11 @@ async function showSet(id) {
   const closedB = set.batch && set.batch.status === 'Closed';
   const open = set.status === 'Packing' && !closedB, full = set.units.length === P.length;
   view().innerHTML = `
-    <div class="page-h"><div><a class="small" href="#/shipping" ${set.batch && set.batch.id !== viewBatchId() ? `data-act="viewBatchSets" data-id="${set.batch.id}"` : ''}>← All sets</a>${set.batch ? ` <span class="small muted">· ${esc(set.batch.name)}</span>` : ''}<h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
+    <div class="page-h one"><div><a class="small" href="#/shipping" ${set.batch && set.batch.id !== viewBatchId() ? `data-act="viewBatchSets" data-id="${set.batch.id}"` : ''}>← All sets</a>${set.batch ? ` <span class="small muted">· ${esc(set.batch.name)}</span>` : ''}<h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
       <p>${set.status !== 'Shipped' ? (full ? `All ${P.length} products packed · ${(w => w ? `<b style="color:var(--blue)">${w} still in progress</b>` : '<b style="color:var(--green)">all steps done</b>')(set.units.filter(u => !unitDone(u)).length)}` : `${set.units.length} of ${P.length} products packed`) : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
       <div class="sp"></div>
-      ${open ? `<button class="btn ghost" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
-      <button class="btn" data-act="setRemark">${IC.edit}Remark</button>
+      ${open ? `<button class="btn ghost hide-m" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
+      <button class="btn hide-m" data-act="setRemark">${IC.edit}Remark</button>${closedB ? '' : `<button class="btn ph-dots" data-act="setMore" aria-label="More">${IC.more}</button>`}
 </div>
     <div class="card set-serial"><div class="card-b"><div class="ss-lab">Set serial no.</div>
       ${set.serial ? `<b class="ser ss-val">${esc(set.serial)}</b>` : '<span class="muted ss-val">Not added yet</span>'}
@@ -2150,7 +2151,7 @@ async function showBatches() {
   if (seq !== S.navSeq) return;
   S.meta.batches = bs; S.meta.current_batch = (bs.find(b => b.current) || {}).id;
   view().innerHTML = `
-    <div class="page-h"><div><h1>Batches</h1><p>Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.</p></div>
+    <div class="page-h one"><div><h1>Batches</h1><p class="ph-hide">Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.</p></div>
       <div class="sp"></div><button class="btn pri lg" data-act="newBatch">${IC.plus}Start new batch</button></div>
     <div class="bt-grid">${bs.map(batchCard).join('')}</div>`;
 }
@@ -2163,7 +2164,7 @@ function batchCard(b) {
     ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.finished} of ${tgt} planned sets finished</div>` : ''}
     <div class="small muted bt-dates">Started ${fmtT(b.created_at)}${b.closed_at ? ` · closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}` : ''}</div>
     ${b.status === 'Open' && (left.sets || left.units) ? `<div class="small bt-left">${left.sets} set${left.sets === 1 ? '' : 's'} not finished · ${left.units} unit${left.units === 1 ? '' : 's'} not in a finished set</div>` : ''}
-    ${(t => Object.keys(t).length ? `<div class="small muted">Target: ${Object.entries(t).map(([c, n]) => `${n} ${esc(prodName(c))}`).join(' · ')}</div>` : '')((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })())}
+    ${(t => Object.keys(t).length ? `<div class="small muted bt-tgts">Target: ${Object.entries(t).map(([c, n]) => `${n} ${esc(prodName(c))}`).join(' · ')}</div>` : '')((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })())}
     ${b.remark ? `<div class="small bt-rmk">${esc(b.remark)}</div>` : ''}
     <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a>
       <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit name, customer, date">${IC.edit}</button>
@@ -2249,7 +2250,7 @@ async function showSequences(code) {
   if (seq !== S.navSeq) return;
   const pc = prod(code);
   view().innerHTML = `
-    <div class="page-h"><div><h1>Process & Test Sequences</h1><p>The steps every unit must go through. Changes apply to units still in production; completed units keep their own record.</p></div></div>
+    <div class="page-h"><div><h1>Process & Test Sequences</h1><p class="ph-hide">The steps every unit must go through. Changes apply to units still in production; completed units keep their own record.</p></div></div>
     <div class="chips" style="margin-bottom:16px">${S.meta.products.map(p => `<a class="chip ${p.code === code ? 'on' : ''}" href="#/sequences/${p.code}" style="text-decoration:none"><i class="dot" style="width:9px;height:9px;border-radius:3px;background:${prod(p.code).color}"></i>${esc(p.name)}</a>`).join('')}</div>
     <div class="card">
       <div class="card-h sq-h" style="padding-bottom:14px;border-bottom:1px solid var(--line)"><div class="prod-ic" style="background:${pc.color};width:36px;height:36px;border-radius:10px">${pc.icon}</div>
@@ -2263,8 +2264,9 @@ async function showSequences(code) {
           <div class="acts">
             <button class="btn sm icon ghost" data-act="moveStep" data-id="${s.id}" data-d="-1" ${i === 0 ? 'disabled' : ''} title="Move up">${IC.up}</button>
             <button class="btn sm icon ghost" data-act="moveStep" data-id="${s.id}" data-d="1" ${i === steps.length - 1 ? 'disabled' : ''} title="Move down">${IC.down}</button>
-            <button class="btn sm" data-act="stepForm" data-id="${s.id}">${IC.edit}Edit</button>
-            <button class="btn sm ghost" data-act="toggleStep" data-id="${s.id}" data-on="${s.active ? 0 : 1}">${s.active ? 'Disable' : 'Enable'}</button>
+            <button class="btn sm icon ghost ph-dots" data-act="seqMore" data-id="${s.id}" aria-label="More">${IC.more}</button>
+            <button class="btn sm hide-m" data-act="stepForm" data-id="${s.id}">${IC.edit}Edit</button>
+            <button class="btn sm ghost hide-m" data-act="toggleStep" data-id="${s.id}" data-on="${s.active ? 0 : 1}">${s.active ? 'Disable' : 'Enable'}</button>
           </div></div>`).join(''))(stepNos(steps)) || '<div class="empty">No steps yet - add the first one.</div>'}</div>
     </div>`;
   S.seqSteps = steps;
@@ -3262,11 +3264,11 @@ const LOG_PAGE = 50;
 async function showLog() {
   const q = S.logQ;
   view().innerHTML = `
-    <div class="page-h"><div><h1>Activity Log</h1><p>Every action is recorded with worker name and time. This also goes into the Excel file.</p></div></div>
-    <div class="card"><div class="toolbar">
+    <div class="page-h"><div><h1>Activity Log</h1><p class="ph-hide">Every action is recorded with worker name and time. This also goes into the Excel file.</p></div></div>
+    <div class="card"><div class="toolbar ${q.product || q.date ? 'f-open' : ''}">
       <label class="lg-f"><span>Product</span><select class="inp" id="lgP"><option value="">All products</option>${S.meta.products.map(p => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select></label>
       <label class="lg-f"><span>Date</span><input class="inp" id="lgD" type="date" value="${q.date}"></label>
-      <div class="search">${IC.search}<input class="inp" id="lgQ" aria-label="Search the log" placeholder="Serial, action, detail…" value="${esc(q.q)}"></div>
+      <div class="search">${IC.search}<input class="inp" id="lgQ" aria-label="Search the log" placeholder="Serial, action, detail…" value="${esc(q.q)}"></div><button class="btn ph-filt" type="button" data-act="phFilt" aria-label="Filter and sort"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button>
       <span class="grow"></span>${q.product || q.date || q.q ? '<button class="btn sm ghost" id="lgClear">Clear filters</button>' : ''}</div>
       <div class="tbl-wrap" id="logTable"></div></div>`;
   $('#lgP').value = q.product;
@@ -3306,7 +3308,7 @@ async function showSettings() {
   if (seq !== S.navSeq) return;
   const st = S.meta.excel, bk = S.meta.backup || {};
   view().innerHTML = `
-    <div class="page-h"><div><h1>Workers & Excel</h1><p>Manage who can record work, and the Excel record file.</p></div></div>
+    <div class="page-h"><div><h1>Workers & Excel</h1><p class="ph-hide">Manage who can record work, and the Excel record file.</p></div></div>
     <div class="dash-cols two-cols">
       <div class="card"><div class="card-h"><h3>Workers</h3></div><div class="card-b">
         <div class="row" style="margin-bottom:14px"><input class="inp" id="swName" placeholder="New worker name"><button class="btn pri" data-act="addWorker">${IC.plus}Add</button></div>
@@ -3315,15 +3317,15 @@ async function showSettings() {
       </div></div>
       <div class="card"><div class="card-h"><h3>Excel record file</h3></div><div class="card-b">
         <div class="banner ${st.ok ? 'green' : st.ok === false ? 'amber' : 'gray'}">${st.ok ? IC.check : IC.alert}<span>${esc(st.message)}${st.last_export ? ' · last update ' + esc(st.last_export) : ''}</span></div>
-        <label class="f">File location</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(S.meta.excel_path)}</div>
-        <p class="small muted">The Excel file is rewritten automatically a moment after every change. It contains a Summary sheet, one sheet per product (one row per unit, one column per step), a Test Details sheet for pivot tables, the process sequences and the full activity log.<br><br><b>Tip:</b> If someone has the file open in Excel it cannot be updated - the app keeps retrying and catches up as soon as it is closed. To view it while working, use “Download copy”.</p>
+        <details class="hlp" ${isPhone() ? '' : 'open'}><summary>Details</summary><label class="f">File location</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(S.meta.excel_path)}</div>
+        <p class="small muted">The Excel file is rewritten automatically a moment after every change. It contains a Summary sheet, one sheet per product (one row per unit, one column per step), a Test Details sheet for pivot tables, the process sequences and the full activity log.<br><br><b>Tip:</b> If someone has the file open in Excel it cannot be updated - the app keeps retrying and catches up as soon as it is closed. To view it while working, use “Download copy”.</p></details>
         <div class="row"><button class="btn pri" data-act="exportNow">${IC.xl}Update Excel now</button><a class="btn" href="/download/excel">Download copy</a></div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Backup</h3></div><div class="card-b">
         <div class="banner ${bk.ok ? 'green' : bk.ok === false ? 'amber' : 'gray'}">${bk.ok ? IC.check : IC.alert}<span>${esc(bk.message || '')}${bk.last ? ' · ' + esc(fmtT(bk.last)) : ''}</span></div>
         ${bk.local_error ? `<div class="banner amber">${IC.alert}<span>${esc(bk.local_error)}</span></div>` : ''}
-        <label class="f">Backup folder</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(bk.folder || '')}</div>
-        <p class="small muted">Once a day the app saves a copy of all records (and the Excel file) in this folder, and copies every attached file. The last 30 days are kept. When the folder is in OneDrive, the copy also goes to the cloud, so nothing is lost if this PC breaks.</p>
+        <details class="hlp" ${isPhone() ? '' : 'open'}><summary>Details</summary><label class="f">Backup folder</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(bk.folder || '')}</div>
+        <p class="small muted">Once a day the app saves a copy of all records (and the Excel file) in this folder, and copies every attached file. The last 30 days are kept. When the folder is in OneDrive, the copy also goes to the cloud, so nothing is lost if this PC breaks.</p></details>
         <div class="row"><button class="btn pri" data-act="backupNow">${IC.check}Back up now</button></div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Company password</h3></div><div class="card-b">
@@ -3340,7 +3342,20 @@ async function showSettings() {
 }
 
 // ------------------------------------------------------------------ click actions
+const isPhone = () => matchMedia('(max-width:700px)').matches;
 const ACT = {
+  // phone: the filters of a list, and the less used buttons of a page, wait behind one button
+  phFilt: el => el.closest('.toolbar').classList.toggle('f-open'),
+  biOpen: () => { S.biOpen = !S.biOpen; const b = $('#biList'); if (b.querySelector('.bi-chev')) b.classList.toggle('shut', !S.biOpen); },
+  stepOpen: el => { if (isPhone()) el.closest('.step').classList.toggle('open'); },
+  prodMore: el => {
+    const p = el.dataset.p, x = ((S.summary?.products || []).find(y => y.code === p) || {}).parts;
+    sheet([['proc', IC.seq, 'Edit process'], ...(x ? [['parts', IC.box, `Parts in store: enough for <b>${x.can_build ?? '?'}</b> more`]] : [])],
+      k => { if (k === 'proc') location.hash = '#/sequences/' + p; else { S.invView = 'bom'; location.hash = '#/inventory'; } });
+  },
+  setMore: () => sheet([['setRemark', IC.edit, 'Remark'], ['renameSet', IC.edit, 'Rename this set'], ...(S.set.status === 'Packing' ? [['deleteSet', IC.x, 'Delete set', 'p2-rm']] : [])], k => $(`.page-h [data-act=${k}]`).click()),
+  unitMore: () => sheet([['editUnit', IC.edit, 'Edit details'], ...($('.dr-actions .dr-scrap') ? [['scrap', IC.x, 'Scrap', 'p2-rm']] : [])], k => $(k === 'scrap' ? '.dr-actions .dr-scrap' : '.dr-actions [data-act=editUnit]').click()),
+  seqMore: el => { const a = el.closest('.acts'), t = $('[data-act=toggleStep]', a); sheet([['stepForm', IC.edit, 'Edit'], ['toggleStep', t.dataset.on === '1' ? IC.check : IC.x, t.textContent]], k => $(`[data-act=${k}]`, a).click()); },
   camScan: () => cameraScan({ onCode: t => { showUnitLoading(t); scan(t).catch(() => closeDrawer()); } }),
   camFill: el => { const inp = el.parentElement.querySelector('input[name=value]'); cameraScan({ onCode: t => { inp.value = t; inp.focus(); } }); },
   pickWorker, closeDrawer, editUnit, moreMenu,

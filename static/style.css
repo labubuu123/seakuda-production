@@ -2319,7 +2319,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
   .card.ip:active{background:#f8fafc;transform:scale(.99)}
   .ip .inv-ph{width:72px;height:72px;border-radius:14px;background:#f1f5fa;padding:6px}
   .ip .inv-ph img{border-radius:0;mix-blend-mode:multiply}
-  .ip .inv-name{line-height:1.3}.ip .inv-pn{font-size:13.5px}
+  .ip .inv-name{line-height:1.3;-webkit-line-clamp:4;line-clamp:4}.ip .inv-pn{font-size:13.5px}
   .ip-loc{align-self:flex-start;justify-self:start;max-width:100%;margin-top:5px;padding:3px 10px 3px 7px;border-radius:99px;background:#eff4ff;color:#1e40af;font-size:12.5px;font-weight:600}
   .ip-loc svg{width:14px;height:14px}
   .ip .inv-q{align-self:center;align-items:center;text-align:center;min-width:78px;padding:9px 8px;border-radius:14px;background:#f4f7fb}

@@ -3859,7 +3859,7 @@ def labels_page():
     qr_of = lambda p: f"SKP-{p['id']}" if (p["part_no"] or "").lower() in shared else part_code(p)  # a shared number: the QR says which part
     cells = "".join(f"""<div class="lb al"><div class="qr">{qr_svg(qr_of(p))}</div><div class="tx"><b>{h(part_title(p))}</b>
         {f'<span class="pn">{h(part_code(p))}</span>' if p['name'] else ''}{f'<span>{h(p["location"])}</span>' if p['location'] else ''}</div>
-        <div class="do"><b>&#9888; SCAN &amp; TAKE OUT THE QUANTITY</b></div></div>"""
+        <div class="do"><b>&#9888; SCAN, TAKE IN AND OUT QUANTITY</b></div></div>"""
                     for p in parts for _ in range(copies))
     for code in [x for x in (request.args.get("prods") or "").split(",") if x][:100]:  # product numbers
         pr = c.execute("SELECT name, item_no FROM products WHERE code=?", (code,)).fetchone() or \

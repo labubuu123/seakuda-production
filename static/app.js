@@ -3187,7 +3187,8 @@ function partForm(p, photo, pre, check) {
       <div><label class="f">Part number <span class="muted">(optional)</span></label><input class="inp mono" id="pfNo" value="${esc(v.part_no || '')}" placeholder="e.g. SK-FAN-1225" autocomplete="off"></div>
       <div><label class="f">Category <span class="muted">(optional)</span></label><select class="inp" id="pfCatS" aria-label="Category"></select>
         <div class="pf-cat" id="pfCatN" hidden><input class="inp" id="pfCat" maxlength="60" value="${esc(v.category || '')}" placeholder="New category name" aria-label="New category name" autocomplete="off"><button type="button" class="btn ghost pf-ux" id="pfCatX" title="Back to the list" aria-label="Back to the list">${IC.x}</button></div></div>
-      <div><label class="f">Location <span class="muted">(optional - fill in later)</span></label><input class="inp" id="pfLoc" list="pfLocs" value="${esc(v.location || '')}" placeholder="e.g. Rack A-02, Drawer 5">${list('pfLocs', d.locations)}</div>
+      <div><label class="f">Location <span class="muted">(optional - fill in later)</span></label><select class="inp" id="pfLocS" aria-label="Location"></select>
+        <div class="pf-cat" id="pfLocN" hidden><input class="inp" id="pfLoc" maxlength="80" value="${esc(v.location || '')}" placeholder="e.g. Rack A-02, Drawer 5" aria-label="New location name" autocomplete="off"><button type="button" class="btn ghost pf-ux" id="pfLocX" title="Back to the list" aria-label="Back to the list">${IC.x}</button></div></div>
       <div><label class="f">Unit</label><input class="inp" id="pfUnit" list="pfUnits" value="${esc(v.unit || 'pcs')}">${list('pfUnits', d.units)}</div>
       ${p ? '' : `<div><label class="f">Quantity in stock now</label><input class="inp" id="pfQty" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>`}
       <div><label class="f">Low-stock level <span class="muted">(optional)</span></label><input class="inp" id="pfMin" type="number" inputmode="decimal" min="0" step="any" value="${v.min_qty ?? ''}" placeholder="warn at or below"></div>
@@ -3304,26 +3305,33 @@ function partForm(p, photo, pre, check) {
       pickFiles(list => list.forEach(addPic));
     };
   }
-  // category: pick one from the list, or "+ New category…" to type one. #pfCat always holds the chosen name
-  let cats = d.categories;
-  const catS = $('#pfCatS', m), catI = $('#pfCat', m), catN = $('#pfCatN', m);
-  const setCat = name => { // a name that is in the list already (also in other capitals) is that one
-    const c = (name || '').trim().replace(/\s+/g, ' ');
-    catI.value = cats.find(x => x.toLowerCase() === c.toLowerCase()) || c;
-    const xs = catI.value && !cats.includes(catI.value) ? [...cats, catI.value] : cats;
-    catS.innerHTML = '<option value="">No category</option>' + xs.map(x => `<option ${x === catI.value ? 'selected' : ''}>${esc(x)}</option>`).join('') + '<option value="__new">+ New category…</option>';
-    catS.hidden = false; catN.hidden = true;
+  // category and location: pick one from the list, or "+ New …" to type one. The text box always holds the chosen name
+  const listOrNew = (key, names, none, fresh) => {
+    const sel = $(`#${key}S`, m), inp = $(`#${key}`, m), box = $(`#${key}N`, m), clean = s => (s || '').trim().replace(/\s+/g, ' ');
+    let was = '';
+    const o = {
+      names,
+      get: () => { const c = clean(inp.value), k = s => s.toLowerCase().replace(/\s/g, ''); return o.names.find(x => x === c) || o.names.find(x => k(x) === k(c)) || c; }, // in the list already (also in other capitals or spacing): that one
+      set: name => {
+        inp.value = name || ''; inp.value = o.get();
+        const xs = inp.value && !o.names.includes(inp.value) ? [...o.names, inp.value] : o.names;
+        sel.innerHTML = `<option value="">${none}</option>` + xs.map(x => `<option value="${esc(x)}" ${x === inp.value ? 'selected' : ''}>${esc(x)}</option>`).join('') + `<option value="__new">${fresh}</option>`;
+        sel.hidden = false; box.hidden = true;
+      },
+      later: xs => { o.names = xs; if (m.isConnected && !sel.hidden && document.activeElement !== sel) o.set(inp.value); },
+    };
+    sel.onchange = () => {
+      if (sel.value !== '__new') { inp.value = sel.value; return; }
+      was = inp.value; inp.value = ''; sel.hidden = true; box.hidden = false; inp.focus();
+    };
+    $(`#${key}X`, m).onclick = () => o.set(was);
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); o.set(inp.value); } };
+    o.set(inp.value);
+    return o;
   };
-  setCat(catI.value);
-  let catWas = '';
-  catS.onchange = () => {
-    if (catS.value !== '__new') { catI.value = catS.value; return; }
-    catWas = catI.value; catI.value = ''; catS.hidden = true; catN.hidden = false; catI.focus();
-  };
-  $('#pfCatX', m).onclick = () => setCat(catWas);
-  catI.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); setCat(catI.value); } };
-  // opened before the inventory was looked at: the list comes a moment later
-  if (!S.invData) api('/api/parts').then(x => { cats = x.categories; if (m.isConnected && !catS.hidden && document.activeElement !== catS) setCat(catI.value); }).catch(() => { });
+  const cat = listOrNew('pfCat', d.categories, 'No category', '+ New category…'), loc = listOrNew('pfLoc', d.locations, 'No location', '+ New location…');
+  // opened before the inventory was looked at: the lists come a moment later
+  if (!S.invData) api('/api/parts').then(x => { cat.later(x.categories); loc.later(x.locations); }).catch(() => { });
   // measure without leaving the form: the size (and for a new part an empty name, category and photo) is filled in
   $('#pfMeasure', m).onclick = () => {
     const say = (t, bad) => { const el = $('#pfMsg', m); el.textContent = t; el.classList.toggle('bad', !!bad); };
@@ -3334,7 +3342,7 @@ function partForm(p, photo, pre, check) {
         $('#pfLen', m).value = len; $('#pfDia', m).value = dia; say(`${fmtQ(len)} × ${fmtQ(dia)} mm`);
         if (p) return;
         if (d.screw && !$('#pfName', m).value.trim()) $('#pfName', m).value = `${d.thread ? d.thread + ' x ' : ''}${fmtQ(d.std_len || len)} screw`;
-        if (d.screw && !catI.value.trim()) setCat('Screws');
+        if (d.screw && !cat.get()) cat.set('Screws');
         if (d.photo && !pics.length) try { addPic(new File([await (await fetch(d.photo)).blob()], 'measured.jpg', { type: 'image/jpeg' })); } catch (e) { /* no photo then */ }
       },
     };
@@ -3364,7 +3372,7 @@ function partForm(p, photo, pre, check) {
   $('#pfBack', m).onclick = () => p ? partDetail() : closeModal();
   $('#pfSave', m).onclick = once(async function () {
     const clean = s => (s || '').trim().replace(/\s+/g, ' ');
-    const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: cats.find(x => x.toLowerCase() === clean(catI.value).toLowerCase()) || clean(catI.value), location: $('#pfLoc', m).value,
+    const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: cat.get(), location: loc.get(),
       unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value, size_len: $('#pfLen', m).value, size_dia: $('#pfDia', m).value };
     if (!body.name.trim() && !body.part_no.trim() && !pics.length) { $('#pfName', m).focus(); return toast('Enter a name or a part number, or add a photo', 'err'); }
     if (uses.some(u => u.fresh && !clean(u.name))) { useBox.querySelector('.pf-un').focus(); return toast('Please enter the product name', 'err'); }

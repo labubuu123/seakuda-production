@@ -1,5 +1,6 @@
 """Places outside photos on the 3D shape, in a program of its own: the website stays fast, and the memory (also of the
-graphics chip) is free again when there is nothing to do. app.py starts it and talks to it: one line of JSON per photo.
+graphics chip) is free again when there is nothing to do. app.py starts it and talks to it: one line of JSON per photo,
+up to three jobs side by side; an answer carries the number of its job.
 The product is cut out on the graphics chip when data/gpu holds onnxruntime-directml, otherwise on the processor."""
 import base64
 import contextlib
@@ -8,6 +9,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -29,7 +31,10 @@ import photo3d  # noqa: E402
 
 MODEL = os.path.expanduser("~/.rembg/models/isnet-general-use/isnet-general-use.onnx")
 _net = None
-side_jobs = ThreadPoolExecutor(1)
+# one picture at a time on the graphics chip; one answer at a time; one photo at a time gets all the cores (two at once are
+# not faster together), while the graphics chip already cuts out the next one
+chip, speak, cores = threading.RLock(), threading.Lock(), threading.Lock()
+side_jobs, cutters, lanes = ThreadPoolExecutor(2), ThreadPoolExecutor(2), ThreadPoolExecutor(3)
 
 
 def net():
@@ -60,13 +65,14 @@ def cut(im, full=False):
     h, w = im.shape[:2]
     a = cv2.cvtColor(cv2.resize(im, (1024, 1024), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB).astype(np.float32)
     a = (a / max(a.max(), 1e-6) - .5).transpose(2, 0, 1)[None]
-    try:
-        r = net().run(None, {net().get_inputs()[0].name: a})[0][0, 0]
-    except Exception:
-        if not use_gpu:
-            raise
-        _net, use_gpu = None, False  # the graphics chip is full or gone: the processor does it
-        r = net().run(None, {net().get_inputs()[0].name: a})[0][0, 0]
+    with chip:
+        try:
+            r = net().run(None, {net().get_inputs()[0].name: a})[0][0, 0]
+        except Exception:
+            if not use_gpu:
+                raise
+            _net, use_gpu = None, False  # the graphics chip is full or gone: the processor does it
+            r = net().run(None, {net().get_inputs()[0].name: a})[0][0, 0]
     r = ((r - r.min()) / max(1e-6, r.max() - r.min()) * 255).astype(np.uint8)
     k = 1 if full else min(1, 1024 / max(h, w))
     r = cv2.resize(r, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
@@ -76,8 +82,9 @@ def cut(im, full=False):
 
 
 def tell(a):
-    talk.write(json.dumps(a) + "\n")
-    talk.flush()
+    with speak:
+        talk.write(json.dumps(a) + "\n")
+        talk.flush()
 
 
 def picture(path):
@@ -104,6 +111,35 @@ def extras(im, small):
         return []
 
 
+def job(q):
+    t, n = time.time(), q.get("id")
+    try:
+        if q["do"] == "warm":  # someone opened the photo page: be ready before the first photo arrives
+            with chip:
+                net()
+            m = photo3d.load(q["path"])
+            v = photo3d.look(m, .3, .3, float(np.linalg.norm(m["h"])) * 3, 500)
+            photo3d.lines(m, v, 320, 320)
+            photo3d.shadow(m, v, 64, 64)
+            for s in photo3d.SIDES[q["code"]]:
+                photo3d.drawn_refs(q["path"], q["code"], s)
+            a = {}
+        elif q["do"] == "cut":  # a part photo, for the parts list
+            im = cv2.imdecode(np.frombuffer(base64.b64decode(q["png"]), np.uint8), 1)
+            a = dict(png=base64.b64encode(cv2.imencode(".png", cut(im, True))[1]).decode())
+        else:
+            im = picture(q["file"])
+            extra = side_jobs.submit(extras, im, q.get("small") or {})
+            mask = cutters.submit(lambda: cut(photo3d.smaller(im)))
+            with cores:
+                pose, how, sure, side = photo3d.place(q["path"], q["code"], q["side"], im, q["f"], Known(q["known"]), lambda _: mask.result(), q["move"],
+                                                    lambda v, s: tell(dict(id=n, early=v, side=s)))
+            a = dict(pose=pose if sure else None, how=how or "none", side=side, texts=extra.result())
+    except Exception as e:
+        a = dict(error=f"{type(e).__name__}: {e}")
+    tell(dict(a, id=n, gpu=use_gpu, took=round(time.time() - t, 2)))
+
+
 def main():
     with contextlib.suppress(Exception):  # full speed: Windows slows background programs down to save power
         k = ctypes.WinDLL("kernel32")
@@ -112,29 +148,8 @@ def main():
         k.SetPriorityClass(me, 0x20)
         k.SetProcessInformation(me, 4, (ctypes.c_ulong * 3)(1, 1, 0), 12)
     for line in sys.stdin:
-        q, t = json.loads(line), time.time()
-        try:
-            if q["do"] == "warm":  # someone opened the photo page: be ready before the first photo arrives
-                net()
-                m = photo3d.load(q["path"])
-                v = photo3d.look(m, .3, .3, float(np.linalg.norm(m["h"])) * 3, 500)
-                photo3d.lines(m, v, 320, 320)
-                photo3d.shadow(m, v, 64, 64)
-                for s in photo3d.SIDES[q["code"]]:
-                    photo3d.drawn_refs(q["path"], q["code"], s)
-                a = {}
-            elif q["do"] == "cut":  # a part photo, for the parts list
-                im = cv2.imdecode(np.frombuffer(base64.b64decode(q["png"]), np.uint8), 1)
-                a = dict(png=base64.b64encode(cv2.imencode(".png", cut(im, True))[1]).decode())
-            else:
-                im = picture(q["file"])
-                extra = side_jobs.submit(extras, im, q.get("small") or {})
-                pose, how, sure, side = photo3d.place(q["path"], q["code"], q["side"], im, q["f"], Known(q["known"]), cut, q["move"],
-                                                    lambda v, s: tell(dict(early=v, side=s)))
-                a = dict(pose=pose if sure else None, how=how or "none", side=side, texts=extra.result())
-        except Exception as e:
-            a = dict(error=f"{type(e).__name__}: {e}")
-        tell(dict(a, gpu=use_gpu, took=round(time.time() - t, 2)))
+        lanes.submit(job, json.loads(line))
+    os._exit(0)  # the website is gone
 
 
 if __name__ == "__main__":

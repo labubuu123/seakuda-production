@@ -897,6 +897,7 @@ async function showDashboard() {
     <div class="page-h"><div><h1>Production Summary</h1><p>Live status of all Seakuda products · ${new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })}</p></div>
       <div class="sp"></div><a class="btn" href="/download/excel">${IC.xl}Download Excel</a><a class="btn hide-m" href="#/shipping">${IC.ship}Sets</a>${isCurView() ? `<button class="btn pri" data-act="newUnits">${IC.plus}New units</button>` : ''}</div>
     ${lowStockAlert(S.summary.parts_low)}
+    ${photosOpenAlert(S.summary.photos_open)}
     <div class="kpis">
       ${kpi('Total units', sum(p => p.total), 'All products in ' + esc(viewBatch().name || 'this batch'), IC.box, '#2563eb', '#e8efff')}
       ${kpi('Work in progress', wip, 'New + in progress', IC.seq, '#7c3aed', '#efe8fe')}
@@ -1269,7 +1270,7 @@ function renderDrawer() {
       ${ub && !ub.current ? `<div class="dr-set dr-bt">${IC.layers}<span class="grow">${ub.status === 'Closed' ? 'In closed batch' : 'In batch'} <b>${esc(ub.name)}</b>${ub.status === 'Closed' ? ' · read-only' : ''}</span>
         ${u.state !== 'shipped' && u.state !== 'scrapped' && !u.set_id ? `<button class="btn sm" data-act="moveUnitBatch">Move to current batch</button>` : ''}</div>` : ''}
       ${drDischarge(u, uset)}
-      ${S.unit.photos ? `<div class="dr-set dr-ph ${S.unit.photos.n ? 'on' : ''}">${IC.cam}<span class="grow">Outside photos <b>${S.unit.photos.n} / ${S.unit.photos.of}</b></span>${S.unit.photos.n || !locked ? `<a class="btn sm" href="/unit3d/${u.id}">${S.unit.photos.n ? 'View in 3D' : 'Add photos'}</a>` : ''}</div>` : ''}
+      ${S.unit.photos ? `<div class="dr-set dr-ph ${S.unit.photos.n ? 'on' : ''}">${IC.cam}<span class="grow">Outside photos <b>${S.unit.photos.n} / ${S.unit.photos.of}</b>${S.unit.photos.check && !locked ? `<small class="ph-chk"><span>Not saved yet</span>: ${S.unit.photos.check}</small>` : ''}</span>${S.unit.photos.n || !locked ? `<a class="btn sm" href="/unit3d/${u.id}">${S.unit.photos.check && !locked ? 'Check photos' : S.unit.photos.n ? 'View in 3D' : 'Add photos'}</a>` : ''}</div>` : ''}
       <div class="dr-actions">
         ${ub && ub.status === 'Closed' ? '<span class="small muted">Closed batch · read-only</span>' : `<button class="btn sm" data-act="editUnit">${IC.edit}Edit details</button>
         ${u.state !== 'active' ? `<button class="btn sm" data-act="setState" data-state="active">${u.state === 'hold' ? 'Resume' : 'Reactivate'}</button>` : ''}
@@ -2300,6 +2301,12 @@ function unpairedNote(r) {
 }
 
 // ------------------------------------------------------------------ inventory (parts and components in the store)
+// outside photos that were taken but never checked and saved: one tap opens the unit's photos
+function photosOpenAlert(l) {
+  if (!l || !l.length) return '';
+  return `<div class="po-alert">${IC.cam}<div class="grow"><b>Outside photos not saved yet</b><small>Open the unit, check the blue lines and press "Yes, save".</small>
+    <div class="po-l">${l.slice(0, 3).map(x => `<a href="/unit3d/${x.id}">${esc(prod(x.product).name || x.product)} ${serTail(x.serial)}<em>${esc(x.who || '')} · ${esc(fmtT(x.at))}</em></a>`).join('')}</div>${l.length > 3 ? `<small>${l.length - 3} more units</small>` : ''}</div></div>`;
+}
 function lowStockAlert(low) {
   if (!low || !low.length) return '';
   const show = low.slice(0, 3).map(p => `<b>${esc(p.name)}</b> ${fmtQ(p.qty)}/${fmtQ(p.min_qty)} ${esc(p.unit || '')}`).join(' · ');

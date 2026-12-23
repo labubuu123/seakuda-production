@@ -19,6 +19,9 @@ import re
 import csv
 import os
 import gzip
+import itertools
+import logging
+import logging.handlers
 import socket
 import sqlite3
 import subprocess
@@ -38,6 +41,7 @@ from sides import SIDES
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "data")
 BACKUPS = os.path.join(DATA, "backups")
+MODELS = os.path.join(DATA, "models")  # the 3D shapes
 os.makedirs(BACKUPS, exist_ok=True)
 FILES = os.path.join(DATA, "attachments")  # files attached to process steps: data/attachments/<unit id>/
 os.makedirs(FILES, exist_ok=True)
@@ -50,6 +54,8 @@ if os.path.exists(_cfg_file):
         CONFIG.update(json.load(f))
 
 DB_PATH = os.path.join(DATA, "seakuda.db")
+ERROR_LOG, HELPER_LOG = os.path.join(DATA, "error_log.txt"), os.path.join(DATA, "picture_program_log.txt")
+AUTO_NAME = str(CONFIG.get("auto_name") or "PC")  # the name shown for what the program does by itself
 EXCEL_PATH = CONFIG["excel_path"]
 STEP_KINDS = ("check", "number", "passfail", "text")
 STATES = ("active", "hold", "scrapped", "shipped")
@@ -518,6 +524,8 @@ class ExcelWriter(threading.Thread):
             self.status = {"ok": False, "last_export": self.status.get("last_export"),
                            "message": "Excel file is open on some PC - close it and it will update automatically."}
         except Exception as e:  # keep the app running whatever happens
+            if self.status["ok"] is not False:
+                app.logger.exception("Excel export")
             self.mark()
             self.status = {"ok": False, "message": f"Excel export error: {e}",
                            "last_export": self.status.get("last_export")}
@@ -544,7 +552,7 @@ class ExcelWriter(threading.Thread):
                 self.backup_error = None
             except Exception as e:
                 if not self.backup_error:
-                    print(f"Daily database copy in data/backups failed: {e}")
+                    app.logger.exception("daily database copy in data/backups")
                 self.backup_error = f"Daily copy in data\\backups failed: {e}"
             with self.lock:
                 due = self.dirty_at is not None and time.time() - self.dirty_at >= 1.5
@@ -572,7 +580,7 @@ BACKUP_KEEP_DAYS = int(CONFIG.get("backup_keep_days", 30))
 
 class OffsiteBackup(threading.Thread):
     """Once a day: a zip of the database + Excel file in <backup folder>/daily (the last 30 days are kept),
-    and every attached file copied to <backup folder>/attachments (new files only, nothing is deleted)."""
+    and every attached file and 3D shape copied to <backup folder>/attachments and /models (nothing is deleted)."""
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -603,7 +611,8 @@ class OffsiteBackup(threading.Thread):
                         z.write(EXCEL_PATH, os.path.basename(EXCEL_PATH))
                     z.writestr("HOW TO RESTORE.txt",
                                "1. Close Seakuda.\n2. Copy seakuda.db into the app's data folder (replace the old one).\n"
-                               "3. Copy the 'attachments' folder from the backup folder into the data folder.\n4. Start Seakuda.\n")
+                               "3. Copy the 'attachments' folder from the backup folder into the data folder.\n"
+                               "4. Copy the 'models' folder from the backup folder into the data folder.\n5. Start Seakuda.\n")
                 os.replace(part, self.zip_name(day))
             finally:
                 for f in (tmp_db, part):
@@ -614,7 +623,7 @@ class OffsiteBackup(threading.Thread):
             dest_root = os.path.join(BACKUP_DIR, "attachments")
             for root, _dirs, files in os.walk(FILES):
                 for f in files:
-                    if f.startswith("thumb_") or f.endswith(".soc.json"):
+                    if f.startswith(("thumb_", "mid_")) or f.endswith(".soc.json"):
                         continue
                     a = os.path.join(root, f)
                     b = os.path.join(dest_root, os.path.relpath(a, FILES))
@@ -622,7 +631,17 @@ class OffsiteBackup(threading.Thread):
                         os.makedirs(os.path.dirname(b), exist_ok=True)
                         shutil.copy2(a, b)
                         copied += 1
-            # 3. keep only the newest daily zips
+            # 3. the 3D shapes of the products (not on GitHub): they cannot be made again without the videos and photos
+            for root, dirs, files in os.walk(MODELS):
+                dirs[:] = [x for x in dirs if x not in ("known", "__pycache__")]  # made again by the app
+                for f in files:
+                    a = os.path.join(root, f)
+                    b = os.path.join(BACKUP_DIR, "models", os.path.relpath(a, MODELS))
+                    if not os.path.isfile(b) or os.path.getsize(b) != os.path.getsize(a) or os.path.getmtime(b) < os.path.getmtime(a) - 2:
+                        os.makedirs(os.path.dirname(b), exist_ok=True)
+                        shutil.copy2(a, b)
+                        copied += 1
+            # 4. keep only the newest daily zips
             zips = sorted(f for f in os.listdir(daily) if f.startswith("Seakuda_backup_") and f.endswith(".zip"))
             for f in zips[:-BACKUP_KEEP_DAYS]:
                 os.remove(os.path.join(daily, f))
@@ -633,6 +652,8 @@ class OffsiteBackup(threading.Thread):
         try:
             self.run_backup()
         except Exception as e:  # never stop the app because of a backup problem
+            if self.status["ok"] is not False:
+                app.logger.exception("backup to %s", BACKUP_DIR)
             self.status = {"ok": False, "last": self.status.get("last"), "folder": BACKUP_DIR,
                            "message": f"Backup failed: {e}"}
         return self.status
@@ -640,8 +661,9 @@ class OffsiteBackup(threading.Thread):
     def run(self):
         time.sleep(20)
         while True:
-            if not os.path.isfile(self.zip_name(today())) or self.status["ok"] is None:
-                if not os.path.isfile(self.zip_name(today())):
+            done = os.path.isfile(self.zip_name(today())) and (os.path.isdir(os.path.join(BACKUP_DIR, "models")) or not os.path.isdir(MODELS))
+            if not done or self.status["ok"] is None:
+                if not done:
                     self.backup_now()
                 elif self.status["ok"] is None:  # today's backup was made before a restart
                     self.status = {"ok": True, "folder": BACKUP_DIR, "message": "Backed up today",
@@ -1608,7 +1630,7 @@ def summary():
     low = [part_row(r) for r in c.execute("""SELECT * FROM parts WHERE active=1 AND min_qty IS NOT NULL AND qty<=min_qty
                                               ORDER BY qty / (min_qty + 1), name COLLATE NOCASE""")]
     return jsonify({"products": out, "recent": recent, "excel": excel.status, "sets": sets,
-                    "batch": batch_brief(c, bid) if bid else None, "parts_low": low})
+                    "batch": batch_brief(c, bid) if bid else None, "parts_low": low, "photos_open": photos_open(c, bid)})
 
 
 def set_counts(c, bid=None):
@@ -2603,7 +2625,26 @@ def photo_count(c, u):
     if not sides:
         return None
     n = c.execute("SELECT COUNT(DISTINCT side) FROM unit_photos WHERE unit_id=? AND ok=1", (u["id"],)).fetchone()[0]
-    return {"n": n, "of": len(sides)}
+    k = c.execute("SELECT COUNT(DISTINCT side) FROM unit_photos WHERE unit_id=? AND ok=0 AND how<>'wait'", (u["id"],)).fetchone()[0]
+    return {"n": n, "of": len(sides), "check": k}
+
+
+def photo_blocked(c, u, p):
+    """The label in the photo is that of another unit: not for this one. (A label of another product next to a unit that
+    was found in the photo only gets a warning: it may stand in the background.)"""
+    if not p["other"] or p["other"].lower() == u["serial"].lower():
+        return False
+    o = c.execute("SELECT product FROM units WHERE serial=?", (p["other"],)).fetchone()
+    return bool(o) and (o["product"] == u["product"] or p["pose"] in (None, "null"))
+
+
+def photos_open(c, bid):
+    """Photos that were taken but never checked and saved, for the Summary page."""
+    q = f"""SELECT u.id, u.serial, u.product, COUNT(*) n, MIN(p.uploaded_at) at, MAX(p.uploaded_by) who
+            FROM unit_photos p JOIN units u ON u.id=p.unit_id JOIN batches b ON b.id=u.batch_id
+            WHERE p.ok=0 AND p.how<>'wait' AND u.state NOT IN ('scrapped','shipped') AND b.status<>'Closed'
+            {"AND u.batch_id=?" if bid else ""} GROUP BY u.id ORDER BY at"""
+    return rows(c.execute(q, (bid,) if bid else ()))
 
 
 def photo_unit(c, uid):
@@ -2653,6 +2694,7 @@ def photo_payload(c, uid):
     path = model3d_path(u["product"])
     ph = rows(c.execute("SELECT id, side, w, h, f, pose, how, ok, other, asked, substr(stored, 1, 8) v, uploaded_by, uploaded_at FROM unit_photos WHERE unit_id=? ORDER BY id", (uid,)))
     for p in ph:
+        p["block"] = not p["ok"] and photo_blocked(c, u, p)
         p["pose"] = json.loads(p["pose"])
     return {"unit": {k: u[k] for k in ("id", "serial", "product")},
             "locked": u["state"] in ("scrapped", "shipped") or bool(b and b["status"] == "Closed"),
@@ -2662,47 +2704,90 @@ def photo_payload(c, uid):
 
 # The heavy picture work (AI cut-out, placing) runs in a program of its own, place_worker.py: on the graphics chip when
 # data/gpu is there, and the website never waits for it. It is started when needed and closed after 10 quiet minutes.
+# While it works on a photo it already cuts out the next one, and a part photo for the inventory does not wait for the
+# outside photos; every job and answer has a number.
 class Helper:
     def __init__(self):
-        self.lock, self.p, self.used = threading.RLock(), None, 0
+        self.lock, self.p, self.alive, self.jobs, self.n, self.used = threading.RLock(), None, False, {}, 0, 0
 
-    def stop(self):
+    def _start(self, cpu):
+        err = subprocess.DEVNULL
+        with contextlib.suppress(OSError):
+            if os.path.exists(HELPER_LOG) and os.path.getsize(HELPER_LOG) > 1_000_000:
+                os.replace(HELPER_LOG, HELPER_LOG + ".old")
+            err = open(HELPER_LOG, "ab")
+        try:
+            p = self.p = subprocess.Popen([sys.executable, os.path.join(BASE, "place_worker.py"), *(["--cpu"] if cpu else [])],
+                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, cwd=BASE,
+                                          text=True, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        finally:
+            if err is not subprocess.DEVNULL:
+                err.close()
+        self.alive, jobs = True, {}
+        self.jobs = jobs
+
+        def read():
+            with contextlib.suppress(Exception):
+                for line in p.stdout:
+                    a = json.loads(line)
+                    if to := jobs.get(a.pop("id", None)):
+                        to.put(a)
+            with self.lock:  # it ended: everyone still waiting hears so
+                if self.p is p:
+                    self.alive = False
+                for to in list(jobs.values()):
+                    to.put(None)
+        threading.Thread(target=read, daemon=True).start()
+
+    def stop(self, only=None):
         with self.lock:
-            p, self.p = self.p, None
-            if p:
-                with contextlib.suppress(Exception):
-                    p.kill()
-                    p.wait(5)
+            p = self.p
+            if not p or (only and only is not p):
+                return
+            self.p, self.alive = None, False
+            with contextlib.suppress(Exception):
+                p.kill()
+                p.wait(5)
 
     def ask(self, limit=120, early=None, **q):
-        """One job, done after the ones before it. Tried again in a fresh program, the last time without the graphics chip."""
-        with self.lock:
-            for left in (2, 1, 0):
-                late = None
-                try:
-                    if not self.p or self.p.poll() is not None:
-                        self.p = subprocess.Popen([sys.executable, os.path.join(BASE, "place_worker.py"), *(["--cpu"] if not left else [])],
-                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=BASE,
-                                                  text=True, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                    late = threading.Timer(limit, self.p.kill)  # stuck: end it, the next try starts a new one
-                    late.start()
-                    self.p.stdin.write(json.dumps(q) + "\n")
-                    self.p.stdin.flush()
-                    while "early" in (a := json.loads(self.p.stdout.readline())):
-                        if early:
-                            early(a["early"], a["side"])
-                    self.used = time.time()
-                    if "error" not in a:
-                        return a
+        """One job. Tried again when it goes wrong, the last time in a fresh program without the graphics chip."""
+        for left in (2, 1, 0):
+            me, p, n, jobs = queue.Queue(), None, None, {}
+            try:
+                with self.lock:
+                    if not self.p or not self.alive or self.p.poll() is not None:
+                        self._start(cpu=not left)
+                    self.n += 1
+                    p, n, jobs = self.p, self.n, self.jobs
+                    jobs[n] = me
+                    p.stdin.write(json.dumps({**q, "id": n}) + "\n")
+                    p.stdin.flush()
+                end = time.time() + limit
+                while True:
+                    try:
+                        a = me.get(timeout=max(.1, end - time.time()))
+                    except queue.Empty:
+                        self.stop(p)  # stuck: end it, the next try starts a new one
+                        raise RuntimeError(f"no answer in {limit} s")
+                    if a is None:
+                        raise RuntimeError("the picture program ended")
+                    if "early" not in a:
+                        break
+                    if early:
+                        early(a["early"], a["side"])
+                self.used = time.time()
+                if "error" in a:
                     raise RuntimeError(a["error"])
-                except Exception:
-                    self.stop()
-                    if not left:
-                        raise
-                    time.sleep(2 if left == 1 else .2)
-                finally:
-                    if late:
-                        late.cancel()
+                return a
+            except Exception as e:
+                app.logger.warning("picture program (%s): %s", q.get("do"), e)
+                if left < 2:
+                    self.stop(p)
+                if not left:
+                    raise
+                time.sleep(2 if left == 1 else .2)
+            finally:
+                jobs.pop(n, None)
 
 
 helper = Helper()
@@ -2736,6 +2821,26 @@ def unit_photos(uid):
 _place_queue, _add_lock = queue.PriorityQueue(), threading.Lock()
 
 
+_place_n, _tries, _again = itertools.count(), {}, set()
+
+
+def place_later(i, first=1, wait=0):
+    """Puts a photo (or a product to get ready for) in the line. New photos first, and one unit after the other: when
+    several people take photos at the same time, nobody waits for all the photos of someone else."""
+    nth = 0
+    if not first:
+        c = connect()
+        nth = c.execute("SELECT COUNT(*) FROM unit_photos WHERE how='wait' AND id<? AND unit_id=(SELECT unit_id FROM unit_photos WHERE id=?)", (i, i)).fetchone()[0]
+        c.close()
+    job = (first, nth, next(_place_n), i)
+    if wait:
+        t = threading.Timer(wait, _place_queue.put, args=(job,))
+        t.daemon = True
+        t.start()
+    else:
+        _place_queue.put(job)
+
+
 def place_photo(fid):
     c = connect()
     try:
@@ -2744,7 +2849,7 @@ def place_photo(fid):
         if not path:
             return
         ver = str(int(os.path.getmtime(path)))
-        if p["shape"] == ver and p["how"] != "wait":
+        if p["shape"] == ver and p["how"] not in ("wait", "fault"):
             return
         file = lambda q: os.path.join(FILES, str(q["unit_id"]), q["stored"])
         pose, how, other, side, asked = None, "none", p["other"], p["side"], p["asked"]
@@ -2765,42 +2870,46 @@ def place_photo(fid):
             if os.path.isfile(file(p)):
                 a = helper.ask(do="place", path=path, code=p["product"], side=p["side"], file=file(p), f=p["f"], known=known, move=not p["ok"], early=early,
                                small={os.path.join(os.path.dirname(file(p)), f"{k}_{p['stored']}"): v for k, v in PHOTO_SIZES.items()})
-                app.logger.warning("photo %s: %s, %s s%s", fid, a["how"] if a["pose"] else "not found", a["took"], ", graphics chip" if a["gpu"] else "")
+                app.logger.info("photo %s: %s, %s s%s", fid, a["how"] if a["pose"] else "not found", a["took"], ", graphics chip" if a["gpu"] else "")
                 found = [r["serial"] for t in a["texts"] if (r := c.execute("SELECT serial FROM units WHERE serial=?", (t,)).fetchone())]
                 mine = c.execute("SELECT serial FROM units WHERE id=?", (p["unit_id"],)).fetchone()["serial"]
                 other = found[0] if found and mine not in found else ""  # the label in the photo belongs to a different unit
                 if a["pose"] and a["side"] != side:
                     if p["ok"]:
-                        log(c, "PC", "Outside photo moved", f"{side.capitalize()} → {a['side'].capitalize()}", p["product"], mine)
+                        log(c, AUTO_NAME, "Outside photo moved", f"{side.capitalize()} → {a['side'].capitalize()} (automatic)", p["product"], mine)
                     side, asked = a["side"], "" if p["ok"] else side  # it shows another side: put there, and the page asks for the right one
                 pose, how = a["pose"], a["how"]  # pose is null when the place is doubtful: never laid on the shape then
         except Exception:
+            # the PC went wrong, not the photo: it is tried again, soon and then every 10 minutes
             app.logger.exception("photo %s could not be placed", fid)
+            c.rollback()
+            n = _tries[fid] = _tries.get(fid, 0) + 1
+            if n <= 12:
+                _again.add(fid)
+            if p["how"] == "wait" and n < 3:
+                place_later(fid, 0, 10 * n)
+            elif p["how"] == "wait":
+                c.execute("UPDATE unit_photos SET pose='null', how='fault', side=?, asked=? WHERE id=?", (side, asked, fid))
+                c.commit()
+            return
+        _tries.pop(fid, None)
+        _again.discard(fid)
         c.execute("UPDATE unit_photos SET pose=?, how=?, shape=?, other=?, side=?, asked=? WHERE id=?",
                   (json.dumps(pose), how or "none", ver, other, side, asked, fid))
-        if side != p["side"]:  # one unsaved photo per side: the newest. A saved one stays until the worker saves the new one
-            two = c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0 ORDER BY id DESC", (p["unit_id"], side)).fetchall()
-            for q in two[1:]:
-                photo_drop(c, q)
+        # one placed, unsaved photo per side: the newest. One still being worked on may turn out to be another side, and
+        # a saved one stays until the worker saves the new one
+        for q in c.execute("""SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0 AND pose<>'null' AND how<>'wait'
+                              ORDER BY id DESC""", (p["unit_id"], side)).fetchall()[1:]:
+            photo_drop(c, q)
         c.commit()
     finally:
         c.close()
 
 
-def place_worker():
-    c = connect()  # after a restart: photos not finished, and photos placed on an older version of a shape
-    todo = [r["id"] for r in c.execute("SELECT id FROM unit_photos WHERE how='wait' ORDER BY id")]
-    todo += [r["id"] for r in c.execute("SELECT id FROM unit_photos WHERE how<>'wait' ORDER BY id DESC")]
-    c.close()
-    for i in todo:
-        _place_queue.put((1, i))
+def place_line():
+    """Two of these run next to each other: the next photo is prepared while one is worked on (see Helper)."""
     while True:
-        try:
-            i = _place_queue.get(timeout=60)[1]
-        except queue.Empty:
-            if helper.p and time.time() - helper.used > 600:
-                helper.stop()  # nothing to do: the memory (about 1 GB) is free again
-            continue
+        i = _place_queue.get()[3]
         try:
             if isinstance(i, str):
                 helper.ask(do="warm", path=model3d_path(i), code=i)
@@ -2808,6 +2917,24 @@ def place_worker():
                 place_photo(i)
         except Exception:
             app.logger.exception("photo %s", i)
+
+
+def place_worker():
+    c = connect()  # after a restart: photos not finished, and photos placed on an older version of a shape
+    todo = [r["id"] for r in c.execute("SELECT id FROM unit_photos WHERE how IN ('wait','fault') ORDER BY id")]
+    todo += [r["id"] for r in c.execute("SELECT id FROM unit_photos WHERE how NOT IN ('wait','fault') ORDER BY id DESC")]
+    c.close()
+    for i in todo:
+        place_later(i)
+    for _ in range(2):
+        threading.Thread(target=place_line, daemon=True).start()
+    while True:
+        time.sleep(600)
+        for i in list(_again):
+            _again.discard(i)
+            place_later(i)
+        if helper.p and not helper.jobs and time.time() - helper.used > 600:
+            helper.stop()  # nothing to do: the memory (about 1 GB) is free again
 
 
 _warm = {}
@@ -2818,7 +2945,7 @@ def warm_helper(product):
     if time.time() - _warm.get(product, 0) > 300 or not helper.p:
         if time.time() - _warm.get(product, 0) > 20:
             _warm[product] = time.time()
-            _place_queue.put((2, product))
+            place_later(product, 2)
 
 
 @app.post("/api/units/<int:uid>/photos")
@@ -2859,12 +2986,16 @@ def add_unit_photo(uid):
                     out.write(data)
             else:
                 im.save(os.path.join(folder, stored), "JPEG", quality=90)
-            for p in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0", (uid, side)).fetchall():
-                photo_drop(c, p)  # an earlier try that was never saved
-            fid = c.execute("""INSERT INTO unit_photos(unit_id, side, stored, w, h, f, pose, how, ok, uploaded_by, uploaded_at, other)
-                               VALUES (?,?,?,?,?,?,'null','wait',0,?,?,'')""", (uid, side, stored, *im.size, f, w, now())).lastrowid
+            # an earlier try for this side that was never saved. Not one taken for another side that belongs here
+            for p in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND ok=0 AND asked IN ('',?)", (uid, side, side)).fetchall():
+                photo_drop(c, p)
+            # a number is never used twice: the PC may still be working on the photo that was just replaced
+            fid = max(int(get_setting(c, "last_photo_id", 0)), c.execute("SELECT COALESCE(MAX(id), 0) FROM unit_photos").fetchone()[0]) + 1
+            c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('last_photo_id', ?)", (str(fid),))
+            c.execute("""INSERT INTO unit_photos(id, unit_id, side, stored, w, h, f, pose, how, ok, uploaded_by, uploaded_at, other)
+                         VALUES (?,?,?,?,?,?,?,'null','wait',0,?,?,'')""", (fid, uid, side, stored, *im.size, f, w, now()))
             c.commit()
-            _place_queue.put((0, fid))
+            place_later(fid, 0)
     return jsonify({**photo_payload(c, uid), "new": fid})
 
 
@@ -2878,12 +3009,30 @@ def save_unit_photo(fid):
         raise ApiError("The PC is still placing this photo. Please wait a moment.")
     if p["ok"]:  # the phone asks again when it got no answer
         return jsonify(photo_payload(c, u["id"]))
-    for q in c.execute("SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND id<>?", (u["id"], p["side"], fid)).fetchall():
+    if photo_blocked(c, u, p):
+        raise ApiError(f"This photo shows another unit: {p['other']}. It cannot be saved for this unit.")
+    # the older ones of this side. Not one still being worked on (it may turn out to be another side), or a newer one to look at
+    for q in c.execute("""SELECT * FROM unit_photos WHERE unit_id=? AND side=? AND id<>? AND how<>'wait'
+                          AND (ok=1 OR id<? OR pose<>'null')""", (u["id"], p["side"], fid, fid)).fetchall():
         photo_drop(c, q)
     c.execute("UPDATE unit_photos SET ok=1 WHERE id=?", (fid,))
     log(c, w, "Outside photo saved", p["side"].capitalize(), u["product"], u["serial"])
     changed()
     return jsonify(photo_payload(c, u["id"]))
+
+
+@app.post("/api/unitphotos/<int:fid>/again")
+def place_unit_photo_again(fid):
+    """The PC could not work on the photo; the worker asks for another try."""
+    need_worker(body())
+    c = db()
+    p = photo_row(c, fid)
+    photo_unit(c, p["unit_id"])
+    if c.execute("UPDATE unit_photos SET how='wait' WHERE id=? AND how='fault' AND ok=0", (fid,)).rowcount:
+        c.commit()
+        _tries.pop(fid, None)
+        place_later(fid, 0)
+    return jsonify(photo_payload(c, p["unit_id"]))
 
 
 @app.delete("/api/unitphotos/<int:fid>")
@@ -5485,6 +5634,22 @@ def start_https(host, port):
     return True
 
 
+def keep_errors():
+    """What goes wrong is written to data/error_log.txt (4 files of at most 1 MB), so it can be looked up later."""
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
+    out = [logging.StreamHandler()]
+    with contextlib.suppress(OSError):
+        out.append(logging.handlers.RotatingFileHandler(ERROR_LOG, maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True))
+    for h in out:
+        h.setFormatter(fmt)
+        logging.getLogger().addHandler(h)
+    app.logger.setLevel(logging.INFO)
+    logging.getLogger("waitress.queue").setLevel(logging.ERROR)  # "a request had to wait" is not an error
+    threading.excepthook = lambda a: app.logger.error("in the background", exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
+    sys.excepthook = lambda *a: app.logger.critical("the website stopped", exc_info=a)
+    app.logger.info("Seakuda started")
+
+
 def full_speed(level):
     """Windows starts background programs slowly (low priority, saving power); this one has people waiting for it."""
     with contextlib.suppress(Exception):
@@ -5497,6 +5662,7 @@ def full_speed(level):
 
 
 if __name__ == "__main__":
+    keep_errors()
     init_db()
     ensure_password(force="--reset-password" in os.sys.argv)
     auto_tick_existing_sets()

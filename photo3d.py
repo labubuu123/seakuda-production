@@ -14,7 +14,7 @@ import numpy as np
 from scipy.optimize import least_squares, minimize
 
 from sides import SIDES  # noqa: E402
-_once = threading.Lock()
+_once, _refs_lock = threading.Lock(), threading.Lock()
 _pool, _own = ThreadPoolExecutor(max(2, min(8, os.cpu_count() or 4))), threading.local()
 
 
@@ -273,6 +273,11 @@ def face(m, side):
 
 def drawn_refs(path, code, side):
     """Details of the shape itself, seen from around one side (made once, then kept)."""
+    with _refs_lock:  # two photos can be worked on at the same time
+        return _drawn_refs(path, code, side)
+
+
+def _drawn_refs(path, code, side):
     key = (path, os.path.getmtime(path), side)
     if key not in _refs:
         keep = os.path.join(os.path.dirname(path), "known", f"{code}-{side}-{int(key[1])}-2.npz")  # made once, kept on disk
@@ -1032,6 +1037,12 @@ def turned(m, v, im, mask):
     return u if fit(b) > .35 and fit(b) > fit(a) + .25 else None
 
 
+def smaller(im):
+    """The copy of the photo that is worked on."""
+    k = min(1, 1280 / max(im.shape[:2]))
+    return cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else im
+
+
 def place(path, code, side, im, f, known=None, cut=None, move=True, early=None):
     """Best pose for a new photo, worked out on a small copy: pose, how, sure, side. known = {side: [(picture, pose)]}.
     When it does not fit the side it was added for, the other sides are tried: the worker may have mixed them up.
@@ -1039,7 +1050,7 @@ def place(path, code, side, im, f, known=None, cut=None, move=True, early=None):
     k = min(1, 1280 / max(im.shape[:2]))
     fit = lambda a, q: (cv2.resize(a, None, fx=1280 / max(a.shape[:2]), fy=1280 / max(a.shape[:2]), interpolation=cv2.INTER_AREA),
                         np.r_[q[:6], q[6] * 1280 / max(a.shape[:2])]) if max(a.shape[:2]) > 1280 else (a, np.asarray(q, float))
-    small = cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else im
+    small = smaller(im)
 
     def end(v, how, s, sure):
         if early and sure and v is not None:

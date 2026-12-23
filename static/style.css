@@ -2310,3 +2310,4 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .ql-i .inv-ph{width:44px;height:44px;flex:none}.ql-i .grow{min-width:0}.ql-i b{display:block;font-size:15px;overflow-wrap:anywhere}.ql-i small{color:var(--ink3);font-size:13px}
 .ql-n{background:rgba(255,255,255,.25);border-radius:99px;padding:0 9px}
 @media (max-width:700px){.ql-top{top:-16px;gap:8px}.ql-top .btn{min-width:100px;padding:0 10px}.ql-i{padding:10px 12px}}
+.pf-cat{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px;align-items:center}.pf-cat[hidden],#pfCatS[hidden]{display:none}

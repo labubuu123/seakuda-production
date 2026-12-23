@@ -30,6 +30,7 @@ import queue
 import threading
 import time
 
+from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, Response, g, has_request_context, jsonify, redirect, request, send_file, send_from_directory, session
 from markupsafe import escape
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -4557,6 +4558,9 @@ def _embed(rgb):
         return None
 
 
+_look_pool, _emb_pool, _match_pool = ThreadPoolExecutor(4), ThreadPoolExecutor(2), ThreadPoolExecutor(6)
+
+
 def _img_features(src):
     import numpy as np
     im = _open_rgb(src)
@@ -4602,12 +4606,12 @@ def _img_features(src):
     # details: lighting evened out first, only on the part (a little around it)
     eq = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(gray)
     near = cv2.dilate(mask, np.ones((25, 25), "uint8"))
+    my, mx = int(0.08 * (y1 - y0)) + 4, int(0.08 * (x1 - x0)) + 4
+    emb = _emb_pool.submit(_embed, rgb[max(0, y0 - my):min(h, y1 + my), max(0, x0 - mx):min(w, x1 + mx)])  # meanwhile
     kp, des = cv2.SIFT_create(nfeatures=600).detectAndCompute(eq, near)
     pts = np.float32([k.pt for k in kp]) if kp else None
     okp, odes = cv2.ORB_create(nfeatures=700).detectAndCompute(gray, None)
-    my, mx = int(0.08 * (y1 - y0)) + 4, int(0.08 * (x1 - x0)) + 4
-    emb = _embed(rgb[max(0, y0 - my):min(h, y1 + my), max(0, x0 - mx):min(w, x1 + mx)])
-    return {"hist": hist, "shape": shape, "emb": emb, "des": des if des is not None and len(des) > 1 else None, "pts": pts,
+    return {"hist": hist, "shape": shape, "emb": emb.result(), "des": des if des is not None and len(des) > 1 else None, "pts": pts,
             "orb": odes if odes is not None and len(odes) > 1 else None, "norb": len(okp or []),
             "sharp": float(cv2.Laplacian(gray, cv2.CV_64F).var()), "bright": float(gray.mean())}
 
@@ -4805,6 +4809,24 @@ def warm_part_features():
         pass
 
 
+@app.post("/api/parts/identify/ready")
+def identify_ready():
+    """Someone is about to take a photo of a part: the program that removes the background starts now (it needs about
+    10 s the first time), not when the photo arrives."""
+    if not helper.p and time.time() - _warm.get("cut", 0) > 20:
+        _warm["cut"] = time.time()
+
+        def start():
+            from PIL import Image
+            b = io.BytesIO()
+            Image.new("RGB", (64, 64), (200, 200, 200)).save(b, "PNG")
+            with contextlib.suppress(Exception):
+                helper.ask(do="cut", png=base64.b64encode(b.getvalue()).decode())
+                helper.used = time.time()
+        threading.Thread(target=start, daemon=True).start()
+    return jsonify({"ok": True})
+
+
 @app.post("/api/parts/identify")
 def identify_part():
     got = request.files.get("photo")
@@ -4813,6 +4835,7 @@ def identify_part():
     data = got.read()
     c = db()
     warn = []
+    look = _look_pool.submit(_img_features, data)  # what the part looks like, worked out while the label is looked for
     # 1. a label in the picture
     try:
         import zxingcpp
@@ -4826,27 +4849,35 @@ def identify_part():
                                 "parts_with_photos": 1, "warn": []})
     except Exception:
         pass
-    # 2. compare with the photos: the new photo as taken, and (worked out at the same time) without its background,
-    # since part photos are kept cut out - like is compared with like
-    # the live camera (quick=1) skips the cut-out (about 6 s): the saved photos also keep a copy with their background,
-    # so a camera frame is still compared like with like, in about 0.1 s
+    # 2. compare with the photos: first the new photo as taken (the saved photos also keep a copy with their background,
+    # so like is compared with like). Only when that is not sure, also without its background, which takes longer;
+    # the live camera (quick=1) never waits for that
     quick = request.form.get("quick") == "1"
-    cut = {}
-    th = threading.Thread(target=lambda: cut.update(f=_cut_bytes(data)), daemon=True)
-    if not quick:
-        th.start()
     try:
-        q = _img_features(data)
+        q = look.result()
     except Exception:
         raise ApiError("That picture could not be read. Please take it again.")
-    if not quick:
-        th.join(timeout=25)
     if q.get("sharp") is not None and q["sharp"] < 40:
         warn.append("blurry")
     if q.get("bright") is not None and q["bright"] < 55:
         warn.append("dark")
-    out, n = photo_matches(c, [q] + ([cut["f"]] if cut.get("f") is not None else []))
+    out, n = photo_matches(c, q)
+    if n and not quick and not sure_match(out):
+        cut = {}
+        th = threading.Thread(target=lambda: cut.update(f=_cut_bytes(data)), daemon=True)
+        th.start()
+        th.join(timeout=8)
+        if cut.get("f") is not None:
+            out, n = photo_matches(c, [q, cut["f"]])
     return jsonify({"matches": out, "parts_with_photos": n, "warn": warn})
+
+
+def sure_match(out):
+    """The same rule as sureMatch in app.js: far enough ahead to be taken for the part."""
+    if not out:
+        return False
+    m, gap = out[0]["match"], out[0].get("gap")
+    return m >= 45 and (gap is None or gap >= 12) or m >= 40 and gap is not None and gap >= 25
 
 
 def photo_matches(c, q, limit=5):
@@ -4872,15 +4903,28 @@ def photo_matches(c, q, limit=5):
         quick.setdefault(ph["part_id"], []).append((best, ph["id"], [(qq, f) for qq in qs_all for f in views]))
     # the 25 closest parts by colour / outline (and every part with few photos) get the detailed check
     rank = sorted(quick, key=lambda pid: -max(x[0] for x in quick[pid]))
-    scores = {}
+    # The detailed check is the slow part. Each pair's highest possible score is known beforehand, so the most promising
+    # pairs go first and the rest is skipped as soon as nothing can still get into the best `limit` (the answer is the same)
+    scores, todo = {pid: (0.0, None) for pid in rank}, []
     for k, pid in enumerate(rank):
-        best = (0.0, None)
-        for qs, fid, pairs in quick[pid]:
+        for _, fid, pairs in quick[pid]:
             for qq, feat in pairs:
-                sc = _part_score(qq, feat, detailed=k < 25)
-                if sc > best[0]:
-                    best = (sc, fid)
-        scores[pid] = best
+                sc = _part_score(qq, feat, detailed=False)
+                if k >= 25:
+                    if sc > scores[pid][0]:
+                        scores[pid] = (sc, fid)
+                    continue
+                gain = 0.4 * _quick_similarity(qq, feat)[1] ** 2 / 1.15 * (0.5 if _ai_look(qq, feat) is not None else 1)
+                todo.append((min(1.0, sc + gain), pid, fid, qq, feat))
+    todo.sort(key=lambda t: -t[0])
+    while todo:
+        floor = sorted((s for s, _ in scores.values()), reverse=True)[:limit]
+        floor = floor[-1] if len(floor) == limit else 0.0
+        todo = [t for t in todo if t[0] > max(floor, scores[t[1]][0])]
+        now_, todo = todo[:6], todo[6:]
+        for t, sc in zip(now_, _match_pool.map(lambda t: _part_score(t[3], t[4]), now_)):
+            if sc > scores[t[1]][0]:
+                scores[t[1]] = (sc, t[2])
     top = sorted(scores.items(), key=lambda kv: -kv[1][0])[:limit]
     out = []
     for pid, (sc, _) in top:

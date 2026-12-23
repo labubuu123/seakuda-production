@@ -2083,15 +2083,13 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 }
 @media (max-width:350px){.ip .inv-ph{width:58px;height:58px}.card.ip{gap:10px;padding:10px}.ip .inv-q{min-width:54px;padding-left:8px}.ip .inv-q b{font-size:22px}}
 /* phone: a simple list - photo, name, part number and stock; the rest is on the part's page */
-.inv-find1,.inv-psel{display:none}
+.inv-psel{display:none}
 @media (max-width:700px){
   .inv-h{align-items:center;margin-bottom:8px}
   .inv-h #invSub{display:none}
   .inv-tabs{margin-bottom:12px}
   .card.inv-bar{background:none;border:0;box-shadow:none;padding:0;margin-bottom:12px}
-  .inv-row1 .inv-tools,.inv-prods{display:none}
-  .inv-find1{display:inline-flex;flex:none;width:48px;height:48px;padding:0;justify-content:center;border-radius:14px}
-  .inv-find1 svg{width:22px;height:22px}
+  .inv-prods{display:none}
   .inv-filt{width:48px;height:48px}
   .inv-row1 .search .inp{height:48px}
   .inv-psel{display:block}
@@ -2107,7 +2105,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
   .ip .inv-q b{font-size:24px}
 }
 @media (max-width:350px){.card.ip{padding:12px;gap:12px}.ip .inv-ph{width:52px;height:52px}.inv-addm{padding:0 11px}}
-@media (max-width:700px){.inv-row1 .search svg{top:0;bottom:0;margin:auto 0}.inv-bar.f-open .inv-row2 #invLow{grid-column:1/-1}.inv-row1 .inv-find1 svg,.inv-row1 .inv-filt svg{width:22px;height:22px}}
+@media (max-width:700px){.inv-row1 .search svg{top:0;bottom:0;margin:auto 0}.inv-bar.f-open .inv-row2 #invLow{grid-column:1/-1}.inv-row1 .inv-filt svg{width:22px;height:22px}}
 @media (max-width:350px){.inv-h .inv-addm{flex:0 1 auto;min-width:0;white-space:normal;line-height:1.15;text-align:left;font-size:13.5px}.card.ip.low{padding:12px;gap:12px}}
 /* parts per product: a simple list */
 .bl-tip{margin:0 0 12px}
@@ -2299,3 +2297,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 }
 @media (max-width:380px){.inv-tabs button{padding:10px 4px;font-size:12.5px;white-space:normal;line-height:1.2;flex:1 1 auto}.mv-dir{gap:6px}.mv-dir .chip{padding:0 11px}}
 .mv-r .grow small{display:block}
+/* the three part tools, always in sight on a phone; measuring inside the Add part form */
+@media (max-width:700px){.inv-tool,body.touch .inv-tool.cam-only{height:44px;white-space:nowrap}.inv-tools{gap:8px}}
+@media (max-width:380px){.inv-tool,body.touch .inv-tool.cam-only{flex-direction:column;height:56px;gap:3px;white-space:normal;line-height:1.1;font-size:12px}}
+.pf-ms{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:-4px}.pf-ms .btn svg{color:var(--blue)}.pf-ms #pfMsg{font-weight:600;color:var(--green);flex:1 1 auto}.pf-ms #pfMsg.bad{color:var(--red);flex-basis:100%;order:3}

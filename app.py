@@ -205,7 +205,8 @@ CREATE TABLE IF NOT EXISTS parts(
   id INTEGER PRIMARY KEY, part_no TEXT DEFAULT '' COLLATE NOCASE, name TEXT NOT NULL, category TEXT DEFAULT '',
   qty REAL DEFAULT 0, unit TEXT DEFAULT 'pcs', min_qty REAL, location TEXT DEFAULT '', description TEXT DEFAULT '',
   active INTEGER DEFAULT 1, created_by TEXT, created_at TEXT, updated_by TEXT, updated_at TEXT);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_part_no ON parts(part_no) WHERE active=1 AND part_no<>'';
+DROP INDEX IF EXISTS ux_part_no; -- two parts may share a part number (the name must differ)
+CREATE INDEX IF NOT EXISTS ix_part_no ON parts(part_no);
 CREATE TABLE IF NOT EXISTS part_photos(
   id INTEGER PRIMARY KEY, part_id INTEGER NOT NULL, name TEXT, stored TEXT NOT NULL, size INTEGER, mime TEXT,
   uploaded_by TEXT, uploaded_at TEXT, ref INTEGER DEFAULT 0);
@@ -1764,7 +1765,10 @@ def lookup():
         ss = c.execute("SELECT id, set_no FROM ship_sets WHERE serial=?", (s,)).fetchone()
         if ss:
             return jsonify({"set_id": ss["id"], "set_no": ss["set_no"]})
-        pt = c.execute("SELECT id FROM parts WHERE part_no=? AND active=1 AND part_no<>''", (s,)).fetchone()
+        same = c.execute("SELECT * FROM parts WHERE part_no=? AND active=1 AND part_no<>'' ORDER BY name COLLATE NOCASE", (s,)).fetchall()
+        if len(same) > 1:  # several parts share this number: the page asks which one
+            return jsonify({"which_part": [part_row(p, part_main_photo(c, p["id"])) for p in same], "part_no": s})
+        pt = same[0] if same else None
         m = re.fullmatch(r"SKP-(\d+)", s, re.I)
         if not pt and m:  # the label of a part without a part number
             pt = c.execute("SELECT id FROM parts WHERE id=? AND active=1", (int(m.group(1)),)).fetchone()
@@ -3364,9 +3368,9 @@ def ship_set(sid):
 
 # ---------------------------------------------------------------- inventory: parts and components in the store
 PART_FIELDS = ("part_no", "name", "category", "unit", "location", "description")
-PART_SORTS = {"name": "name COLLATE NOCASE", "part_no": "part_no COLLATE NOCASE, name COLLATE NOCASE",
-              "low": "(min_qty IS NOT NULL AND qty<=min_qty) DESC, name COLLATE NOCASE",
-              "qty": "qty, name COLLATE NOCASE", "updated": "COALESCE(updated_at, created_at) DESC"}
+PART_SORTS = {"name": "COALESCE(NULLIF(name,''), part_no) COLLATE NOCASE", "part_no": "part_no COLLATE NOCASE, COALESCE(NULLIF(name,''), part_no) COLLATE NOCASE",
+              "low": "(min_qty IS NOT NULL AND qty<=min_qty) DESC, COALESCE(NULLIF(name,''), part_no) COLLATE NOCASE",
+              "qty": "qty, COALESCE(NULLIF(name,''), part_no) COLLATE NOCASE", "updated": "COALESCE(updated_at, created_at) DESC"}
 
 
 def num_out(v):
@@ -3386,8 +3390,15 @@ def qty_in(v, what, allow_empty=False):
     return round(x, 3)
 
 
+def part_title(p):
+    """What a part is called on the screen: its name; without one its part number, or the code on its sticker."""
+    return p["name"] or p["part_no"] or f"SKP-{p['id']}"
+
+
 def part_row(r, photo=None):
     d = dict(r)
+    d["no_name"] = not d["name"]
+    d["name"] = part_title(d)
     d["qty"], d["min_qty"] = num_out(d["qty"]), num_out(d["min_qty"])
     for k in ("size_len", "size_dia"):
         if k in d:
@@ -3404,16 +3415,31 @@ def get_part(c, pid):
     return p
 
 
+def part_main_photo(c, pid):
+    return c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (pid,)).fetchone()[0]
+
+
+def same_parts(c, name, part_no, pid=None):
+    """Other parts with this name (not allowed) and with this part number (allowed, but the worker is asked first).
+    Both only when they are new for this part, so an older part can still be edited."""
+    old = c.execute("SELECT name, part_no FROM parts WHERE id=?", (pid,)).fetchone() if pid else None
+    def new(k, v):
+        return bool(v) and not (old and (old[k] or "").lower() == v.lower())
+    others = c.execute("SELECT * FROM parts WHERE active=1 AND id IS NOT ? ORDER BY name COLLATE NOCASE", (pid,)).fetchall()
+    return ([p for p in others if p["name"].strip().lower() == name.lower()] if new("name", name) else [],
+            [p for p in others if (p["part_no"] or "").lower() == part_no.lower()] if new("part_no", part_no) else [])
+
+
 def clean_part(c, d, pid=None):
     f = {k: " ".join(str(d.get(k) or "").split()) for k in PART_FIELDS if k != "description"}
     f["description"] = str(d.get("description") or "").strip()[:2000]
     f["name"], f["part_no"] = f["name"][:120], f["part_no"][:60]
     f["category"], f["location"], f["unit"] = f["category"][:60], f["location"][:80], (f["unit"] or "pcs")[:20]
-    if not f["name"]:
-        raise ApiError("Please enter the part name.")
-    if f["part_no"] and c.execute("SELECT 1 FROM parts WHERE part_no=? AND active=1 AND id IS NOT ?",
-                                  (f["part_no"], pid)).fetchone():
-        raise ApiError(f"Part number {f['part_no']} is already in the inventory.")
+    same_name, same_no = same_parts(c, f["name"], f["part_no"], pid)
+    if same_name:
+        raise ApiError(f"The name {same_name[0]['name']} is already in the inventory. Please use another name.")
+    if same_no and not d.get("same_no_ok"):
+        raise ApiError(f"Part number {f['part_no']} is already used by {part_title(same_no[0])}.", 409)
     if f["part_no"] and (c.execute("SELECT 1 FROM products WHERE item_no=? COLLATE NOCASE AND item_no<>''", (f["part_no"],)).fetchone()
                          or c.execute("SELECT 1 FROM bom_groups WHERE item_no=? COLLATE NOCASE AND active=1 AND item_no<>''", (f["part_no"],)).fetchone()):
         raise ApiError(f"{f['part_no']} is the number of a product, not a part.")
@@ -3424,7 +3450,7 @@ def clean_part(c, d, pid=None):
 
 
 def part_label(p):
-    return f"{p['part_no']} {p['name']}".strip() if p["part_no"] else p["name"]
+    return f"{p['part_no']} {p['name']}".strip() or part_title(p)
 
 
 def part_move(c, w, p, delta, reason, action, unit_id=None, allow_negative=False):
@@ -3499,6 +3525,15 @@ def part_payload(c, pid):
         x["qty"] = num_out(x["qty"])
     return {"part": part_row(p, photos[0]["id"] if photos else None), "photos": photos, "moves": moves, "learned": learned,
             "used_in": used, "code": part_code(p)}
+
+
+@app.get("/api/parts/check")
+def check_part():
+    """Before saving a part: is the name taken (not allowed), or the part number shared (the worker is asked)?"""
+    c = db()
+    name, no = (" ".join((request.args.get(k) or "").split()) for k in ("name", "part_no"))
+    a, b = same_parts(c, name[:120], no[:60], request.args.get("id", type=int))
+    return jsonify({"same_name": [part_row(p, part_main_photo(c, p["id"])) for p in a], "same_no": [part_row(p, part_main_photo(c, p["id"])) for p in b]})
 
 
 @app.get("/api/parts/<int:pid>")
@@ -3738,9 +3773,9 @@ def save_bom(product):
     for ln in d.get("lines") or []:
         pid = int(ln.get("part_id") or 0)
         p = get_part(c, pid)
-        q = qty_in(ln.get("qty"), f"Quantity of {p['name']}")
+        q = qty_in(ln.get("qty"), f"Quantity of {part_title(p)}")
         if not q:
-            raise ApiError(f"Enter how many {p['name']} one {pr['name']} uses.")
+            raise ApiError(f"Enter how many {part_title(p)} one {pr['name']} uses.")
         lines[pid] = q
     if "item_no" in d:
         no = " ".join(str(d.get("item_no") or "").split())[:60]
@@ -3820,8 +3855,10 @@ def labels_page():
     copies = max(1, min(int(request.args.get("copies") or 1) if (request.args.get("copies") or "1").isdigit() else 1, 50))
     parts = [p for i in ids for p in [c.execute("SELECT * FROM parts WHERE id=? AND active=1", (i,)).fetchone()] if p]
     from html import escape as h
-    cells = "".join(f"""<div class="lb al"><div class="qr">{qr_svg(part_code(p))}</div><div class="tx"><b>{h(p['name'])}</b>
-        <span class="pn">{h(part_code(p))}</span>{f'<span>{h(p["location"])}</span>' if p['location'] else ''}</div>
+    shared = {(r[0] or "").lower() for r in c.execute("SELECT part_no FROM parts WHERE active=1 AND part_no<>'' GROUP BY part_no HAVING COUNT(*)>1")}
+    qr_of = lambda p: f"SKP-{p['id']}" if (p["part_no"] or "").lower() in shared else part_code(p)  # a shared number: the QR says which part
+    cells = "".join(f"""<div class="lb al"><div class="qr">{qr_svg(qr_of(p))}</div><div class="tx"><b>{h(part_title(p))}</b>
+        {f'<span class="pn">{h(part_code(p))}</span>' if p['name'] else ''}{f'<span>{h(p["location"])}</span>' if p['location'] else ''}</div>
         <div class="do"><b>&#9888; SCAN &amp; TAKE OUT THE QUANTITY</b></div></div>"""
                     for p in parts for _ in range(copies))
     for code in [x for x in (request.args.get("prods") or "").split(",") if x][:100]:  # product numbers
@@ -4738,11 +4775,11 @@ def identify_part():
         for code in zxingcpp.read_barcodes(_open_rgb(data, 1600)):
             t = code.text.strip()
             m = re.fullmatch(r"SKP-(\d+)", t, re.I)
-            p = c.execute("SELECT * FROM parts WHERE id=? AND active=1", (int(m.group(1)),)).fetchone() if m else \
-                c.execute("SELECT * FROM parts WHERE part_no=? COLLATE NOCASE AND active=1 AND part_no<>''", (t,)).fetchone()
-            if p:
-                photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (p["id"],)).fetchone()[0]
-                return jsonify({"matches": [{**part_row(p, photo), "match": 100, "label": True}], "parts_with_photos": 1, "warn": []})
+            ps = c.execute("SELECT * FROM parts WHERE id=? AND active=1", (int(m.group(1)),)).fetchall() if m else \
+                c.execute("SELECT * FROM parts WHERE part_no=? COLLATE NOCASE AND active=1 AND part_no<>'' ORDER BY name COLLATE NOCASE", (t,)).fetchall()
+            if ps:  # more than one when parts share the number
+                return jsonify({"matches": [{**part_row(p, part_main_photo(c, p["id"])), "match": 100, "label": True} for p in ps],
+                                "parts_with_photos": 1, "warn": []})
     except Exception:
         pass
     # 2. compare with the photos: the new photo as taken, and (worked out at the same time) without its background,
@@ -5438,9 +5475,18 @@ def log_parts(c, entries):
     numbers, names, pats = {}, {}, []
     for p in c.execute("SELECT id, part_no, name FROM parts WHERE active=1 ORDER BY id"):
         no, name = (p["part_no"] or "").strip(), p["name"].strip()
-        (numbers if no else names)[(no or name).lower()] = p["id"]
-        pats.append((len(no or name), re.escape(no) + r"(?: " + re.escape(name) + r")?(?![\w-])" if no else
-                     re.escape(name) + r"(?=:| @| \(| x[\d.]|;|$)"))
+        if not no and not name:
+            no = f"SKP-{p['id']}"
+        if no:  # the number with the name first: parts can share a number
+            if name:
+                numbers[f"{no} {name}".lower()] = p["id"]
+            numbers[no.lower()] = None if no.lower() in numbers else p["id"]  # shared and the name is not known: no link, never the wrong part
+            if name:
+                pats.append((len(no) + 1 + len(name), re.escape(f"{no} {name}") + r"(?![\w-])"))
+            pats.append((len(no), re.escape(no) + r"(?![\w-])"))
+        else:
+            names[name.lower()] = p["id"]
+            pats.append((len(name), re.escape(name) + r"(?=:| @| \(| x[\d.]|;|$)"))
     if not pats:
         return entries
     any_part = "(" + "|".join(p for _, p in sorted(pats, key=lambda x: -x[0])) + ")"

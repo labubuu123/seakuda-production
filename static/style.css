@@ -2262,3 +2262,10 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
   .dr-top .btn.icon{width:36px;padding:0;justify-content:center;flex:none}.dr-top{column-gap:6px}
 }
 @media (max-width:700px){.row:has(>[data-act=exportNow]),.row:has(>[data-act=backupNow]){flex-wrap:wrap}.row:has(>[data-act=exportNow])>.btn{flex:1 1 auto}}
+/* a question on top of a form; choosing between parts that share a number */
+.pk-h{text-align:center;padding:4px 6px 6px}.pk-h>b{display:block;font-size:18px}.pk-h>svg{width:34px;height:34px;color:#b45309;margin-bottom:6px}
+.pk-h p{margin:6px 0 0;color:var(--ink2);font-size:14.5px;line-height:1.5;overflow-wrap:anywhere}
+.pick-sheet>div{max-height:88vh;overflow:auto}
+.pick-sheet .pk-part{justify-content:flex-start;text-align:left;height:auto;padding:10px 12px;gap:12px;white-space:normal;width:100%}
+.pk-part .inv-ph{width:46px;height:46px;flex:none}.pk-part .grow{min-width:0}.pk-part b{display:block;font-size:15px;overflow-wrap:anywhere}.pk-part small{color:var(--ink3);font-weight:500}.pk-q{flex:none;font-weight:600}
+@media (min-width:701px){.pick-sheet:has(.pk-h){align-items:center}.pick-sheet:has(.pk-h)>div{border-radius:18px;padding:22px}}

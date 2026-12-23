@@ -1639,6 +1639,11 @@ async function scan(serial) {
     if (location.hash !== '#/inventory') location.hash = '#/inventory';
     return openPart(d.part_id);
   }
+  if (d && d.which_part) {
+    $('#drawerWrap').classList.remove('open'); S.unitId = null;
+    if (location.hash !== '#/inventory') location.hash = '#/inventory';
+    return pickPart(d.which_part, d.part_no);
+  }
   if (d && d.set_id) { // the serial number of a set
     $('#drawerWrap').classList.remove('open'); S.unitId = null;
     location.hash = '#/shipping/' + d.set_id; toast('Set ' + d.set_no); return;
@@ -2393,7 +2398,7 @@ function partCard(p) {
   const out = !(p.qty > 0);
   return `<div class="card inv-card ip ${p.low || out ? 'low' : ''}" data-act="partOpen" data-id="${p.id}" tabindex="0">
     <div class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="" loading="lazy">` : IC.box}</div>
-    <div class="inv-b"><b class="inv-name">${esc(p.name)}</b>${p.part_no ? `<span class="mono inv-pn">${esc(p.part_no)}</span>` : ''}
+    <div class="inv-b"><b class="inv-name">${esc(p.name)}</b>${p.part_no && !p.no_name ? `<span class="mono inv-pn">${esc(p.part_no)}</span>` : ''}
       <span class="ip-loc ${p.location ? '' : 'none'}">${PIN}<span>${p.location ? esc(p.location) : 'No location'}</span></span>
       <span class="ip-use">${p.used_in.length ? p.used_in.map(x => `<span class="ip-p">${prodDot(x.product)}<span>${esc(x.name)}</span> ×${fmtQ(x.qty)}</span>`).join('') : '<span class="ip-p none">No product</span>'}${p.category ? `<span class="ip-cat">${esc(p.category)}</span>` : ''}</span></div>
     <div class="inv-q"><b>${fmtQ(p.qty)}</b><small>${esc(p.unit || '')}</small>${out ? '<span class="inv-lowtag">None left</span>' : p.low ? '<span class="inv-lowtag">Low</span>' : ''}</div>
@@ -2480,7 +2485,7 @@ async function photoMatches(file) {
       ${(d.warn || []).map(w => `<div class="banner amber">${IC.alert}<span>${warn[w] || w}</span></div>`).join('')}
       ${good.length ? `<div class="fp-list">${good.map((x, i) => `<button class="fp-i ${sureMatch(x, i) ? 'first' : ''}" data-act="fpPick" data-id="${x.id}">
           <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
-          <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${x.location ? '📍 ' + esc(x.location) + ' · ' : ''}<b class="fp-q2 ${x.low ? 'low' : ''}">${fmtQ(x.qty)} ${esc(x.unit || '')}</b> in stock</small></span>
+          <span class="grow"><b>${esc(x.name)}</b>${x.part_no && !x.no_name ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${x.location ? '📍 ' + esc(x.location) + ' · ' : ''}<b class="fp-q2 ${x.low ? 'low' : ''}">${fmtQ(x.qty)} ${esc(x.unit || '')}</b> in stock</small></span>
           <span class="fp-m ${lbl(x, i)[0]}">${lbl(x, i)[1]}<small>${x.label ? '' : x.match + '%'}</small></span></button>`).join('')}</div>
         <label class="chk fp-learn"><input type="checkbox" id="fpLearn" checked><span>Keep this picture with the part I choose, so it is found better next time</span></label>`
         : `<div class="empty small">${d.parts_with_photos ? `<b>No saved part looks like this.</b> If it is a new part, add it - or measure it to find it by size.` : 'Add photos to parts so they can be found by picture.'}</div>`}
@@ -2526,7 +2531,7 @@ async function partLiveScan() {
   });
   const card = p => `<div class="pls-card ${p.low ? 'low' : ''}">
       <span class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="">` : IC.box}</span>
-      <span class="grow"><b class="pls-name">${esc(p.name)}</b>${p.part_no ? `<span class="mono pls-pn">${esc(p.part_no)}</span>` : ''}
+      <span class="grow"><b class="pls-name">${esc(p.name)}</b>${p.part_no && !p.no_name ? `<span class="mono pls-pn">${esc(p.part_no)}</span>` : ''}
         <span class="pls-loc">${[p.location && '📍 ' + esc(p.location), p.category && esc(p.category)].filter(Boolean).join(' · ')}</span></span>
       <span class="pls-q"><b>${fmtQ(p.qty)}</b><small>${esc(p.unit || '')}</small>${p.low ? '<em>Low</em>' : ''}</span></div>
     <div class="pls-acts"><button class="btn" data-k="out">− Take out</button><button class="btn ok" data-k="in">+ Add</button><button class="btn pri" data-k="open">Open</button></div>
@@ -2552,6 +2557,7 @@ async function partLiveScan() {
         CAM.ctl = CAM.ctl && !CAM.ctl.signal.aborted ? CAM.ctl : new AbortController();
         // a fast look (about 0.2 s): the frame against the saved photos, both as taken and cut out
         const t0 = Date.now(), d = await identifyPhoto(f, CAM.ctl.signal, true), top = d.matches[0];
+        if (CAM.on && top && top.label && d.matches.length > 1) { stopCamera(); if (location.hash !== '#/inventory') location.hash = '#/inventory'; return pickPart(d.matches, top.part_no); }
         if (!CAM.on || t0 < lastAt) return; // an older look that came back late: the newer one already counts
         lastAt = t0; quickTop = top && top.match >= 20 ? top : null;
         if (sureMatch(top)) {
@@ -2612,12 +2618,12 @@ async function bomEdit(code) {
   if (!requireWorker()) return;
   const b = await api('/api/bom?product=' + code), inv = await api('/api/parts?sort=name'), steps = b.own ? [] : await api('/api/steps?product=' + code);
   let lines = b.lines.map(l => ({ part_id: l.id, qty: l.per_unit }));
-  const pname = id => { const p = inv.parts.find(x => x.id === id); return p ? p.name + (p.part_no ? ' · ' + p.part_no : '') : '?'; };
+  const pname = id => { const p = inv.parts.find(x => x.id === id); return p ? p.name + (p.part_no && !p.no_name ? ' · ' + p.part_no : '') : '?'; };
   const m = modal({
     title: `Parts list · ${esc(b.name)}`, sub: `The parts one ${esc(b.name)} is made of.`, wide: true,
     body: `<label class="f" for="bomNo">Product number</label><input class="inp mono" id="bomNo" value="${esc(b.item_no || '')}" placeholder="e.g. SK-UPS-1000" autocomplete="off" style="margin-bottom:14px">
       <label class="f">Parts in one ${esc(b.name)}</label><div id="bomRows"></div>
-      <div class="bom-add"><input class="inp" id="bomPick" list="bomParts" placeholder="Add a part: type its name or part number…" autocomplete="off"><datalist id="bomParts">${inv.parts.map(p => `<option value="${esc(p.name + (p.part_no ? ' · ' + p.part_no : ''))}">`).join('')}</datalist></div>
+      <div class="bom-add"><input class="inp" id="bomPick" list="bomParts" placeholder="Add a part: type its name or part number…" autocomplete="off"><datalist id="bomParts">${inv.parts.map(p => `<option value="${esc(p.name + (p.part_no && !p.no_name ? ' · ' + p.part_no : ''))}">`).join('')}</datalist></div>
       ${b.own ? '' : `<label class="f" style="margin-top:16px">Take these parts out of stock by themselves</label>
       <select class="inp" id="bomStep"><option value="">No - only count how many units can be built</option>${steps.filter(st => st.active).map(st => `<option value="${st.id}" ${b.step && b.step.id === st.id ? 'selected' : ''}>When “${esc(st.name)}” is ticked</option>`).join('')}</select>
       <p class="small muted" style="margin:6px 0 0">If chosen: when that step is ticked for a unit, one set of these parts leaves the stock (once per unit, written in the stock history with the unit's serial). Un-ticking it puts them back.</p>`}`,
@@ -2632,7 +2638,7 @@ async function bomEdit(code) {
   };
   draw();
   $('#bomPick', m).onchange = e => {
-    const v = e.target.value.trim(), p = inv.parts.find(x => x.name + (x.part_no ? ' · ' + x.part_no : '') === v) || inv.parts.find(x => x.part_no && x.part_no.toLowerCase() === v.toLowerCase());
+    const v = e.target.value.trim(), p = inv.parts.find(x => x.name + (x.part_no && !x.no_name ? ' · ' + x.part_no : '') === v) || inv.parts.find(x => x.part_no && x.part_no.toLowerCase() === v.toLowerCase());
     if (!p) return toast('Choose a part from the list (add it on the Parts tab first if it is not there)', 'err');
     if (!lines.some(l => l.part_id === p.id)) lines.push({ part_id: p.id, qty: 1 });
     e.target.value = ''; draw();
@@ -2824,7 +2830,7 @@ async function measureFile(file) {
       body: `${forPart ? `<div class="ms-new ms-for">${IC.ruler}<div>${lookAlike ? `<b>Looks like ${esc(forPart.name)}</b><span>Found by its photo - no size saved for it yet. Save this size to it?</span><br>` : `<b>Save to ${esc(forPart.name)}?</b>`}<span>Length <b>${fmtQ(mLen)} mm</b>, diameter / width <b>${fmtQ(mDia)} mm</b>${forPart.size_len != null || forPart.size_dia != null ? ` (now ${forPart.size_len != null ? fmtQ(forPart.size_len) : '-'} mm, ${forPart.size_dia != null ? fmtQ(forPart.size_dia) : '-'} mm)` : ''}, and this measured photo is kept with the part.</span></div></div>` : known ? '' : `<div class="ms-new">${IC.plus}<div><b>Not in the inventory yet</b><span>No part of this size is saved. Add it now? The size and a photo are filled in for you.</span></div></div>`}<div class="ms"><div class="ms-pics">${d.photo ? `<img class="ms-cut" src="${d.photo}" alt="The part">` : ''}${d.zoom ? `<img class="ms-zoom" src="${d.zoom}" alt="Close-up of the measured part">` : ''}</div>
         ${d.matches.length ? `<div class="fp-list">${d.matches.map((x, i) => `<button class="fp-i ${x.fits && !i ? 'first' : ''}" data-act="partOpen" data-id="${x.id}">
             <span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
-            <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${[x.size_len != null && `${fmtQ(x.size_len)} mm`, x.size_dia != null && `Ø ${fmtQ(x.size_dia)} mm`].filter(Boolean).join(' · ')} · ${fmtQ(x.qty)} ${esc(x.unit || '')} in stock</small></span>
+            <span class="grow"><b>${esc(x.name)}</b>${x.part_no && !x.no_name ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${[x.size_len != null && `${fmtQ(x.size_len)} mm`, x.size_dia != null && `Ø ${fmtQ(x.size_dia)} mm`].filter(Boolean).join(' · ')} · ${fmtQ(x.qty)} ${esc(x.unit || '')} in stock</small></span>
             <span class="fp-m ${x.fits ? 'good' : 'weak'}">${x.no_size ? (x.fits ? 'Looks like it' : 'Maybe') : x.fits ? 'Fits' : 'Different size'}${x.look ? `<small>photo ${x.look}%</small>` : ''}</span></button>`).join('')}</div>`
           : `<div class="empty small">No part has a size yet. Enter the length and diameter in a part's details (Edit) and it can be found by measuring.</div>`}
         <p class="small muted fp-tip">The blue box shows what was measured. Hold the phone straight above the card for the best result (about ±0.3 mm).</p></div>`,
@@ -2975,13 +2981,17 @@ async function bgEditor({ photo, mask: maskSrc, auto, save }) {
 }
 
 // a small menu from the bottom of the screen: [key, icon, text, class, link]
-function sheet(items, got) {
+// several parts share the scanned number: ask which one
+const pickPart = (list, no) => sheet(list.map(p => [String(p.id), `<span class="inv-ph">${p.photo ? `<img src="/api/partphotos/${p.photo}?thumb=1" alt="">` : IC.box}</span>`,
+  `<span class="grow"><b>${p.no_name ? 'No name' : esc(p.name)}</b><small>${esc(p.location || '')}</small></span><span class="pk-q">${fmtQ(p.qty)} ${esc(p.unit || '')}</span>`, 'pk-part']), id => openPart(+id),
+  { title: 'Which part?', text: `<span>These parts have the same part number</span> <b class="mono">${esc(no)}</b>` });
+function sheet(items, got, head) {
   const w = document.createElement('div'); w.className = 'pick-sheet';
-  w.innerHTML = `<div role="dialog" aria-modal="true">${items.map(([k, ic, text, cls, href]) => href ? `<a class="btn ${cls || ''}" href="${href}" target="_blank" rel="noopener">${ic}${text}</a>`
+  w.innerHTML = `<div role="dialog" aria-modal="true">${head ? `<div class="pk-h">${head.warn ? IC.alert : ''}<b>${head.title}</b><p>${head.text}</p></div>` : ''}${items.map(([k, ic, text, cls, href]) => href ? `<a class="btn ${cls || ''}" href="${href}" target="_blank" rel="noopener">${ic}${text}</a>`
     : `<button class="btn ${cls || ''}" data-k="${k}">${ic}${text}</button>`).join('')}<button class="btn ghost" data-k="">Cancel</button></div>`;
   w.onclick = e => {
     const b = e.target.closest('button,a'); if (!b && e.target !== w) return;
-    e.stopPropagation(); w.remove(); if (b && b.dataset.k) got(b.dataset.k);
+    e.stopPropagation(); w.remove(); if (b && b.dataset.k) got(b.dataset.k); else if (head && head.no) head.no();
   };
   document.body.appendChild(w);
 }
@@ -2991,7 +3001,7 @@ function partDetail() {
   const size = [p.size_len !== null && p.size_len !== undefined && `${fmtQ(p.size_len)} mm`, p.size_dia !== null && p.size_dia !== undefined && `Ø ${fmtQ(p.size_dia)} mm`].filter(Boolean).join(' · ');
   const FEW = 3;
   const m = modal({
-    title: esc(p.name), sub: p.part_no ? `<span class="mono">${esc(p.part_no)}</span>` : '', wide: true,
+    title: esc(p.name), sub: p.part_no && !p.no_name ? `<span class="mono">${esc(p.part_no)}</span>` : '', wide: true,
 
     body: `<div class="p2">
       <div class="p2-top">${photos.length > 1 ? `<span class="p2-many"><b>${photos.length}</b> <span>photos</span></span>` : ''}
@@ -3062,7 +3072,7 @@ function partForm(p, photo, pre, check) {
   const m = modal({
     title: p ? `Edit ${esc(p.name)}` : 'Add part', sub: p ? 'Changes are written in the Activity Log.' : 'A component or part kept in the store.', wide: true,
     body: `<div class="fgrid pf-grid">
-      <div class="full"><label class="f">Name *</label><input class="inp" id="pfName" value="${esc(v.name || '')}" placeholder="e.g. M3 x 8 screw, 12V fan, LCD cable"></div>
+      <div class="full"><label class="f">Name <span class="muted">(optional)</span></label><input class="inp" id="pfName" value="${esc(v.no_name ? '' : v.name || '')}" placeholder="e.g. M3 x 8 screw, 12V fan, LCD cable"></div>
       <div><label class="f">Part number <span class="muted">(optional)</span></label><input class="inp mono" id="pfNo" value="${esc(v.part_no || '')}" placeholder="e.g. SK-FAN-1225" autocomplete="off"></div>
       <div><label class="f">Category <span class="muted">(optional)</span></label><input class="inp" id="pfCat" list="pfCats" value="${esc(v.category || '')}" placeholder="e.g. Screws, Cables, PCB">${list('pfCats', d.categories)}</div>
       <div><label class="f">Location <span class="muted">(optional - fill in later)</span></label><input class="inp" id="pfLoc" list="pfLocs" value="${esc(v.location || '')}" placeholder="e.g. Rack A-02, Drawer 5">${list('pfLocs', d.locations)}</div>
@@ -3093,7 +3103,7 @@ function partForm(p, photo, pre, check) {
     box.innerHTML = `<div class="pf-dh">${IC.alert}<div><b>${sure ? 'This part is already in the inventory' : 'Is it one of these parts?'}</b>
         <span>${sure ? 'The photo matches a saved part. Tap it to open it and add stock there, instead of adding it twice.' : 'The photo looks a bit like these saved parts. If it is one of them, tap it.'}</span></div></div>
       <div class="fp-list">${good.map(x => `<button type="button" class="fp-i" data-id="${x.id}"><span class="inv-ph">${x.photo ? `<img src="/api/partphotos/${x.photo}?thumb=1" alt="">` : IC.box}</span>
-        <span class="grow"><b>${esc(x.name)}</b>${x.part_no ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${x.location ? '📍 ' + esc(x.location) + ' · ' : ''}<b class="fp-q2 ${x.low ? 'low' : ''}">${fmtQ(x.qty)} ${esc(x.unit || '')}</b> in stock</small></span>
+        <span class="grow"><b>${esc(x.name)}</b>${x.part_no && !x.no_name ? `<small class="mono">${esc(x.part_no)}</small>` : ''}<small>${x.location ? '📍 ' + esc(x.location) + ' · ' : ''}<b class="fp-q2 ${x.low ? 'low' : ''}">${fmtQ(x.qty)} ${esc(x.unit || '')}</b> in stock</small></span>
         <span class="fp-m ${x.label || sureMatch(x, good.indexOf(x)) ? 'good' : 'ok'}">${x.label ? 'Label read' : x.match + '%'}</span></button>`).join('')}</div>
       <button type="button" class="btn sm pf-dnew">It is a different part – add it as new</button>`;
     box.querySelectorAll('.fp-i').forEach(b => b.onclick = () => openPart(+b.dataset.id));
@@ -3206,7 +3216,7 @@ function partForm(p, photo, pre, check) {
   $('#pfSave', m).onclick = once(async function () {
     const body = { name: $('#pfName', m).value, part_no: $('#pfNo', m).value, category: $('#pfCat', m).value, location: $('#pfLoc', m).value,
       unit: $('#pfUnit', m).value, min_qty: $('#pfMin', m).value, description: $('#pfDesc', m).value, size_len: $('#pfLen', m).value, size_dia: $('#pfDia', m).value };
-    if (!body.name.trim()) { $('#pfName', m).focus(); return toast('Please enter the part name', 'err'); }
+    if (!body.name.trim() && !body.part_no.trim() && !pics.length) { $('#pfName', m).focus(); return toast('Enter a name or a part number, or add a photo', 'err'); }
     const clean = s => (s || '').trim().replace(/\s+/g, ' ');
     if (uses.some(u => u.fresh && !clean(u.name))) { useBox.querySelector('.pf-un').focus(); return toast('Please enter the product name', 'err'); }
     for (const u of uses) if (u.fresh) { // the name is already in the list: use that one
@@ -3225,6 +3235,18 @@ function partForm(p, photo, pre, check) {
       const box = $('.pf-dupe', m); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake');
       return toast(dupe.sure ? `It looks like ${dupe.name} is already in the inventory. Tap it to add stock, or tap “It is a different part”.`
         : `Check first: it may be ${dupe.name}, already in the inventory. Press “Add part” again to add it as new.`, 'err');
+    }
+    // the same name is not allowed; the same part number is, after asking
+    const chk = await api('/api/parts/check?' + new URLSearchParams({ name: body.name, part_no: body.part_no, id: p ? p.id : '' }));
+    if (chk.same_name.length) {
+      const n = $('#pfName', m); n.style.borderColor = 'var(--red)'; n.addEventListener('input', () => { n.style.borderColor = ''; }, { once: true });
+      n.scrollIntoView({ block: 'center' }); n.focus(); return toast(`The name ${chk.same_name[0].name} is already in the inventory. Please use another name.`, 'err');
+    }
+    if (chk.same_no.length) {
+      const ok = await new Promise(r => sheet([['ok', '', p ? 'Save anyway' : 'Add anyway', 'pri']], () => r(true), { warn: true, title: 'This part number is already used', no: () => r(false),
+        text: `<b class="mono">${esc(body.part_no.trim())}</b><br>${chk.same_no.map(x => x.no_name ? 'No name' : esc(x.name)).join('<br>')}` }));
+      if (!ok) return $('#pfNo', m).focus();
+      body.same_no_ok = true;
     }
     const savePics = async btn => { // each one is ticked off when done, so pressing Save again after an error does nothing twice
       const id = S.part.part.id;
@@ -3588,6 +3610,7 @@ const ACT = {
   partCam: () => cameraScan({ title: 'Scan a part number label', onCode: async t => {
     const d = await api('/api/lookup?serial=' + encodeURIComponent(t));
     if (d && d.part_id) return openPart(d.part_id);
+    if (d && d.which_part) return pickPart(d.which_part, d.part_no);
     if (d && d.bom) { S.invView = 'bom'; showInventory(); return setTimeout(() => bomOpen(d.bom), 600); }
     S.inv.q = t; if ($('#invQ')) $('#invQ').value = t; loadParts(); toast(`No part number “${t}” - searching for it instead`, 'err');
   } }),

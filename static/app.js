@@ -1018,8 +1018,7 @@ async function showProduct(code) {
   view().innerHTML = `${batchBar()}
     ${prodSwitch(code)}
     <div class="page-h one"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
-      <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p class="ph-hide">${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p>
-        ${ps.parts ? `<a class="prod-parts ${ps.parts.can_build === 0 ? 'none' : ps.parts.can_build < 5 ? 'few' : ''}" href="#/inventory" data-act="goBom">${IC.box}<span>Parts in store: enough for <b>${ps.parts.can_build ?? '?'}</b> more${ps.parts.can_build !== null && ps.parts.can_build < 5 && ps.parts.limited_by.length ? ` <small><i class="hide-m">· </i><span>short of</span> <b>${ps.parts.limited_by.map(esc).join(', ')}</b></small>` : ''}</span></a>` : ''}</div>
+      <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p class="ph-hide">${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p></div>
       <div class="sp"></div>
       <a class="btn hide-m" href="#/sequences/${code}">${IC.seq}Edit process</a>
       ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}<button class="btn ph-dots" data-act="prodMore" data-p="${code}" aria-label="More">${IC.more}</button></div>
@@ -3527,11 +3526,7 @@ const ACT = {
   phFilt: el => el.closest('.toolbar').classList.toggle('f-open'),
   biOpen: () => { S.biOpen = !S.biOpen; const b = $('#biList'); if (b.querySelector('.bi-chev')) b.classList.toggle('shut', !S.biOpen); },
   stepOpen: el => { if (isPhone()) el.closest('.step').classList.toggle('open'); },
-  prodMore: el => {
-    const p = el.dataset.p, x = ((S.summary?.products || []).find(y => y.code === p) || {}).parts;
-    sheet([['proc', IC.seq, 'Edit process'], ...(x ? [['parts', IC.box, `Parts in store: enough for <b>${x.can_build ?? '?'}</b> more`]] : [])],
-      k => { if (k === 'proc') location.hash = '#/sequences/' + p; else { S.invView = 'bom'; location.hash = '#/inventory'; } });
-  },
+  prodMore: el => sheet([['proc', IC.seq, 'Edit process']], () => { location.hash = '#/sequences/' + el.dataset.p; }),
   setMore: () => sheet([['setRemark', IC.edit, 'Remark'], ['renameSet', IC.edit, 'Rename this set'], ...(S.set.status === 'Packing' ? [['deleteSet', IC.x, 'Delete set', 'p2-rm']] : [])], k => $(`.page-h [data-act=${k}]`).click()),
   unitMore: () => sheet([['editUnit', IC.edit, 'Edit details'], ...($('.dr-actions .dr-scrap') ? [['scrap', IC.x, 'Scrap', 'p2-rm']] : [])], k => $(k === 'scrap' ? '.dr-actions .dr-scrap' : '.dr-actions [data-act=editUnit]').click()),
   seqMore: el => { const a = el.closest('.acts'), t = $('[data-act=toggleStep]', a); sheet([['stepForm', IC.edit, 'Edit'], ['toggleStep', t.dataset.on === '1' ? IC.check : IC.x, t.textContent]], k => $(`[data-act=${k}]`, a).click()); },
@@ -3747,7 +3742,6 @@ const ACT = {
       <button class="mm-row" data-act="invView" data-v="bom"><i class="mi">${IC.layers}</i><span><b>Parts per product</b><small>What each product is made of</small></span></button></div>`,
     foot: '<button class="btn" onclick="closeModal()">Close</button>' }),
   invView: el => { closeModal(); S.invView = el.dataset.v; showInventory(); },
-  goBom: () => { S.invView = 'bom'; if (location.hash === '#/inventory') showInventory(); else location.hash = '#/inventory'; },
   bomOpen: el => bomOpen(el.dataset.p),
   bomEdit: el => bomEdit(el.dataset.p),
   bomNew: () => bomNew(),

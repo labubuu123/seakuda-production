@@ -1622,8 +1622,6 @@ def summary():
             "completed_today": c.execute(f"SELECT COUNT(*) FROM units WHERE product=? AND completed_at LIKE ? {ub}",
                                          (code, t + "%", *ua)).fetchone()[0],
             "first_pass_yield": round(100 * fp / completed_ever, 1) if completed_ever else None,
-            "parts": (lambda b: {"can_build": b["can_build"], "limited_by": b["limited_by"][:2], "lines": len(b["lines"])}
-                      if b["lines"] else None)(bom_info(c, code)),
             "item_no": p["item_no"] if "item_no" in p.keys() else "",
             "steps": steps,
         })

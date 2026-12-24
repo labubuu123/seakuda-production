@@ -709,7 +709,8 @@ function lineTabs(on) {
 const lineErr = e => `<div class="card tr-off">${IC.alert}<div><b>The production line records cannot be read right now</b><p>${esc(e.message)}</p></div></div>`;
 const lineLink = sn => `<a class="tr-link mono" href="#/trace/${encodeURIComponent(sn)}">${esc(sn)}</a>`;
 const lineVerdict = p => p === true ? '<span class="tr-v ok">PASS</span>' : p === false ? '<span class="tr-v bad">FAIL</span>' : '<span class="tr-v">Done</span>';
-const lineWoStatus = s => s ? `<span class="ln-status s-${esc(s.toLowerCase())}">${esc(s[0] + s.slice(1).toLowerCase())}</span>` : '';
+const lineStTxt = s => { const t = s.replace(/_/g, ' '); return t[0].toUpperCase() + t.slice(1).toLowerCase(); }; // PROCESSING -> Processing
+const lineWoStatus = s => s ? `<span class="ln-status s-${esc(s.toLowerCase())}">${esc(lineStTxt(s))}</span>` : '';
 
 async function showLineOverview(again) {
   const seq = S.navSeq;
@@ -789,7 +790,7 @@ async function showLineWos() {
     const base = ws.filter(w => (all || !w.test) && (!q || (w.id + ' ' + w.name + ' ' + w.model).toLowerCase().includes(q)));
     const byP = base.filter(w => !F.p || prod(w) === F.p), byS = base.filter(w => !F.s || w.status === F.s);
     $('#lwF').innerHTML = `<div class="ln-fbar">${lineChipRow('p', [['', 'All products', byS.length], ...lineCountBy(byS, prod).map(([k, n]) => [k, k, n])], F.p)}
-      ${lineChipRow('s', [['', 'Any status', byP.length], ...lineCountBy(byP, w => w.status).map(([k, n]) => [k, k, n])], F.s)}</div>`;
+      ${lineChipRow('s', [['', 'Any status', byP.length], ...lineCountBy(byP, w => w.status).map(([k, n]) => [k, lineStTxt(k), n])], F.s)}</div>`;
     lineChipBind($('#lwF'), F, draw);
     $('#lwList').innerHTML = lineWoRows(base.filter(w => (!F.p || prod(w) === F.p) && (!F.s || w.status === F.s)))
       + (nt && !q ? `<button class="ln-more" id="lwT">${S.lineShowTest ? 'Hide' : 'Show'} ${nt} trial / empty work orders</button>` : '');
@@ -1018,7 +1019,7 @@ async function showProduct(code) {
     ${prodSwitch(code)}
     <div class="page-h one"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
       <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p class="ph-hide">${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p>
-        ${ps.parts ? `<a class="prod-parts ${ps.parts.can_build === 0 ? 'none' : ps.parts.can_build < 5 ? 'few' : ''}" href="#/inventory" data-act="goBom">${IC.box}Parts in store: enough for <b>${ps.parts.can_build ?? '?'}</b> more${ps.parts.can_build !== null && ps.parts.can_build < 5 && ps.parts.limited_by.length ? ` · short of ${ps.parts.limited_by.map(esc).join(', ')}` : ''}</a>` : ''}</div>
+        ${ps.parts ? `<a class="prod-parts ${ps.parts.can_build === 0 ? 'none' : ps.parts.can_build < 5 ? 'few' : ''}" href="#/inventory" data-act="goBom">${IC.box}<span>Parts in store: enough for <b>${ps.parts.can_build ?? '?'}</b> more${ps.parts.can_build !== null && ps.parts.can_build < 5 && ps.parts.limited_by.length ? ` <small><i class="hide-m">· </i><span>short of</span> <b>${ps.parts.limited_by.map(esc).join(', ')}</b></small>` : ''}</span></a>` : ''}</div>
       <div class="sp"></div>
       <a class="btn hide-m" href="#/sequences/${code}">${IC.seq}Edit process</a>
       ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}<button class="btn ph-dots" data-act="prodMore" data-p="${code}" aria-label="More">${IC.more}</button></div>
@@ -1803,7 +1804,7 @@ async function showSet(id) {
   const closedB = set.batch && set.batch.status === 'Closed';
   const open = set.status === 'Packing' && !closedB, full = set.units.length === P.length;
   view().innerHTML = `
-    <div class="page-h one"><div><a class="small" href="#/shipping" ${set.batch && set.batch.id !== viewBatchId() ? `data-act="viewBatchSets" data-id="${set.batch.id}"` : ''}>← All sets</a>${set.batch ? ` <span class="small muted">· ${esc(set.batch.name)}</span>` : ''}<h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
+    <div class="page-h one"><div><a class="small pg-back" href="#/shipping" ${set.batch && set.batch.id !== viewBatchId() ? `data-act="viewBatchSets" data-id="${set.batch.id}"` : ''}>← All sets</a>${set.batch ? ` <span class="small muted">· ${esc(set.batch.name)}</span>` : ''}<h1 class="ser set-title" style="font-size:24px">${esc(set.set_no)}<button class="btn sm ghost" data-act="renameSet" title="Rename this set">${IC.edit}</button></h1>
       <p>${set.status !== 'Shipped' ? (full ? `All ${P.length} products packed · ${(w => w ? `<b style="color:var(--blue)">${w} still in progress</b>` : '<b style="color:var(--green)">all steps done</b>')(set.units.filter(u => !unitDone(u)).length)}` : `${set.units.length} of ${P.length} products packed`) : `Shipped ${fmtT(set.shipped_at)} by ${esc(set.shipped_by)} · DO / invoice <b>${esc(set.ship_ref)}</b>`}${set.remark ? ' · ' + esc(set.remark) : ''}</p></div>
       <div class="sp"></div>
       ${open ? `<button class="btn ghost hide-m" style="color:var(--red)" data-act="deleteSet">Delete set</button>` : ''}
@@ -2066,7 +2067,7 @@ async function socTab(sets) {
   box.innerHTML = `
     <div class="card soc-all"><div class="card-h"><h3>All sets</h3><span class="small muted">MB_SOC (%) · time from the start of each set's test</span></div>
       <div class="card-b">
-        <div class="soc-sets-h"><button class="btn sm ghost" data-k="all">Show all</button><button class="btn sm ghost" data-k="none">Hide all</button><span class="small muted">Tick the sets to show · hover a name to highlight its line</span></div>
+        <div class="soc-sets-h"><button class="btn sm ghost" data-k="all">Show all</button><button class="btn sm ghost" data-k="none">Hide all</button><span class="small muted">${isTouch() ? 'Tick the sets to show' : 'Tick the sets to show · hover a name to highlight its line'}</span></div>
         <div class="soc-pick soc-sets">${ok.map(d => `<label data-id="${d.set.id}"><input type="checkbox" value="${d.set.id}" ${sel.includes(d.set.id) ? 'checked' : ''}><i style="background:${color(d)}"></i>${esc(d.set.set_no)}</label>`).join('')}</div>
         <div class="soc-wrap"><svg class="soc-svg" viewBox="${matchMedia('(max-width:700px)').matches ? '0 0 400 300' : '0 0 900 380'}" preserveAspectRatio="none"></svg><div class="soc-tip" hidden></div></div>
       </div></div>
@@ -2222,9 +2223,10 @@ async function showBatchReport(id) {
   const P = r.products.filter(p => p.total || p.target);
   const fails = r.products.reduce((a, p) => a + p.fails, 0), maxF = Math.max(1, ...r.top_fails.map(f => f.n));
   const c = (p, k) => p.counts[k] || 0;
+  const bl = t => `<small class="ph-only br-l">${t}</small>`; // phones show each row as a small card, the label with its number
   const kpi = (lab, n, sub) => `<div class="card kpi"><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `
-    <div class="page-h"><div><a class="small" href="#/batches">← All batches</a><h1 class="bt-title">${esc(b.name)} ${batchPill(b)}</h1>
+    <div class="page-h"><div><a class="small pg-back" href="#/batches">← All batches</a><h1 class="bt-title">${esc(b.name)} ${batchPill(b)}</h1>
       <p>${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due), 'Started ' + fmtT(b.created_at), b.closed_at && 'Closed ' + fmtT(b.closed_at) + ' by ' + esc(b.closed_by)].filter(Boolean).join(' · ')}</p></div>
       <div class="sp"></div><button class="btn" data-act="viewBatch" data-id="${b.current ? '' : b.id}">${IC.layers}View this batch</button><a class="btn" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a><button class="btn hide-m" onclick="print()">Print</button></div>
     <div class="kpis bt-kpis">
@@ -2233,17 +2235,17 @@ async function showBatchReport(id) {
       ${kpi('Units', P.reduce((a, p) => a + p.total, 0), P.map(p => `${p.total} ${esc(p.name)}`).join(' · ') || 'none')}
       ${kpi('Failures', fails, fails ? 'test results that failed (incl. retested)' : 'no test failed')}
     </div>
-    <div class="card"><div class="card-h"><h3>Products</h3></div><div class="tbl-wrap"><table class="t bt-tbl"><thead><tr><th>Product</th><th>Target</th><th>Units</th><th>Completed</th><th>Shipped</th><th>In progress</th><th>Failed now</th><th>Scrapped</th><th>First-pass yield</th><th>Failures</th></tr></thead><tbody>
-      ${P.map(p => `<tr><td><span class="row"><i class="dot" style="background:${prod(p.code).color}"></i><b>${esc(p.name)}</b></span></td><td>${p.target ?? '–'}</td><td>${p.total}</td><td>${c(p, 'Completed')}</td><td>${c(p, 'Shipped')}</td><td>${c(p, 'New') + c(p, 'In Progress') + c(p, 'On Hold')}</td>
-        <td>${c(p, 'Failed') ? `<b style="color:var(--red)">${c(p, 'Failed')}</b>` : 0}</td><td>${c(p, 'Scrapped')}</td><td>${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</td><td>${p.fails}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No units in this batch</td></tr>'}</tbody></table></div></div>
+    <div class="card"><div class="card-h"><h3>Products</h3></div><div class="tbl-wrap"><table class="t bt-tbl br-t"><thead><tr><th>Product</th><th>Target</th><th>Units</th><th>Completed</th><th>Shipped</th><th>In progress</th><th>Failed now</th><th>Scrapped</th><th>First-pass yield</th><th>Failures</th></tr></thead><tbody>
+      ${P.map(p => `<tr><td><span class="row"><i class="dot" style="background:${prod(p.code).color}"></i><b>${esc(p.name)}</b></span></td><td>${bl('Target')}${p.target ?? '–'}</td><td>${bl('Units')}${p.total}</td><td>${bl('Completed')}${c(p, 'Completed')}</td><td>${bl('Shipped')}${c(p, 'Shipped')}</td><td>${bl('In progress')}${c(p, 'New') + c(p, 'In Progress') + c(p, 'On Hold')}</td>
+        <td>${bl('Failed now')}${c(p, 'Failed') ? `<b style="color:var(--red)">${c(p, 'Failed')}</b>` : 0}</td><td>${bl('Scrapped')}${c(p, 'Scrapped')}</td><td>${bl('First-pass yield')}${p.first_pass_yield === null ? '–' : p.first_pass_yield + '%'}</td><td>${bl('Failures')}${p.fails}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No units in this batch</td></tr>'}</tbody></table></div></div>
     <div class="dash-cols bt-cols">
       <div class="card"><div class="card-h"><h3>Where units failed most</h3></div><div class="card-b">
         ${r.top_fails.length ? `<div class="an-bars">${r.top_fails.map(f => `<div class="an-row"><span class="an-name">${esc(f.step)} <span class="faint">· ${esc(prodName(f.product))}</span></span>
           <span class="an-track"><i style="width:${Math.max(2, 100 * f.n / maxF)}%;background:${prod(f.product).color}"></i></span><span class="an-n">${f.n}</span></div>`).join('')}</div>
           <div class="small muted" style="margin-top:8px">Number of failed test results per process step.</div>` : '<div class="empty small">No failures in this batch 🎉</div>'}</div></div>
-      <div class="card"><div class="card-h"><h3>Sets</h3></div><div class="tbl-wrap"><table class="t"><thead><tr><th>Set</th><th>Status</th><th>DO / invoice</th><th>Battery</th><th>Test file</th></tr></thead><tbody>
-        ${r.sets.map(x => `<tr data-go="#/shipping/${x.id}" data-act="goHref"><td><b>${esc(x.set_no)}</b></td><td>${x.status === 'Shipped' ? pill('Shipped') : x.finished ? pill('Completed').replace(/Completed(?=<)/, 'Finished') : pill('In Progress').replace('In Progress', 'Packing')}</td><td>${esc(x.ship_ref || '')}${x.shipped_at ? `<div class="faint small">${fmtT(x.shipped_at)}</div>` : ''}</td>
-          <td>${x.dis_at ? `${esc(x.dis_soc)}%` : '<span class="faint">not discharged</span>'}</td><td>${x.csv ? IC.check : '<span class="faint">none</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sets</td></tr>'}</tbody></table></div></div>
+      <div class="card"><div class="card-h"><h3>Sets</h3></div><div class="tbl-wrap"><table class="t br-t br-s"><thead><tr><th>Set</th><th>Status</th><th>DO / invoice</th><th>Battery</th><th>Test file</th></tr></thead><tbody>
+        ${r.sets.map(x => `<tr data-go="#/shipping/${x.id}" data-act="goHref"><td><b>${esc(x.set_no)}</b></td><td>${x.status === 'Shipped' ? pill('Shipped') : x.finished ? pill('Completed').replace(/Completed(?=<)/, 'Finished') : pill('In Progress').replace('In Progress', 'Packing')}</td><td class="${x.ship_ref || x.shipped_at ? '' : 'br-no'}">${bl('DO / invoice')}${esc(x.ship_ref || '')}${x.shipped_at ? `<div class="faint small">${fmtT(x.shipped_at)}</div>` : ''}</td>
+          <td>${bl('Battery')}${x.dis_at ? `${esc(x.dis_soc)}%` : '<span class="faint">not discharged</span>'}</td><td>${bl('Test file')}${x.csv ? IC.check : '<span class="faint">none</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No sets</td></tr>'}</tbody></table></div></div>
     </div>
     ${b.status === 'Open' && (r.leftovers.sets || r.leftovers.units) ? `<div class="banner amber">${IC.alert}<span>Not finished yet: ${r.leftovers.sets} set(s) not finished, ${r.leftovers.units} unit(s) not in a finished set.</span></div>` : ''}`;
 }

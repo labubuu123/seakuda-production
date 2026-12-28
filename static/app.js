@@ -484,7 +484,7 @@ function moreMenu() {
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
-      ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file, company password', '#/settings')}
+      ${row('', IC.set, 'Workers & Excel', 'Workers, Excel file', '#/settings')}
       ${row('', IC.xl, 'Download Excel', st.ok ? 'Up to date · ' + esc((st.last_export || '').slice(11, 16)) : esc(st.message || ''), '/download/excel')}
       <div class="mm-h">This device</div>
       ${row('pickLang', IC.globe, 'Language', (LANGS.find(l => l[0] === LANG.cur) || LANGS[0])[1] + ' · English / 中文 / Melayu')}
@@ -3698,7 +3698,7 @@ async function showSettings() {
   if (seq !== S.navSeq) return;
   const st = S.meta.excel;
   view().innerHTML = `
-    <div class="page-h"><div><h1>Workers & Excel</h1><p class="ph-hide">Manage who can record work, and the Excel record file.</p></div></div>
+    <div class="page-h"><div><h1>Workers & Excel</h1><p class="ph-hide">Manage who can record work, and the Excel record file.</p></div><span class="grow"></span><button class="btn" data-act="logout">Log out this device</button></div>
     <div class="dash-cols two-cols">
       <div class="card"><div class="card-h"><h3>Workers</h3></div><div class="card-b">
         <div class="row" style="margin-bottom:14px"><input class="inp" id="swName" placeholder="New worker name"><button class="btn pri" data-act="addWorker">${IC.plus}Add</button></div>
@@ -3709,16 +3709,7 @@ async function showSettings() {
         <div class="banner ${st.ok ? 'green' : st.ok === false ? 'amber' : 'gray'}">${st.ok ? IC.check : IC.alert}<span>${esc(st.message)}${st.last_export ? ' · last update ' + esc(st.last_export) : ''}</span></div>
         <details class="hlp" ${isPhone() ? '' : 'open'}><summary>Details</summary><label class="f">File location</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(S.meta.excel_path)}</div>
         <p class="small muted">The Excel file is rewritten automatically a moment after every change. It contains a Summary sheet, one sheet per product (one row per unit, one column per step), a Test Details sheet for pivot tables, the process sequences and the full activity log.<br><br><b>Tip:</b> If someone has the file open in Excel it cannot be updated - the app keeps retrying and catches up as soon as it is closed. To view it while working, use “Download copy”.</p></details>
-        <div class="row"><button class="btn pri" data-act="exportNow">${IC.xl}Update Excel now</button><a class="btn" href="/download/excel">Download copy</a></div>
-      </div></div>
-      <div class="card"><div class="card-h"><h3>Company password</h3></div><div class="card-b">
-        <p class="small muted" style="margin-top:0">Everyone needs this password once on each phone / PC. Changing it logs out every other device, so they must enter the new one.</p>
-        <div class="fgrid">
-          <div class="full"><label class="f">Current password</label><input class="inp" type="password" id="pwCur" autocomplete="current-password"></div>
-          <div><label class="f">New password</label><input class="inp" type="password" id="pwNew" autocomplete="new-password"></div>
-          <div><label class="f">New password again</label><input class="inp" type="password" id="pwNew2" autocomplete="new-password"></div>
-        </div>
-        <div class="row" style="margin-top:14px;flex-wrap:wrap"><button class="btn pri" data-act="changePw">Change password</button><span class="grow"></span><button class="btn" data-act="logout">Log out this device</button></div>
+        <div class="row" style="flex-wrap:wrap"><button class="btn pri" data-act="exportNow">${IC.xl}Update Excel now</button><a class="btn" href="/download/excel">Download copy</a></div>
       </div></div>
     </div>`;
   $('#swName').onkeydown = e => { if (e.key === 'Enter') $('[data-act=addWorker]').click(); };
@@ -3748,14 +3739,6 @@ const ACT = {
   },
   addWorker: async () => { const n = $('#swName').value.trim(); if (!n) return; await api('/api/workers', { method: 'POST', body: { name: n, worker: S.worker || n } }); toast('Worker added'); showSettings(); },
   toggleWorker: async el => { await api('/api/workers/' + el.dataset.id, { method: 'PATCH', body: { active: el.dataset.on === '1' } }); showSettings(); },
-  changePw: async () => {
-    const cur = $('#pwCur').value, a = $('#pwNew').value, b = $('#pwNew2').value;
-    if (a.length < 6) return toast('New password must be at least 6 characters', 'err');
-    if (a !== b) return toast('The two new passwords are different', 'err');
-    await api('/api/password', { method: 'POST', body: { current: cur, new: a } });
-    toast('Password changed. Other devices must log in again.'); showSettings();
-  },
-  pickLang: () => pickLang(),
   logout: async () => {
     if (!await ask({ title: 'Log out this device?', message: 'You will need the company password to open Seakuda again here.', okText: 'Log out' })) return;
     await api('/api/logout', { method: 'POST' }); location.href = '/login';

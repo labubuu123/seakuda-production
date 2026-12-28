@@ -179,15 +179,15 @@ def build(conn, path, ts, batch_id=None):
         data = []
         for b in conn.execute("SELECT * FROM batches" + (" WHERE id=?" if batch_id else "") + " ORDER BY id", ba):
             n = lambda q: conn.execute(q, (b["id"],)).fetchone()[0]
-            data.append((b["name"], b["status"], b["customer"], b["due"], b["target_sets"],
+            data.append((b["name"], b["work_order"], b["status"], b["customer"], b["due"], b["target_sets"],
                          n("SELECT COUNT(*) FROM ship_sets WHERE batch_id=?"),
                          n(f"SELECT COUNT(*) FROM ship_sets ss WHERE ss.batch_id=? AND {SET_FINISHED}"),
                          n("SELECT COUNT(*) FROM units WHERE batch_id=?"),
                          n("SELECT COUNT(*) FROM units WHERE batch_id=? AND status='Failed'"),
                          b["created_by"], b["created_at"], b["closed_by"], b["closed_at"], b["remark"]))
-        _table(sh, ["Batch", "Status", "Customer", "Delivery Date", "Planned Sets", "Sets", "Sets Finished", "Units",
+        _table(sh, ["Batch", "Work Order No.", "Status", "Customer", "Delivery Date", "Planned Sets", "Sets", "Sets Finished", "Units",
                     "Units Failed Now", "Started By", "Started At", "Closed By", "Closed At", "Remark"], data,
-               [16, 9, 18, 13, 12, 8, 12, 8, 14, 13, 19, 13, 19, 30])
+               [16, 20, 9, 18, 13, 12, 8, 12, 8, 14, 13, 19, 13, 19, 30])
 
     # ---- Sequences
     sh = wb.create_sheet("Process Sequences")

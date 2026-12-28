@@ -2137,7 +2137,7 @@ async function setPick(code, replace = 0) {
 // top of Summary / products / Sets / Failure analysis: which batch is shown (tap to see an older one)
 function batchBar() {
   const b = viewBatch(); if (!b.id) return '';
-  const info = [b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
+  const info = [b.work_order ? `<span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span>` : '', b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
   const cur = isCurView();
   return `<div class="bt-bar ${cur ? '' : 'old'} ${cur && !info ? 'bare' : ''}"><button class="bt-pick" data-act="pickBatch" title="View another batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
     <span class="bt-info">${info}</span>${cur ? '' : `<button class="btn sm pri" data-act="viewBatch" data-id="">Back to current</button>`}</div>`;
@@ -2147,7 +2147,7 @@ function pickBatch() {
   modal({
     title: 'Which batch do you want to see?', sub: 'New units and sets always go into the current batch. Searching a serial number looks in every batch.',
     body: `<div class="bt-list">${bs.map(b => `<button class="bt-row ${b.id === viewBatchId() ? 'on' : ''}" data-act="viewBatch" data-id="${b.current ? '' : b.id}">
-        <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.finished} finished · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small></span>${batchPill(b)}</button>`).join('')}</div>`,
+        <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.finished} finished · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small>${b.work_order ? `<small><span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span></small>` : ''}</span>${batchPill(b)}</button>`).join('')}</div>`,
     foot: `<a class="btn" href="#/batches" onclick="closeModal()">${IC.layers}Manage batches</a><button class="btn" onclick="closeModal()">Close</button>`,
   });
 }
@@ -2165,6 +2165,7 @@ function batchCard(b) {
   const pct = tgt ? Math.min(100, Math.round(100 * st.finished / tgt)) : 0;
   return `<div class="card bt-card ${b.current ? 'cur' : ''} ${b.status === 'Closed' ? 'closed' : ''}"><div class="card-b">
     <div class="bt-h"><div class="grow"><b class="bt-name">${esc(b.name)}</b><div class="small muted">${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due)].filter(Boolean).join(' · ') || 'No customer or delivery date'}</div></div>${batchPill(b)}</div>
+    <button class="bt-wo-row ${b.work_order ? '' : 'none'}" data-act="editBatch" data-id="${b.id}" data-f="btWo">${b.work_order ? `<span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span>${IC.edit}` : `${IC.plus}<span>Add work order number</span>`}</button>
     <div class="bt-stats"><div><b>${st.created}${tgt ? `<small> / ${tgt}</small>` : ''}</b><span>Sets</span></div><div><b>${st.finished}</b><span>Finished</span></div><div><b>${b.units}</b><span>Units</span></div></div>
     ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.finished} of ${tgt} planned sets finished</div>` : ''}
     <div class="small muted bt-dates">Started ${fmtT(b.created_at)}${b.closed_at ? ` · closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}` : ''}</div>
@@ -2172,11 +2173,11 @@ function batchCard(b) {
     ${(t => Object.keys(t).length ? `<div class="small muted bt-tgts">Target: ${Object.entries(t).map(([c, n]) => `${n} ${esc(prodName(c))}`).join(' · ')}</div>` : '')((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })())}
     ${b.remark ? `<div class="small bt-rmk">${esc(b.remark)}</div>` : ''}
     <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a>
-      <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit name, customer, date">${IC.edit}</button>
+      <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit name, work order, customer, date">${IC.edit}</button>
       ${b.status === 'Closed' ? `<button class="btn sm ghost" data-act="reopenBatch" data-id="${b.id}">Reopen</button>` : b.current ? '' : `<button class="btn sm ghost" data-act="currentBatch" data-id="${b.id}">Make current</button><button class="btn sm ghost" data-act="closeBatch" data-id="${b.id}">Close</button>`}</div>
   </div></div>`;
 }
-function batchForm(b) { // b = null: start a new batch
+function batchForm(b, focus) { // b = null: start a new batch
   const bs = S.meta.batches || [], cur = bs.find(x => x.current), left = (cur && cur.leftovers) || {};
   let k = bs.length + 1; while (bs.some(x => x.name.toLowerCase() === `batch ${k}`)) k++;
   const v = b || { name: `Batch ${k}` };
@@ -2186,6 +2187,7 @@ function batchForm(b) { // b = null: start a new batch
     title: b ? `Edit ${esc(b.name)}` : 'Start new batch', sub: b ? '' : 'From now on, new units and new sets go into this batch.',
     body: `<div class="fgrid">
       <div class="full"><label class="f">Batch name</label><input class="inp" id="btName" value="${esc(v.name)}" maxlength="60"></div>
+      <div class="full"><label class="f" for="btWo">Work order number <span class="faint">(optional)</span></label><input class="inp" id="btWo" value="${esc(v.work_order || '')}" maxlength="80" placeholder="e.g. 26-12-003" autocomplete="off"></div>
       <div><label class="f">Planned sets <span class="faint">(optional)</span></label><input class="inp" id="btTgt" type="number" inputmode="numeric" min="0" step="1" value="${v.target_sets ?? ''}" placeholder="e.g. 8"></div>
       <div><label class="f">Delivery date <span class="faint">(optional)</span></label><input class="inp" id="btDue" type="date" value="${esc(v.due || '')}"></div>
       <div class="full"><label class="f">Customer <span class="faint">(optional)</span></label><input class="inp" id="btCus" value="${esc(v.customer || '')}" maxlength="80"></div>
@@ -2203,7 +2205,7 @@ function batchForm(b) { // b = null: start a new batch
   $('#btAll', m).oninput = e => m.querySelectorAll('.bt-tgt').forEach(i => { i.value = e.target.value; });
   if (c && ml) c.onchange = () => { ml.hidden = !c.checked; };
   $('#btSave', m).onclick = once(async () => {
-    const d = { name: $('#btName', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value,
+    const d = { name: $('#btName', m).value, work_order: $('#btWo', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value,
       targets: Object.fromEntries([...m.querySelectorAll('.bt-tgt')].map(i => [i.dataset.p, i.value])) };
     if (!d.name.trim()) return $('#btName', m).focus();
     if (!requireWorker()) return;
@@ -2214,7 +2216,7 @@ function batchForm(b) { // b = null: start a new batch
     }
     closeModal(); S.summary = null; await loadMeta(); route();
   });
-  setTimeout(() => $('#btName', m).focus(), 50);
+  setTimeout(() => $(focus ? '#' + focus : '#btName', m).focus(), 50);
 }
 async function showBatchReport(id) {
   const seq = S.navSeq, r = await api(`/api/batches/${id}/report`), b = r.batch, sc = r.set_counts;
@@ -2226,7 +2228,7 @@ async function showBatchReport(id) {
   const kpi = (lab, n, sub) => `<div class="card kpi"><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `
     <div class="page-h"><div><a class="small pg-back" href="#/batches">← All batches</a><h1 class="bt-title">${esc(b.name)} ${batchPill(b)}</h1>
-      <p>${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due), 'Started ' + fmtT(b.created_at), b.closed_at && 'Closed ' + fmtT(b.closed_at) + ' by ' + esc(b.closed_by)].filter(Boolean).join(' · ')}</p></div>
+      <p>${[b.work_order && `<span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span>`, b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due), 'Started ' + fmtT(b.created_at), b.closed_at && 'Closed ' + fmtT(b.closed_at) + ' by ' + esc(b.closed_by)].filter(Boolean).join(' · ')}</p></div>
       <div class="sp"></div><button class="btn" data-act="viewBatch" data-id="${b.current ? '' : b.id}">${IC.layers}View this batch</button><a class="btn" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a><button class="btn hide-m" onclick="print()">Print</button></div>
     <div class="kpis bt-kpis">
       ${kpi('Sets finished', sc.finished + (b.target_sets ? `<small> / ${b.target_sets}</small>` : ''), b.target_sets ? 'of the planned sets' : `${sc.created} sets made`)}
@@ -3793,7 +3795,7 @@ const ACT = {
   viewBatchSets: (el, e) => { e && e.preventDefault(); S.batch = +el.dataset.id === curBatchId() ? null : +el.dataset.id; S.summary = null; location.hash = '#/shipping'; },
   goHref: el => { location.hash = el.dataset.go; },
   newBatch: async () => { if (!requireWorker()) return; S.meta.batches = await api('/api/batches'); batchForm(null); },
-  editBatch: el => batchForm((S.meta.batches || []).find(b => b.id === +el.dataset.id)),
+  editBatch: el => batchForm((S.meta.batches || []).find(b => b.id === +el.dataset.id), el.dataset.f),
   closeBatch: async el => {
     const b = S.meta.batches.find(x => x.id === +el.dataset.id), cur = S.meta.batches.find(x => x.current), left = b.leftovers || {};
     if (!requireWorker()) return;

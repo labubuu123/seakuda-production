@@ -257,6 +257,8 @@ def init_db():
             c.execute(f"ALTER TABLE unit_photos ADD COLUMN {col} TEXT DEFAULT ''")
     if "targets" not in cols("batches"):  # units to make per product: {"UPS": 10}
         c.execute("ALTER TABLE batches ADD COLUMN targets TEXT DEFAULT ''")
+    if "work_order" not in cols("batches"):  # work order number(s) of the batch, typed by the worker
+        c.execute("ALTER TABLE batches ADD COLUMN work_order TEXT DEFAULT ''")
     set_cols = cols("ship_sets")
     for col in ("serial",  # the set's own serial no.
                 "serial_ack", "serial_ack_by", "serial_ack_at",  # serial mismatch marked as checked
@@ -5375,7 +5377,8 @@ def clean_batch(c, d, bid=None):
             if int(v):
                 clean[code] = int(v)
     return {"name": name, "target_sets": int(t) if t else None, "customer": (d.get("customer") or "").strip()[:80],
-            "due": due, "remark": (d.get("remark") or "").strip()[:300], "targets": json.dumps(clean) if clean else ""}
+            "due": due, "remark": (d.get("remark") or "").strip()[:300], "targets": json.dumps(clean) if clean else "",
+            "work_order": re.sub(r"\s*,\s*", ", ", " ".join(str(d.get("work_order") or "").split()))[:80].strip(" ,")}
 
 
 def close_batch(c, b, w, move_to=None):
@@ -5407,11 +5410,11 @@ def create_batch():
     c = db()
     f = clean_batch(c, d)
     old = current_batch(c)
-    cur = c.execute("""INSERT INTO batches(name, target_sets, customer, due, remark, targets, created_by, created_at)
-                       VALUES(?,?,?,?,?,?,?,?)""", (*f.values(), w, now()))
+    cur = c.execute("""INSERT INTO batches(name, target_sets, customer, due, remark, targets, work_order, created_by, created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?)""", (*f.values(), w, now()))
     bid = cur.lastrowid
     c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(bid),))
-    log(c, w, "Batch started", f["name"] + (f" - {f['target_sets']} sets" if f["target_sets"] else "")
+    log(c, w, "Batch started", f["name"] + (f", work order {f['work_order']}" if f["work_order"] else "") + (f" - {f['target_sets']} sets" if f["target_sets"] else "")
         + (f" for {f['customer']}" if f["customer"] else "") + (f", due {f['due']}" if f["due"] else ""))
     if d.get("close_current") and old["status"] == "Open":
         close_batch(c, old, w, bid if d.get("move_leftovers", True) else None)
@@ -5426,8 +5429,9 @@ def edit_batch(bid):
     c = db()
     b = get_batch(c, bid)
     f = clean_batch(c, {**dict(b), **d}, bid)
-    c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=?, targets=? WHERE id=?", (*f.values(), bid))
-    log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else ""))
+    c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=?, targets=?, work_order=? WHERE id=?", (*f.values(), bid))
+    log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else "")
+        + (f": work order {b['work_order'] or '(none)'} → {f['work_order'] or '(none)'}" if f["work_order"] != (b["work_order"] or "") else ""))
     changed()
     return jsonify({"ok": True})
 

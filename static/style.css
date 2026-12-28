@@ -2350,3 +2350,8 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
   .ln-li{gap:8px;padding:10px 12px}.ln-li b.mono{font-size:12.5px}
 }
 @media (max-width:700px){.sf-n small{white-space:normal}}
+@media (max-width:700px){.bt-info:has(.bt-wo){margin-bottom:6px}}
+.bt-wo b{font-weight:700;color:var(--ink);overflow-wrap:anywhere}
+.bt-wo-row{display:flex;align-items:center;gap:8px;width:100%;margin-top:12px;padding:10px 12px;min-height:42px;border:1px solid var(--line);border-radius:12px;background:#f8fafc;color:var(--ink2);font-size:14px;text-align:left;cursor:pointer}
+.bt-wo-row .bt-wo{flex:1;min-width:0}.bt-wo-row svg{width:16px;height:16px;flex:none}.bt-wo-row.none{border-style:dashed;color:var(--blue);font-weight:600;background:none}
+@media (max-width:700px){.page-h.one{flex-wrap:wrap}.page-h.one h1{overflow-wrap:break-word}.page-h.one>div:first-child:not(.prod-ic),.page-h.one>.prod-ic+div{min-width:min-content}}

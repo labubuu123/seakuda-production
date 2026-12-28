@@ -2252,6 +2252,37 @@ def add_step():
     return jsonify({"ok": True})
 
 
+@app.post("/api/steps/copy")
+def copy_steps():
+    """Add steps that another product already has: name, type, limits and instructions are taken over, in the order given."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    product, ids = d.get("product"), d.get("ids")
+    if not c.execute("SELECT 1 FROM products WHERE code=?", (product,)).fetchone():
+        raise ApiError("Unknown product.")
+    if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+        raise ApiError("Choose at least one test.")
+    have = {r[0].strip().lower() for r in c.execute("SELECT name FROM steps WHERE product=?", (product,))}
+    sort, new = c.execute("SELECT COALESCE(MAX(sort),0) FROM steps WHERE product=?", (product,)).fetchone()[0], set()
+    for i in ids:
+        s = c.execute("SELECT * FROM steps WHERE id=?", (i,)).fetchone()
+        if not s:
+            raise ApiError("Step not found.", 404)
+        if s["name"].strip().lower() in have:
+            raise ApiError(f"{s['name']} is already in this sequence.")
+        have.add(s["name"].strip().lower())
+        sort += 10
+        new.add(c.execute("""INSERT INTO steps(product, name, kind, unit, min, max, instructions, sort, created_by, created_at)
+                             VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                          (product, s["name"], s["kind"], s["unit"], s["min"], s["max"], s["instructions"], sort, w, now())).lastrowid)
+        log(c, w, "Sequence: step added", f"{s['name']} ({s['kind']})", product)
+    refresh_product(c, product)
+    auto_tick_new_cycle_steps(c, w, new)
+    changed()
+    return jsonify({"ok": True, "n": len(new)})
+
+
 def step_neighbours(c, product):
     """Each active step -> the active step just above it (what a 'same time as the step above' step runs with)."""
     ids = [r[0] for r in c.execute("SELECT id FROM steps WHERE product=? AND active=1 ORDER BY sort, id", (product,))]

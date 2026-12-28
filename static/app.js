@@ -2444,7 +2444,7 @@ async function showSequences(code) {
     <div class="card">
       <div class="card-h sq-h" style="padding-bottom:14px;border-bottom:1px solid var(--line)"><div class="prod-ic" style="background:${pc.color};width:36px;height:36px;border-radius:10px">${pc.icon}</div>
         <h3>${esc(prodName(code))} sequence</h3><span class="muted small">${steps.filter(s => s.active).length} active steps</span><span class="grow"></span>
-        <button class="btn pri" data-act="stepForm">${IC.plus}Add step / test</button></div>
+        <span class="sq-b"><button class="btn" data-act="stepPick">${IC.list || IC.seq}Add existing test</button><button class="btn pri" data-act="stepForm">${IC.plus}Add step / test</button></span></div>
       <div class="seq-list">${(nos => steps.map((s, i) => `<div class="seq ${s.active ? '' : 'off'}">
           <div class="num">${nos[i]}</div>
           <div><div class="nm">${esc(s.name)} <span class="kind">${KIND[s.kind].label}</span>${s.parallel && i ? ' <span class="kind par">⇉ same time as step above</span>' : ''}${s.active ? '' : ' <span class="kind">disabled</span>'}</div>
@@ -2459,6 +2459,35 @@ async function showSequences(code) {
           </div></div>`).join(''))(stepNos(steps)) || '<div class="empty">No steps yet - add the first one.</div>'}</div>
     </div>`;
   S.seqSteps = steps;
+}
+// tests the other products already have: tick the ones this product needs too, they are added in the order they were ticked
+async function stepPick() {
+  if (!requireWorker()) return;
+  const code = S.seqProduct, low = x => String(x || '').trim().toLowerCase(), all = await api('/api/steps'), g = new Map();
+  const have = new Set(all.filter(s => s.product === code).map(s => low(s.name)));
+  all.filter(s => s.product !== code && s.active).forEach(s => { // the same test of several products is one line
+    const k = [low(s.name), s.kind, s.unit, s.min, s.max, low(s.instructions)].join('|'); g.has(k) ? g.get(k).ps.push(s.product) : g.set(k, { s, ps: [s.product] });
+  });
+  const list = [...g.values()].sort((a, b) => have.has(low(a.s.name)) - have.has(low(b.s.name)) || a.s.name.localeCompare(b.s.name, undefined, { numeric: true })); let ids = [];
+  const m = modal({ wide: true, title: `Add existing test to ${esc(prodName(code))}`, sub: 'Tick the tests in the order they are done. You can move or edit them afterwards.',
+    body: `${list.length > 8 ? `<div class="search sp-s">${IC.search}<input class="inp" id="spQ" aria-label="Search" placeholder="Search" autocomplete="off"></div>` : ''}<div class="nw-g sp-g" id="spG"></div>`,
+    foot: '<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="spSave">Add</button>' });
+  const draw = () => {
+    const q = low(($('#spQ', m) || {}).value), l = list.filter(x => !q || low(x.s.name).includes(q));
+    $('#spG', m).innerHTML = l.map(({ s, ps }) => { const no = have.has(low(s.name)), n = ids.indexOf(s.id) + 1;
+      return `<label class="nw-u ${n ? 'on' : ''} ${no ? 'sp-no' : ''}"><input type="checkbox" value="${s.id}" ${n ? 'checked' : ''} ${no ? 'disabled' : ''}><span class="grow"><b>${esc(s.name)}</b><small class="sp-p">${[...new Set(ps)].map(p => `<span><i class="dot" style="background:${prod(p).color}"></i>${esc(prodName(p))}</span>`).join('')}${s.kind !== 'check' ? `<span>${KIND[s.kind].label}</span>` : ''}${limitText(s) ? `<span>${limitText(s)}</span>` : ''}</small></span>${no ? '<span class="small muted">Already added</span>' : n ? `<em class="sp-n">${n}</em>` : ''}</label>`; }).join('') || `<div class="empty">${list.length ? 'Nothing found' : 'The other products have no tests yet'}</div>`;
+    $('#spSave', m).textContent = ids.length ? `Add ${ids.length} test${ids.length > 1 ? 's' : ''}` : 'Add'; $('#spSave', m).disabled = !ids.length;
+  };
+  $('#spG', m).onchange = e => {
+    const i = +e.target.value, nm = low((list.find(x => x.s.id === i) || {}).s.name);
+    ids = ids.filter(x => x !== i && low(list.find(y => y.s.id === x).s.name) !== nm); if (e.target.checked) ids.push(i); draw(); // one per name
+  };
+  if ($('#spQ', m)) $('#spQ', m).oninput = draw;
+  $('#spSave', m).onclick = once(async () => {
+    const r = await api('/api/steps/copy', { method: 'POST', body: { product: code, ids } });
+    closeModal(); toast(r.n > 1 ? `${r.n} tests added` : 'Step added'); S.summary = null; showSequences(code);
+  });
+  draw();
 }
 function stepForm(id) {
   if (!requireWorker()) return;
@@ -4094,7 +4123,7 @@ const ACT = {
     S.unit = await api(`/api/units/${S.unitId}/steps/${s.step_id}`, { method: 'POST', body: { done: false, remark: r } });
     renderDrawer(); toast('Step un-ticked');
   },
-  stepForm: el => stepForm(el.dataset.id),
+  stepForm: el => stepForm(el.dataset.id), stepPick: () => stepPick(),
   moveStep: el => moveStep(el.dataset.id, +el.dataset.d),
   toggleStep: async el => {
     if (!requireWorker()) return;

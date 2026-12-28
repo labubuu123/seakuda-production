@@ -162,6 +162,7 @@ const IC = {
   alert: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
   cam: '<svg class="ic" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
   ship: '<svg class="ic" viewBox="0 0 24 24"><path d="M1 3h15v13H1zM16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>',
+  wo: '<svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2H9zM9 11h6M9 15h6"/></svg>',
   clip: '<svg class="ic" viewBox="0 0 24 24"><path d="m21.4 11.1-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>',
   file: '<svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
   img: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>',
@@ -422,9 +423,9 @@ function renderNav() {
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
-    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') +
+    `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('workorders', IC.wo, 'Work orders') + a('analysis', IC.chart, 'Failure analysis') +
     `<div class="nav-h">Store</div>` + a('inventory', IC.store, 'Inventory', S.meta?.parts_low ? `<em class="cnt low" title="Parts low on stock">${S.meta.parts_low} low</em>` : '') +
-    `<div class="nav-h">Production line</div>` + a('line', IC.chart, 'Line, work orders, trace') +
+    `<div class="nav-h">Production line</div>` + a('line', IC.chart, 'Line records') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
@@ -441,7 +442,7 @@ function renderTabbar(page) {
     `<button class="tb-scan" data-act="camScan" aria-label="Scan QR code"><span class="fab">${IC.cam}</span></button>` +
     `<a class="tb ${page === 'inventory' ? 'on' : ''}" href="#/inventory">${IC.store}<span>Inventory</span>${S.meta?.parts_low ? `<em class="tb-badge" title="Parts low on stock">${S.meta.parts_low}</em>` : ''}</a>` +
     t(page === 'batches', '#/batches', IC.layers, 'Batches') +
-    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'trace', 'line'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
+    `<button class="tb ${['sequences', 'settings', 'log', 'analysis', 'trace', 'line', 'workorders'].includes(page) ? 'on' : ''}" data-act="moreMenu">${IC.more}<span>More</span></button>`;
 }
 function moreMenu() {
   const st = S.summary?.excel || S.meta?.excel || {};
@@ -454,10 +455,11 @@ function moreMenu() {
       <div class="mm-user">${S.worker ? avatar(S.worker) : '<span class="avatar" style="background:var(--amber)">?</span>'}<span><b>${esc(S.worker || 'No name chosen')}</b><small>Working on this device</small></span><button class="btn sm" data-act="pickWorker">Change</button></div>
       <div class="mm-h">Production line <small>· read only</small></div>
       ${row('', IC.chart, 'Line overview', 'Today and the last 14 days at every station', '#/line')}
-      ${row('', IC.clip, 'Work orders', 'Every serial number and its station results', '#/line/wo')}
+      ${row('', IC.clip, 'Line work orders', 'Every serial number and its station results', '#/line/wo')}
       ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
       ${row('', IC.xl, 'FT export', 'Functional test results as CSV files', '#/line/ft')}
       <div class="mm-h">Production records</div>
+      ${row('', IC.wo, 'Work orders', 'Which units belong to which work order number', '#/workorders')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
@@ -523,7 +525,8 @@ async function route() {
   if (page === 'trace') return showTrace(arg ? decodeURIComponent(arg) : '');
   if (page === 'line') { const [, , sub, ...rest] = location.hash.split('/'); return sub === 'wo' ? (rest.length ? showLineWo(decodeURIComponent(rest.join('/'))) : showLineWos()) : sub === 'ft' ? showLineFt() : showLineOverview(); }
   if (page === 'inventory') return showInventory();
-  if (page === 'batches') return arg === 'wo' ? showUnitWos() : arg ? showBatchReport(+arg) : showBatches();
+  if (page === 'workorders') return showUnitWos();
+  if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
   return showDashboard();
 }
 window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWrap').classList.remove('open'); S.unitId = null; } S.keepDrawer = false; S.logN = 0; S.list = { status: '', q: '', sort: 'updated', ...(S.pendingList || {}) }; S.pendingList = null; route(); });
@@ -1415,7 +1418,7 @@ async function editUnit() {
   woPick(m);
   $('#euSave', m).onclick = once(async () => {
     await api('/api/units/' + u.id, { method: 'PATCH', body: { serial: $('#euSerial', m).value, remark: $('#euRemark', m).value, work_order: $('#woNo', m).value } });
-    closeModal(); toast('Unit updated'); openUnit(u.id, true); if (location.hash === '#/batches/wo') showUnitWos();
+    closeModal(); toast('Unit updated'); openUnit(u.id, true); if (location.hash === '#/workorders') showUnitWos();
   });
 }
 async function setState(state) {
@@ -2169,16 +2172,13 @@ function pickBatch() {
     foot: `<a class="btn" href="#/batches" onclick="closeModal()">${IC.layers}Manage batches</a><button class="btn" onclick="closeModal()">Close</button>`,
   });
 }
-// the top of both Batches pages is the same, so nothing jumps when switching
-const btHead = (on, text) => `<div class="page-h one bt-head"><div><h1>Batches</h1><p class="ph-hide">${text}</p></div>
-      <div class="sp"></div><button class="btn pri lg" data-act="newBatch">${IC.plus}Start new batch</button></div>
-    <div class="bt-tabrow"><div class="ln-tabs bt-tabs">${[['', 'All batches'], ['wo', 'Units by work order']].map(([k, t]) => `<a href="#/batches${k ? '/' + k : ''}" class="ln-tab ${k === on ? 'on' : ''}">${t}</a>`).join('')}</div></div>`;
 async function showBatches() {
   const seq = S.navSeq, bs = await api('/api/batches');
   if (seq !== S.navSeq) return;
   S.meta.batches = bs; S.meta.current_batch = (bs.find(b => b.current) || {}).id;
   view().innerHTML = `
-    ${btHead('', 'Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.')}
+    <div class="page-h one bt-head"><div><h1>Batches</h1><p class="ph-hide">Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.</p></div>
+      <div class="sp"></div><button class="btn pri lg" data-act="newBatch">${IC.plus}Start new batch</button></div>
     <div class="bt-grid">${bs.map(batchCard).join('')}</div>`;
 }
 const noPo = b => /^batch \d+$/i.test(b.name); // an older batch that has no purchase number yet
@@ -2241,7 +2241,7 @@ function batchForm(b, focus) { // b = null: start a new batch
 }
 // a work order number: typed, or one that was used before in these records (never the production line's own numbers)
 const woField = v => `<div class="full"><label class="f" for="woNo">Work order number <span class="faint">(optional)</span></label><div class="wo-f"><input class="inp" id="woNo" value="${esc(v || '')}" maxlength="40" autocomplete="off"><button type="button" class="btn" id="woBtn" hidden>${IC.down}Choose</button></div><div id="woL" hidden></div></div>`;
-async function woPick(m, open) {
+async function woPick(m) {
   const box = $('#woL', m), inp = $('#woNo', m), btn = $('#woBtn', m);
   let all; try { all = await api('/api/units/workorders'); } catch (e) { return; }
   if (!all.length) return; // no number used yet: just type it
@@ -2251,41 +2251,89 @@ async function woPick(m, open) {
       return `<button type="button" class="wo-i ${y ? 'on' : ''}" data-id="${esc(w.id)}" aria-pressed="${y}"><i>${y ? IC.check : ''}</i><b class="grow mono">${esc(w.id)}</b><small>${w.n} unit${w.n > 1 ? 's' : ''}</small></button>`; }).join('')}</div>` : '';
   };
   const show = on => { box.hidden = !on; btn.classList.toggle('on', on); if (on) { draw(); box.scrollIntoView({ block: 'nearest' }); } };
-  btn.hidden = false; btn.onclick = () => show(box.hidden); if (open) show(true);
-  box.onclick = e => { const r = e.target.closest('.wo-i'); if (!r) return; inp.value = r.classList.contains('on') ? '' : r.dataset.id; if (inp.value && !open) show(false); else draw(); };
+  btn.hidden = false; btn.onclick = () => show(box.hidden);
+  box.onclick = e => { const r = e.target.closest('.wo-i'); if (!r) return; inp.value = r.classList.contains('on') ? '' : r.dataset.id; if (inp.value) show(false); else draw(); };
   inp.addEventListener('input', () => show(true));
 }
-// every unit of the batch under its work order number; the ones without a number can be ticked and given one together
+// Work orders page: every unit under its work order number. New numbers are made with woForm
 async function showUnitWos() {
-  const seq = S.navSeq, us = await api('/api/units/by-workorder?' + bq());
+  const seq = S.navSeq, us = await api('/api/units/by-workorder');
   if (seq !== S.navSeq) return;
   const g = new Map(); us.forEach(u => { const k = u.work_order || ''; g.has(k) ? g.get(k).push(u) : g.set(k, [u]); });
-  const keys = [...g.keys()].filter(Boolean).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })), none = g.get('') || [], can = viewBatch().status !== 'Closed';
-  const order = (S.meta.products || []).map(p => p.code), open = S.uwOpen = S.uwOpen || new Set(isTouch() ? [] : [...keys, '']);
-  const byProd = l => order.map(c => [c, l.filter(u => u.product === c)]).filter(([, x]) => x.length);
+  const keys = [...g.keys()].filter(Boolean).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })), none = g.get('') || [];
+  const order = (S.meta.products || []).map(p => p.code), open = S.uwOpen = S.uwOpen || new Set(isTouch() || us.length > 300 ? [] : [...keys, '']);
+  const manyB = new Set(us.map(u => u.batch)).size > 1, byProd = l => order.map(c => [c, l.filter(u => u.product === c)]).filter(([, x]) => x.length);
   const card = (k, l) => `<details class="card uw" data-k="${esc(k)}" ${open.has(k) ? 'open' : ''}><summary><span class="grow">${k ? `<b class="mono">${esc(k)}</b>` : '<b>No work order yet</b>'}
       <small>${byProd(l).map(([c, x]) => `<span><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))} <b>${x.length}</b></span>`).join('')}</small></span><em>${l.length}</em>${IC.down}</summary>
-    ${!k && can ? `<div class="uw-bar"><button class="btn sm" data-act="uwAll">Select all</button><span class="grow"></span><button class="btn sm pri" data-act="uwSet" disabled>Set work order</button></div>` : ''}
-    ${byProd(l).map(([c, x]) => `<div class="uw-p"><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))}</div><div class="uw-l">${x.map(u => `<div class="uw-u">${!k && can ? `<label><input type="checkbox" class="uw-c" value="${u.id}" aria-label="${esc(u.serial)}"></label>` : ''}<button data-act="openUnit" data-id="${u.id}"><b class="mono">${esc(u.serial)}</b>${pill(u.status)}</button></div>`).join('')}</div>`).join('')}</details>`;
-  view().innerHTML = `${btHead('wo', 'Which units belong to which work order number, in the batch shown below.')}${batchBar()}
-    <div class="uw-g">${keys.map(k => card(k, g.get(k))).join('')}${none.length ? card('', none) : ''}${us.length ? '' : '<div class="card"><div class="empty">No units here yet</div></div>'}</div>`;
-  view().querySelectorAll('.uw').forEach(x => x.addEventListener('toggle', () => open[x.open ? 'add' : 'delete'](x.dataset.k)));
-  view().querySelectorAll('.uw-c').forEach(x => x.onchange = uwCount);
+    ${k ? `<div class="uw-bar"><button class="btn sm" data-act="addWo" data-k="${esc(k)}">${IC.plus}Add units</button></div>` : ''}
+    ${byProd(l).map(([c, x]) => `<section><div class="uw-p"><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))}</div><div class="uw-l">${x.map(u => `<div class="uw-u" data-q="${esc((u.serial + ' ' + (u.batch || '')).toLowerCase())}"><button data-act="openUnit" data-id="${u.id}"><span><b class="mono">${esc(u.serial)}</b>${manyB ? `<small>${esc(u.batch || '')}</small>` : ''}</span>${pill(u.status)}</button></div>`).join('')}</div></section>`).join('')}</details>`;
+  view().innerHTML = `<div class="page-h one"><div><h1>Work orders</h1><p class="ph-hide">See which units belong to which work order number.</p></div>
+      <div class="sp"></div><button class="btn pri lg" data-act="newWo">${IC.plus}New work order</button></div>
+    ${us.length ? `<div class="uw-s"><div class="search">${IC.search}<input class="inp" id="uwQ" aria-label="Search work order or serial number" placeholder="Search work order or serial number" value="${esc(S.uwQ || '')}" autocomplete="off"></div></div>` : ''}
+    <div class="uw-g">${keys.map(k => card(k, g.get(k))).join('')}${none.length ? card('', none) : ''}<div class="card" id="uw0" ${us.length ? 'hidden' : ''}><div class="empty">${us.length ? 'Nothing found' : 'No units here yet'}</div></div></div>`;
+  let quiet = false; // opened by the search: not remembered
+  view().querySelectorAll('.uw').forEach(x => x.addEventListener('toggle', () => { if (!quiet && !(S.uwQ || '').trim()) open[x.open ? 'add' : 'delete'](x.dataset.k); }));
+  const find = () => {
+    const q = (S.uwQ || '').trim().toLowerCase(); let any = false; quiet = true;
+    view().querySelectorAll('.uw').forEach(c => {
+      const whole = !q || c.dataset.k.toLowerCase().includes(q); let n = 0;
+      c.querySelectorAll('.uw-u').forEach(u => { const y = whole || u.dataset.q.includes(q); u.hidden = !y; if (y) n++; });
+      c.querySelectorAll('section').forEach(x => { x.hidden = !x.querySelector('.uw-u:not([hidden])'); });
+      c.hidden = !n; c.open = q ? n > 0 : open.has(c.dataset.k); if (n) any = true;
+    });
+    $('#uw0').hidden = any; setTimeout(() => { quiet = false; }, 50);
+  };
+  if (us.length) { $('#uwQ').oninput = e => { S.uwQ = e.target.value; find(); }; if (S.uwQ) find(); }
 }
-const uwTicked = () => [...document.querySelectorAll('.uw-c:checked')].map(x => +x.value);
-function uwCount() {
-  const n = uwTicked().length, all = n && n === document.querySelectorAll('.uw-c').length, b = $('[data-act=uwSet]');
-  b.disabled = !n; b.textContent = n ? `Set work order (${n})` : 'Set work order'; $('[data-act=uwAll]').textContent = all ? 'Deselect all' : 'Select all';
-}
-function uwSet() {
-  const ids = uwTicked(); if (!ids.length || !requireWorker()) return;
-  const m = modal({ title: `Work order for ${ids.length} unit${ids.length > 1 ? 's' : ''}`, body: `<div class="fgrid">${woField('').replace(' <span class="faint">(optional)</span>', '')}</div>`,
-    foot: '<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="uwSave">Save</button>' });
-  woPick(m, true);
-  $('#uwSave', m).onclick = once(async () => {
-    const wo = $('#woNo', m).value.trim(); if (!wo) return toast('Choose or type a work order number.', 'err');
-    const r = await api('/api/units/workorder', { method: 'POST', body: { ids, work_order: wo } }); closeModal(); toast(`Saved to work order ${r.work_order}`); S.uwOpen.add(r.work_order); showUnitWos();
+// a new work order number (or, with a number, more units for it): scan or tick units of the current batch
+async function woForm(wo) {
+  if (!requireWorker()) return;
+  const all = await api('/api/units/by-workorder'), low = x => String(x || '').trim().toLowerCase(), cur = (S.meta.batches || []).find(b => b.current) || {};
+  const mine = all.filter(u => u.cur && !(wo && low(u.work_order) === low(wo))).sort((a, b) => !!a.work_order - !!b.work_order), ids = new Set();
+  const m = modal({ wide: true, title: wo ? `Add units to ${esc(wo)}` : 'New work order', sub: '',
+    body: `${wo ? '' : '<label class="f" for="nwNo">Work order number</label><input class="inp" id="nwNo" maxlength="40" autocomplete="off" enterkeyhint="next"><div class="small muted" id="nwHas"></div>'}
+      <label class="f nw-l" for="nwScan">Units of the current batch</label><div class="nw-b">${IC.layers}<b>${esc(cur.name || '')}</b></div>
+      <div class="nw-s"><input class="inp mono" id="nwScan" autocomplete="off" enterkeyhint="go" placeholder="Serial No."><button type="button" class="btn cam-only" id="nwCam">${IC.cam}Scan</button></div>
+      <div class="nw-t"><button type="button" class="btn sm" id="nwAll">Select all</button><span class="grow"></span><b id="nwN"></b></div><div class="nw-g" id="nwG"></div>`,
+    foot: '<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="nwSave">Save</button>' });
+  const no = $('#nwNo', m), scanI = $('#nwScan', m), free = () => shown().filter(u => !u.work_order);
+  const shown = () => { const q = low(scanI.value); return mine.filter(u => !q || low(u.serial).includes(q)); };
+  const draw = () => {
+    const l = shown(), f = free();
+    $('#nwG', m).innerHTML = (S.meta.products || []).map(p => [p, l.filter(u => u.product === p.code)]).filter(([, x]) => x.length).map(([p, x]) => `<div class="uw-p"><i class="dot" style="background:${prod(p.code).color}"></i>${esc(p.name)}</div>${x.map(u =>
+      `<label class="nw-u ${ids.has(u.id) ? 'on' : ''}"><input type="checkbox" value="${u.id}" ${ids.has(u.id) ? 'checked' : ''}><span class="grow"><b class="mono">${esc(u.serial)}</b>${u.work_order ? `<small>Now in ${esc(u.work_order)}</small>` : ''}</span>${pill(u.status)}</label>`).join('')}`).join('') || `<div class="empty">${mine.length ? 'Nothing found' : 'No units here yet'}</div>`;
+    $('#nwN', m).textContent = `${ids.size} chosen`; $('#nwAll', m).textContent = f.length && f.every(u => ids.has(u.id)) ? 'Deselect all' : 'Select all'; $('#nwAll', m).disabled = !f.length;
+    $('#nwSave', m).textContent = ids.size ? `Save ${ids.size} unit${ids.size > 1 ? 's' : ''}` : 'Save';
+  };
+  const add = t => { // a scanned or typed serial number
+    const u = all.find(x => low(x.serial) === low(t)); if (!low(t)) return;
+    if (!u) return toast(`${t.trim()} is not registered yet`, 'err');
+    if (!u.cur) return toast(`${u.serial} is in ${u.batch}, not in the current batch`, 'err');
+    if (wo && low(u.work_order) === low(wo)) return toast(`${u.serial} is already in ${wo}`);
+    toast(ids.has(u.id) ? `${u.serial} is already chosen` : `${u.serial} chosen`); ids.add(u.id); scanI.value = ''; draw();
+  };
+  scanI.oninput = draw;
+  scanI.onkeydown = e => { if (e.key !== 'Enter') return; e.preventDefault(); const l = shown(); add(l.length === 1 ? l[0].serial : scanI.value); scanI.select(); };
+  $('#nwCam', m).onclick = () => cameraScan({ title: 'Scan the units for this work order', continuous: true, onCode: add });
+  $('#nwG', m).onchange = e => { const i = +e.target.value; e.target.checked ? ids.add(i) : ids.delete(i); draw(); };
+  $('#nwAll', m).onclick = () => { const f = free(), on = !f.every(u => ids.has(u.id)); f.forEach(u => on ? ids.add(u.id) : ids.delete(u.id)); draw(); };
+  const isSerial = () => no && all.some(u => low(u.serial) === low(no.value));
+  const wrong = () => { toast('This is a serial number. Type the work order number here.', 'err'); no.select(); };
+  if (no) {
+    no.oninput = () => { const n = all.filter(u => u.work_order && low(u.work_order) === low(no.value)).length; $('#nwHas', m).textContent = n ? `This number already has ${n} unit${n > 1 ? 's' : ''}. The chosen units are added to it.` : ''; };
+    no.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); isSerial() ? wrong() : scanI.focus(); } };
+  }
+  $('#nwSave', m).onclick = once(async () => {
+    const v = wo || no.value.trim();
+    if (!v) { toast('Please enter the work order number', 'err'); return no.focus(); }
+    if (isSerial()) return wrong();
+    if (!ids.size) return toast('Scan or tick at least one unit', 'err');
+    const mv = mine.filter(u => ids.has(u.id) && u.work_order && low(u.work_order) !== low(v));
+    if (mv.length && !await new Promise(ok => sheet([['y', IC.check, `Change to ${esc(v)}`, 'pri']], () => ok(true), { warn: 1, title: 'Already in another work order', text: `${mv.length} of these units already have another work order number.`, no: () => ok(false) }))) return;
+    const r = await api('/api/units/workorder', { method: 'POST', body: { ids: [...ids], work_order: v } });
+    closeModal(); toast(`Saved to work order ${r.work_order}`); (S.uwOpen = S.uwOpen || new Set()).add(r.work_order); S.uwQ = ''; showUnitWos();
   });
+  draw(); if (!isTouch()) setTimeout(() => (no || scanI).focus(), 50);
 }
 async function showBatchReport(id) {
   const seq = S.navSeq, r = await api(`/api/batches/${id}/report`), b = r.batch, sc = r.set_counts;
@@ -3852,8 +3900,7 @@ const ACT = {
   },
   listMore: () => { S.listLimit = (S.listLimit || 500) + 500; loadUnits(S.lastProduct); },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },
-  pickBatch, uwSet,
-  uwAll: () => { const c = [...document.querySelectorAll('.uw-c')], on = c.some(x => !x.checked); c.forEach(x => { x.checked = on; }); uwCount(); },
+  pickBatch, newWo: () => woForm(), addWo: el => woForm(el.dataset.k),
   queueIds: el => openQueue(el.dataset.title, el.dataset.ids.split(',').map(id => ({ id: +id }))),
   setTarget: async (el, e) => { e && e.stopPropagation(); if (!requireWorker()) return; S.meta.batches = await api('/api/batches'); const b = S.meta.batches.find(x => x.id === viewBatchId()); if (b) batchForm(b); },
   stepUnits: (el, e) => { e && e.stopPropagation(); stepUnits(+el.dataset.id, el.dataset.t || 'now'); },

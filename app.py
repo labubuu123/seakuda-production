@@ -1749,15 +1749,15 @@ def unit_work_orders():
 
 @app.get("/api/units/by-workorder")
 def units_by_work_order():
-    c = db()
-    bid = view_batch_id(c)
-    return jsonify(rows(c.execute("SELECT id, product, serial, work_order, status FROM units"
-                                  + (" WHERE batch_id=?" if bid else "") + " ORDER BY serial", (bid,) if bid else ())))
+    """Every unit of every batch: a work order can run over more than one batch."""
+    return jsonify(rows(db().execute("""SELECT u.id, u.product, u.serial, u.work_order, u.status, b.name AS batch, u.batch_id=? AS cur
+                                        FROM units u LEFT JOIN batches b ON b.id=u.batch_id ORDER BY u.serial""",
+                                     (current_batch(db())["id"],))))
 
 
 @app.post("/api/units/workorder")
 def set_work_order():
-    """Give several units their work order number at once."""
+    """Give several units of the current batch their work order number at once."""
     d = body()
     w = need_worker(d)
     c = db()
@@ -1767,8 +1767,11 @@ def set_work_order():
     ids = [i for i in (d.get("ids") or []) if isinstance(i, int)][:2000]
     if not ids:
         raise ApiError("Choose at least one unit.")
-    n = 0
-    for u in [get_unit(c, i) for i in ids]:
+    n, units, cur = 0, [get_unit(c, i) for i in ids], current_batch(c)
+    for u in units:
+        if u["batch_id"] != cur["id"]:
+            raise ApiError(f"{u['serial']} is not in the current batch ({cur['name']}).")
+    for u in units:
         if (u["work_order"] or "") != wo:
             c.execute("UPDATE units SET work_order=?, updated_at=?, updated_by=? WHERE id=?", (wo, now(), w, u["id"]))
             log(c, w, "Work order set", (f"{u['work_order']} → " if u["work_order"] else "") + wo, u["product"], u["serial"])

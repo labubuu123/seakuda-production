@@ -1018,7 +1018,6 @@ body{line-height:1.5}
 .bt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
 .bt-card.cur{border-color:#9db5e6;box-shadow:0 0 0 3px var(--blue-s),var(--shadow)}
 .bt-card.closed{background:#fbfcfd}
-.bt-card .card-b{display:flex;flex-direction:column;gap:10px}
 .bt-h{display:flex;gap:10px;align-items:flex-start}
 .bt-name{font-size:17px}
 .bt-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:var(--bg);border-radius:10px;padding:10px 12px}
@@ -1029,7 +1028,7 @@ body{line-height:1.5}
 .bt-pct{margin-top:-6px}
 .bt-left{color:#b45309;font-weight:600}
 .bt-rmk{color:var(--ink2);background:var(--bg);padding:7px 10px;border-radius:8px}
-.bt-btns{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:2px}
+
 .bt-close{margin-top:16px;display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:var(--bg);border-radius:11px}
 .chk{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;cursor:pointer}
 .chk input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--blue)}
@@ -1053,8 +1052,6 @@ tr[data-act="goHref"]{cursor:pointer}
   .bt-bar.old .btn{flex:0 0 auto}
   .bt-grid{grid-template-columns:1fr}
   .bt-kpis{grid-template-columns:1fr 1fr}
-  .bt-btns .btn{flex:1 1 auto}
-  .bt-btns .grow{display:none}
 }
 @media print{.sidebar,.topbar,.tabbar,.page-h .btn{display:none!important}.view{overflow:visible}}
 
@@ -2239,7 +2236,7 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
   .step>div:has(>.step-form){position:relative}
   .step-form:not(:has([data-act=cancelEdit]))+.sf-none{position:absolute;right:0;bottom:0;margin:0;height:36px;align-items:center}
   /* batches, analysis, steps, settings */
-  .bt-card .bt-dates,.bt-card .bt-pct,.bt-card .bt-tgts{display:none}
+  .bt-card .bt-dates,.bt-card .bt-pct{display:none}
   .an-card .an-today,.an-card .an-row.zero{display:none}
   .seq{grid-template-columns:30px minmax(0,1fr) auto}.seq .acts{grid-column:auto;flex-wrap:nowrap;gap:0}
   .seq .acts .btn.icon{width:36px;padding:0;justify-content:center}
@@ -2396,3 +2393,14 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .uw-s{display:flex;gap:8px}.uw-s .search{position:relative;flex:1;min-width:0}.uw-s .btn{flex:none}.uw-s #uwQ{padding-right:42px;text-overflow:ellipsis}
 .uw-x{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:40px;height:40px;border:0;background:none;color:var(--ink3);display:grid;place-items:center;cursor:pointer}.uw-x[hidden]{display:none}.search .uw-x svg{position:static;transform:none;width:16px;height:16px}
 @media(min-width:901px){.uw-s .search{flex:none}}
+.bt-card{display:flex;flex-direction:column;gap:14px;padding:18px 20px;overflow:hidden}
+.bt-h .grow{min-width:0}.bt-h .pill{flex:none}.bt-name{display:block;font-size:18px;line-height:1.3}.bt-po{margin-bottom:2px}
+.bt-meta{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:4px;font-size:13px;color:var(--ink3)}.bt-meta .bt-cus{color:var(--ink2);font-weight:600}
+.bt-card .bt-wo-row{margin-top:0}
+.bt-stats{gap:0;padding:12px 0;border-radius:12px}.bt-stats div{align-items:center;text-align:center}.bt-stats div+div{border-left:1px solid var(--line)}.bt-stats b{font-size:22px;line-height:1.2}.bt-stats span{font-size:12.5px;margin-top:2px}
+.bt-pct{margin-top:6px}
+.bt-tgts>small{display:block;font-size:12.5px;color:var(--ink3);margin-bottom:6px}.bt-tgts>div{display:flex;flex-wrap:wrap;gap:6px}.bt-tgts span{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:99px;font-size:13px;color:var(--ink2)}.bt-tgts span b{color:var(--ink)}.bt-tgts .dot{width:8px;height:8px;border-radius:3px;flex:none}
+.bt-btns{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:auto}.bt-btns .btn{min-width:0;height:40px;padding:0 6px;gap:6px;justify-content:center}
+.bt-more{display:flex;margin:0 -20px -18px;border-top:1px solid var(--line2);background:#fafbfd}.bt-more button{flex:1;min-height:46px;border:0;background:none;color:var(--ink2);font-weight:600;font-size:13.5px;cursor:pointer}.bt-more button+button{border-left:1px solid var(--line2)}.bt-more button:hover{background:var(--blue-s);color:var(--blue)}
+@media(max-width:700px){.bt-card{padding:16px;gap:12px}.bt-more{margin:0 -16px -16px}.bt-btns .btn{height:44px}}
+@media(max-width:400px){.bt-btns .btn svg{display:none}}

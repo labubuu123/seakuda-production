@@ -2183,21 +2183,21 @@ async function showBatches() {
 }
 const noPo = b => /^batch \d+$/i.test(b.name); // an older batch that has no purchase number yet
 function batchCard(b) {
-  const st = b.sets, tgt = b.target_sets, left = b.leftovers || {};
+  const st = b.sets, tgt = b.target_sets, left = b.leftovers || {}, closed = b.status === 'Closed';
   const pct = tgt ? Math.min(100, Math.round(100 * st.finished / tgt)) : 0;
-  return `<div class="card bt-card ${b.current ? 'cur' : ''} ${b.status === 'Closed' ? 'closed' : ''}"><div class="card-b">
-    <div class="bt-h"><div class="grow">${noPo(b) ? '' : '<small class="bt-po">Purchase number</small>'}<b class="bt-name">${esc(b.name)}</b><div class="small muted">${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due)].filter(Boolean).join(' · ') || 'No customer or delivery date'}</div></div>${batchPill(b)}</div>
+  const tg = Object.entries((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })());
+  const info = [b.customer && `<span class="bt-cus">${esc(b.customer)}</span>`, b.due && `<span>Delivery ${fmtD(b.due)}</span>`, `<span class="bt-dates">Started ${fmtT(b.created_at)}</span>`, b.closed_at && `<span class="bt-dates">Closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}</span>`].filter(Boolean);
+  return `<div class="card bt-card ${b.current ? 'cur' : ''} ${closed ? 'closed' : ''}">
+    <div class="bt-h"><div class="grow">${noPo(b) ? '' : '<small class="bt-po">Purchase number</small>'}<b class="bt-name">${esc(b.name)}</b><div class="bt-meta">${info.join('')}</div></div>${batchPill(b)}</div>
     ${noPo(b) ? `<button class="bt-wo-row none" data-act="editBatch" data-id="${b.id}" data-f="btName">${IC.plus}<span>Add purchase number</span></button>` : ''}
     <div class="bt-stats"><div><b>${st.created}${tgt ? `<small> / ${tgt}</small>` : ''}</b><span>Sets</span></div><div><b>${st.finished}</b><span>Finished</span></div><div><b>${b.units}</b><span>Units</span></div></div>
-    ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.finished} of ${tgt} planned sets finished</div>` : ''}
-    <div class="small muted bt-dates">Started ${fmtT(b.created_at)}${b.closed_at ? ` · closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}` : ''}</div>
-    ${b.status === 'Open' && (left.sets || left.units) ? `<div class="small bt-left">${left.sets} set${left.sets === 1 ? '' : 's'} not finished · ${left.units} unit${left.units === 1 ? '' : 's'} not in a finished set</div>` : ''}
-    ${(t => Object.keys(t).length ? `<div class="small muted bt-tgts">Target: ${Object.entries(t).map(([c, n]) => `${n} ${esc(prodName(c))}`).join(' · ')}</div>` : '')((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })())}
+    ${tgt ? `<div class="bt-prog"><div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.finished} of ${tgt} planned sets finished</div></div>` : ''}
+    ${tg.length ? `<div class="bt-tgts"><small>Target units</small><div>${tg.map(([c, n]) => `<span><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))} <b>${n}</b></span>`).join('')}</div></div>` : ''}
+    ${!closed && (left.sets || left.units) ? `<div class="small bt-left">${left.sets} set${left.sets === 1 ? '' : 's'} not finished · ${left.units} unit${left.units === 1 ? '' : 's'} not in a finished set</div>` : ''}
     ${b.remark ? `<div class="small bt-rmk">${esc(b.remark)}</div>` : ''}
-    <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a>
-      <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit purchase number, customer, date">${IC.edit}</button>
-      ${b.status === 'Closed' ? `<button class="btn sm ghost" data-act="reopenBatch" data-id="${b.id}">Reopen</button>` : b.current ? '' : `<button class="btn sm ghost" data-act="currentBatch" data-id="${b.id}">Make current</button><button class="btn sm ghost" data-act="closeBatch" data-id="${b.id}">Close</button>`}</div>
-  </div></div>`;
+    <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a><button class="btn sm" data-act="editBatch" data-id="${b.id}">${IC.edit}Edit</button></div>
+    ${closed ? `<div class="bt-more"><button data-act="reopenBatch" data-id="${b.id}">Reopen</button></div>` : b.current ? '' : `<div class="bt-more"><button data-act="currentBatch" data-id="${b.id}">Make current</button><button data-act="closeBatch" data-id="${b.id}">Close batch</button></div>`}
+  </div>`;
 }
 function batchForm(b, focus) { // b = null: start a new batch
   const bs = S.meta.batches || [], cur = bs.find(x => x.current), left = (cur && cur.leftovers) || {};

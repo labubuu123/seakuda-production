@@ -204,14 +204,15 @@ def build(conn, path, ts, batch_id=None):
         inventory_sheets(wb, conn)
 
     sh = wb.create_sheet("Activity Log")
-    data = conn.execute("SELECT ts, worker, product, serial, action, detail FROM log ORDER BY id DESC").fetchall()
+    data = conn.execute("""SELECT ts, worker, product, serial, action, detail, b.name FROM log
+                           LEFT JOIN batches b ON b.id=log.batch_id WHERE action<>'Current batch changed' ORDER BY log.id DESC""").fetchall()
     if batch_id:  # only what happened to this batch's units and sets (and the batch itself)
         sers = {r[0].lower() for r in conn.execute("SELECT serial FROM units WHERE batch_id=?", ba)}
         names = [r[0] for r in conn.execute("SELECT set_no FROM ship_sets WHERE batch_id=?", ba)] + [bnames.get(batch_id, "\0")]
         data = [x for x in data if (x[3] or "").lower() in sers
                 or (not x[3] and any(n and n in (x[5] or "") for n in names))]
-    _table(sh, ["Time", "Worker", "Product", "Serial No.", "Action", "Detail"], [tuple(x) for x in data],
-           [19, 14, 10, 18, 22, 70])
+    _table(sh, ["Time", "Worker", "Product", "Serial No.", "Action", "Detail", "Batch"], [tuple(x) for x in data],
+           [19, 14, 10, 18, 22, 70, 22])
 
     tmp = path + ".tmp.xlsx"
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

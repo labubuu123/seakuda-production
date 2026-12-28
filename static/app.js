@@ -1015,9 +1015,10 @@ const logHtml = l => {
   }
   return out + esc(s);
 };
+const logBatch = l => l.batch ? ` <span class="lg-b">${IC.layers}<span>${esc(l.batch)}</span></span>` : ''; // the batch an activity belongs to
 function feedItem(l) {
   return `<div class="feed-i">${avatar(l.worker)}<div class="grow"><div><b>${esc(l.worker)}</b> · ${esc(l.action)}${l.serial ? ` · <a data-act="openSerial" data-serial="${esc(l.serial)}">${esc(l.serial)}</a>` : ''}</div>
-    <div class="muted small feed-d">${logHtml(l)}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}</div></div></div>`;
+    <div class="muted small feed-d">${logHtml(l)}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}${logBatch(l)}</div></div></div>`;
 }
 
 // ------------------------------------------------------------------ product list
@@ -2209,7 +2210,7 @@ function batchBar() {
 }
 function goBatch() { // show the chosen batch: on the page that is open if it lists a batch, else on the Summary
   const pg = (location.hash.slice(2) || 'dashboard').split('/')[0];
-  if (['dashboard', 'product', 'shipping', 'analysis'].includes(pg) && !location.hash.match(/^#\/shipping\/\d/)) route(); else location.hash = '#/dashboard';
+  if (['dashboard', 'product', 'shipping', 'analysis', 'workorders'].includes(pg) && !location.hash.match(/^#\/shipping\/\d/)) route(); else location.hash = '#/dashboard';
 }
 function pickBatch() {
   const bs = S.meta?.batches || [];
@@ -2305,19 +2306,21 @@ async function woPick(m) {
 }
 // Work orders page: every unit under its work order number. New numbers are made with woForm
 async function showUnitWos() {
-  const seq = S.navSeq, us = await api('/api/units/by-workorder');
+  const seq = S.navSeq, all = await api('/api/units/by-workorder');
   if (seq !== S.navSeq) return;
+  const bid = viewBatchId(), us = all.filter(u => u.batch_id === bid), cur = isCurView(); // only the chosen batch, like the other pages
+  if (S.uwB !== bid) { S.uwB = bid; S.uwOpen = null; S.uwQ = ''; }
   const g = new Map(); us.forEach(u => { const k = u.work_order || ''; g.has(k) ? g.get(k).push(u) : g.set(k, [u]); });
   const keys = [...g.keys()].filter(Boolean).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })), none = g.get('') || [];
   const order = (S.meta.products || []).map(p => p.code), open = S.uwOpen = S.uwOpen || new Set(isTouch() || us.length > 300 ? [] : [...keys, '']);
-  const manyB = new Set(us.map(u => u.batch)).size > 1, byProd = l => order.map(c => [c, l.filter(u => u.product === c)]).filter(([, x]) => x.length);
+  const byProd = l => order.map(c => [c, l.filter(u => u.product === c)]).filter(([, x]) => x.length);
   const card = (k, l) => `<details class="card uw" data-k="${esc(k)}" ${open.has(k) ? 'open' : ''}><summary><span class="grow">${k ? `<b class="mono">${esc(k)}</b>` : '<b>No work order yet</b>'}
       <small>${byProd(l).map(([c, x]) => `<span><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))} <b>${x.length}</b></span>`).join('')}</small></span><em>${l.length}</em>${IC.down}</summary>
-    ${k ? `<div class="uw-bar"><button class="btn sm" data-act="addWo" data-k="${esc(k)}">${IC.plus}Add units</button></div>` : ''}
-    ${byProd(l).map(([c, x]) => `<section><div class="uw-p"><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))}</div><div class="uw-l">${x.map(u => `<div class="uw-u" data-q="${esc((u.serial + ' ' + (u.batch || '')).toLowerCase())}"><button data-act="openUnit" data-id="${u.id}"><span><b class="mono">${esc(u.serial)}</b>${manyB ? `<small>${esc(u.batch || '')}</small>` : ''}</span>${pill(u.status)}</button></div>`).join('')}</div></section>`).join('')}</details>`;
-  view().innerHTML = `<div class="page-h one"><div><h1>Work orders</h1><p class="ph-hide">See which units belong to which work order number.</p></div>
-      <div class="sp"></div><button class="btn pri lg" data-act="newWo">${IC.plus}New work order</button></div>
-    ${us.length ? `<div class="uw-s"><div class="search">${IC.search}<input class="inp" id="uwQ" aria-label="Search work order or serial number" placeholder="${isTouch() || innerWidth < 700 ? 'Search' : 'Search work order or serial number'}" value="${esc(S.uwQ || '')}" autocomplete="off"><button type="button" class="uw-x" id="uwX" aria-label="Clear" hidden>${IC.x}</button></div><button type="button" class="btn" id="uwScan">${IC.cam}Scan</button></div>` : ''}
+    ${k && cur ? `<div class="uw-bar"><button class="btn sm" data-act="addWo" data-k="${esc(k)}">${IC.plus}Add units</button></div>` : ''}
+    ${byProd(l).map(([c, x]) => `<section><div class="uw-p"><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))}</div><div class="uw-l">${x.map(u => `<div class="uw-u" data-q="${esc(u.serial.toLowerCase())}"><button data-act="openUnit" data-id="${u.id}"><span><b class="mono">${esc(u.serial)}</b></span>${pill(u.status)}</button></div>`).join('')}</div></section>`).join('')}</details>`;
+  view().innerHTML = `${batchBar()}<div class="page-h one"><div><h1>Work orders</h1><p class="ph-hide">See which units belong to which work order number.</p></div>
+      <div class="sp"></div>${cur ? `<button class="btn pri lg" data-act="newWo">${IC.plus}New work order</button>` : ''}</div>
+    ${all.length ? `<div class="uw-s"><div class="search">${IC.search}<input class="inp" id="uwQ" aria-label="Search work order or serial number" placeholder="${isTouch() || innerWidth < 700 ? 'Search' : 'Search work order or serial number'}" value="${esc(S.uwQ || '')}" autocomplete="off"><button type="button" class="uw-x" id="uwX" aria-label="Clear" hidden>${IC.x}</button></div><button type="button" class="btn" id="uwScan">${IC.cam}Scan</button></div>` : ''}
     <div class="uw-g">${keys.map(k => card(k, g.get(k))).join('')}${none.length ? card('', none) : ''}<div class="card" id="uw0" ${us.length ? 'hidden' : ''}><div class="empty">${us.length ? 'Nothing found' : 'No units here yet'}</div></div></div>`;
   let quiet = false; // opened by the search: not remembered
   view().querySelectorAll('.uw').forEach(x => x.addEventListener('toggle', () => { if (!quiet && !(S.uwQ || '').trim()) open[x.open ? 'add' : 'delete'](x.dataset.k); }));
@@ -2329,15 +2332,18 @@ async function showUnitWos() {
       c.querySelectorAll('section').forEach(x => { x.hidden = !x.querySelector('.uw-u:not([hidden])'); });
       c.hidden = !n; c.open = q ? n > 0 : open.has(c.dataset.k); if (n) any = true;
     });
+    const other = q && !any ? [...new Set(all.filter(u => u.batch_id !== bid && (u.serial.toLowerCase().includes(q) || (u.work_order || '').toLowerCase().includes(q))).map(u => u.batch))] : [];
+    $('#uw0 .empty').textContent = other.length ? `Not in this batch. Found in ${other.join(', ')}` : q ? 'Nothing found' : 'No units here yet';
     $('#uw0').hidden = any; setTimeout(() => { quiet = false; }, 50);
   };
-  if (!us.length) return;
+  if (!all.length) return;
   const set = v => { S.uwQ = $('#uwQ').value = v; find(); };
   $('#uwQ').oninput = e => { S.uwQ = e.target.value; find(); };
   $('#uwX').onclick = () => set('');
   $('#uwScan').onclick = () => cameraScan({ title: 'Scan a unit to see its work order', onCode: t => { // shows only that unit, under its number
-    const v = t.trim(), u = us.find(x => x.serial.toLowerCase() === v.toLowerCase()); set(u ? u.serial : v);
-    if (!u && !us.some(x => (x.work_order || '').toLowerCase() === v.toLowerCase())) toast(`${v} is not registered yet`, 'err');
+    const v = t.trim(), u = all.find(x => x.serial.toLowerCase() === v.toLowerCase()); set(u ? u.serial : v);
+    if (!u && !all.some(x => (x.work_order || '').toLowerCase() === v.toLowerCase())) toast(`${v} is not registered yet`, 'err');
+    else if (u && u.batch_id !== bid) toast(`${u.serial} is in ${u.batch}${u.work_order ? ` · Work order ${u.work_order}` : ''}`);
     else if (u) toast(u.work_order ? `Work order ${u.work_order}` : 'This unit has no work order yet');
   } });
   if (S.uwQ) find();
@@ -3641,11 +3647,11 @@ async function showLog() {
         <div class="grow"><div class="lg-top"><b>${esc(l.worker)}</b><span class="lg-t">${esc((l.ts || '').slice(11, 16))}</span></div>
           <div class="lg-act">${esc(l.action)}${l.product ? ` <span class="lg-p">${esc(prodName(l.product))}</span>` : ''}</div>
           ${l.serial ? `<div class="lg-sn mono">${serTail(l.serial)}</div>` : ''}
-          ${l.detail ? `<div class="lg-d">${logHtml(l)}</div>` : ''}</div></div>`;
+          ${l.detail ? `<div class="lg-d">${logHtml(l)}</div>` : ''}${logBatch(l)}</div></div>`;
     }).join('');
-    $('#logTable').innerHTML = rowsL.length ? `<div class="lg-cards">${cards}</div><table class="t lg-tbl"><thead><tr><th>Time</th><th>Worker</th><th>Product</th><th>Serial</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+    $('#logTable').innerHTML = rowsL.length ? `<div class="lg-cards">${cards}</div><table class="t lg-tbl"><thead><tr><th>Time</th><th>Worker</th><th>Batch</th><th>Product</th><th>Serial</th><th>Action</th><th>Detail</th></tr></thead><tbody>
       ${rowsL.map(l => `<tr ${l.serial ? `data-act="openSerial" data-serial="${esc(l.serial)}"` : ''}><td class="small" style="white-space:nowrap">${esc(l.ts)}</td><td><div class="row">${avatar(l.worker).replace('class="avatar"', 'class="avatar" style="width:26px;height:26px;font-size:10px;background:hsl(' + hue(l.worker) + ' 60% 33%)"')}${esc(l.worker)}</div></td>
-        <td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${logHtml(l)}</td></tr>`).join('')}</tbody></table>
+        <td>${logBatch(l)}</td><td>${esc(prodName(l.product))}</td><td class="ser">${esc(l.serial)}</td><td><b>${esc(l.action)}</b></td><td class="muted feed-d">${logHtml(l)}</td></tr>`).join('')}</tbody></table>
       ${got.length > n ? `<div class="lg-more"><span class="small muted">Showing the latest ${n}</span><button class="btn" id="lgMore">Show more</button></div>` : ''}` : '<div class="empty">No matching activity</div>';
     if ($('#lgMore')) $('#lgMore').onclick = e => { e.target.disabled = true; S.logN = n + LOG_PAGE; load().catch(() => { S.logN = n; e.target.disabled = false; }); };
   };

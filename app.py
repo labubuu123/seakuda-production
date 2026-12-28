@@ -138,11 +138,27 @@ def rows(cur):
     return [dict(r) for r in cur]
 
 
-def log(conn, worker, action, detail="", product="", serial=""):
+def log(conn, worker, action, detail="", product="", serial="", batch=None):
     conn.execute(
-        "INSERT INTO log(ts, worker, product, serial, action, detail) VALUES (?,?,?,?,?,?)",
-        (now(), worker, product, serial, action, detail),
+        "INSERT INTO log(ts, worker, product, serial, action, detail, batch_id) VALUES (?,?,?,?,?,?,?)",
+        (now(), worker, product, serial, action, detail, batch or log_batch(conn, action, detail, serial)),
     )
+
+
+def log_batch(conn, action, detail, serial):
+    """The batch an activity belongs to: the unit's, the set's or the batch itself. None for the inventory, workers, steps."""
+    r = None
+    if serial:
+        r = conn.execute("SELECT batch_id FROM units WHERE serial=?", (serial,)).fetchone()
+    elif action.startswith(("Set ", "Shipping set", "Discharge check", "Serial mismatch")):
+        r = conn.execute("SELECT batch_id FROM ship_sets WHERE instr(?, set_no) ORDER BY length(set_no) DESC", (detail,)).fetchone()
+    elif action.startswith("Batch "):
+        r = conn.execute("SELECT id FROM batches WHERE instr(?, name) ORDER BY length(name) DESC", (detail,)).fetchone()
+    return r[0] if r else None
+
+
+# the activity lists: with the batch name; changing the batch view is no activity (older versions wrote it down)
+LOG_SELECT = "SELECT log.*, b.name AS batch FROM log LEFT JOIN batches b ON b.id=log.batch_id WHERE action<>'Current batch changed'"
 
 
 # ---------------------------------------------------------------- schema
@@ -239,6 +255,8 @@ def init_db():
         c.execute("ALTER TABLE products ADD COLUMN in_set INTEGER DEFAULT 1")
     if "parallel" not in cols("steps"):  # step runs at the same time as the one above
         c.execute("ALTER TABLE steps ADD COLUMN parallel INTEGER DEFAULT 0")
+    if "batch_id" not in cols("log"):  # which batch an activity belongs to
+        c.execute("ALTER TABLE log ADD COLUMN batch_id INTEGER")
     if "item_no" not in cols("products"):  # the product's own number (model / product number) in the inventory
         c.execute("ALTER TABLE products ADD COLUMN item_no TEXT DEFAULT ''")
     if "item_no" not in cols("bom_groups"):
@@ -277,6 +295,12 @@ def init_db():
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
         backfill_fail_events(c)
     migrate_batches(c)
+    if not get_setting(c, "log_batches"):  # once: the batch of the older activities
+        for r in c.execute("SELECT id, action, detail, serial FROM log WHERE batch_id IS NULL").fetchall():
+            bid = log_batch(c, r["action"] or "", r["detail"] or "", r["serial"] or "")
+            if bid:
+                c.execute("UPDATE log SET batch_id=? WHERE id=?", (bid, r["id"]))
+        c.execute("INSERT INTO settings(key, value) VALUES('log_batches', '1')")
     if not get_setting(c, "progress_counts_v2"):  # once: failed steps no longer count as done in "Steps 7/8"
         refresh_all = True
         c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('progress_counts_v2', ?)", (now(),))
@@ -1643,7 +1667,7 @@ def summary():
             "moved_out": moved_units(c, bid, code), "moved_in": moved_units(c, bid, code, False),
             "steps": steps,
         })
-    recent = log_parts(c, rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25")))
+    recent = log_parts(c, rows(c.execute(LOG_SELECT + " ORDER BY log.id DESC LIMIT 25")))
     sets = set_counts(c, bid)
     low = [part_row(r) for r in c.execute("""SELECT * FROM parts WHERE active=1 AND min_qty IS NOT NULL AND qty<=min_qty
                                               ORDER BY qty / (min_qty + 1), name COLLATE NOCASE""")]
@@ -1759,8 +1783,8 @@ def unit_work_orders():
 
 @app.get("/api/units/by-workorder")
 def units_by_work_order():
-    """Every unit of every batch: a work order can run over more than one batch."""
-    return jsonify(rows(db().execute("""SELECT u.id, u.product, u.serial, u.work_order, u.status, b.name AS batch, u.batch_id=? AS cur
+    """Every unit, with its batch: the page shows the chosen batch and says where a unit of another batch is."""
+    return jsonify(rows(db().execute("""SELECT u.id, u.product, u.serial, u.work_order, u.status, u.batch_id, b.name AS batch, u.batch_id=? AS cur
                                         FROM units u LEFT JOIN batches b ON b.id=u.batch_id ORDER BY u.serial""",
                                      (current_batch(db())["id"],))))
 
@@ -3413,7 +3437,7 @@ def delete_set(sid):
     c.execute("DELETE FROM set_files WHERE set_id=?", (sid,))
     import shutil
     shutil.rmtree(os.path.join(FILES, f"set-{sid}"), ignore_errors=True)
-    log(c, w, "Set deleted", ss["set_no"])
+    log(c, w, "Set deleted", ss["set_no"], batch=ss["batch"]["id"] if ss.get("batch") else None)
     changed()
     return jsonify({"ok": True})
 
@@ -5570,7 +5594,7 @@ def close_batch(c, b, w, move_to=None):
             c.execute("UPDATE units SET batch_id=? WHERE id=?", (to["id"], uid))
         moved = f"; moved {len(left['units'])} unfinished unit(s) and {len(left['sets'])} set(s) to {to['name']}"
     c.execute("UPDATE batches SET status='Closed', closed_by=?, closed_at=? WHERE id=?", (w, now(), b["id"]))
-    log(c, w, "Batch closed", b["name"] + moved)
+    log(c, w, "Batch closed", b["name"] + moved, batch=b["id"])
 
 
 @app.get("/api/batches")
@@ -5593,7 +5617,7 @@ def create_batch():
     bid = cur.lastrowid
     c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(bid),))
     log(c, w, "Batch started", f["name"] + (f" - {f['target_sets']} sets" if f["target_sets"] else "")
-        + (f" for {f['customer']}" if f["customer"] else "") + (f", due {f['due']}" if f["due"] else ""))
+        + (f" for {f['customer']}" if f["customer"] else "") + (f", due {f['due']}" if f["due"] else ""), batch=bid)
     if d.get("close_current") and old["status"] == "Open":
         close_batch(c, old, w, bid if d.get("move_leftovers", True) else None)
     changed()
@@ -5608,7 +5632,7 @@ def edit_batch(bid):
     b = get_batch(c, bid)
     f = clean_batch(c, {**dict(b), **d}, bid)
     c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=?, targets=? WHERE id=?", (*f.values(), bid))
-    log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else ""))
+    log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else ""), batch=bid)
     changed()
     return jsonify({"ok": True})
 
@@ -5638,7 +5662,7 @@ def reopen_batch(bid):
     if b["status"] != "Closed":
         raise ApiError(f"{b['name']} is not closed.")
     c.execute("UPDATE batches SET status='Open', closed_by=NULL, closed_at=NULL WHERE id=?", (bid,))
-    log(c, w, "Batch reopened", b["name"] + (f" ({d['reason']})" if d.get("reason") else ""))
+    log(c, w, "Batch reopened", b["name"] + (f" ({d['reason']})" if d.get("reason") else ""), batch=bid)
     changed()
     return jsonify({"ok": True})
 
@@ -5770,11 +5794,11 @@ def get_log():
             where.append(f"{f}=?"); args.append(request.args[f])
     if request.args.get("q"):
         q = f"%{request.args['q']}%"
-        where.append("(serial LIKE ? OR action LIKE ? OR detail LIKE ?)"); args += [q] * 3
+        where.append("(serial LIKE ? OR action LIKE ? OR detail LIKE ? OR b.name LIKE ?)"); args += [q] * 4
     if request.args.get("date"):
         where.append("ts LIKE ?"); args.append(request.args["date"] + "%")
     n = min(max(request.args.get("limit", 1000, type=int), 1), 20000)
-    return jsonify(log_parts(c, rows(c.execute(f"SELECT * FROM log WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", args + [n]))))
+    return jsonify(log_parts(c, rows(c.execute(f"{LOG_SELECT} AND {' AND '.join(where)} ORDER BY log.id DESC LIMIT ?", args + [n]))))
 
 
 @app.post("/api/export")

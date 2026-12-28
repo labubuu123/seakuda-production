@@ -2406,3 +2406,4 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 @media(max-width:400px){.bt-btns .btn svg{display:none}}
 .bt-grid{align-items:start}
 .nav-new{width:100%;border:0;background:none;font:inherit;font-weight:500;text-align:left;opacity:.8}.nav-new:hover{opacity:1}.nav-new svg{width:14px;height:14px;margin:0 -2px 0 -3px;flex:none}.np-i{margin:12px 0 0}.np-del{margin-top:16px;color:var(--red)}
+.lg-b{display:inline-flex;align-items:center;gap:4px;max-width:100%;margin-left:4px;padding:1px 8px;border-radius:99px;background:var(--blue-s);color:var(--blue);font-size:12px;font-weight:600;vertical-align:middle}.lg-b svg{width:12px;height:12px;flex:none}.lg-b span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lg-card .lg-b,.lg-tbl .lg-b{margin-left:0}.lg-card .lg-b{margin-top:5px}.lg-tbl .lg-b{max-width:170px}

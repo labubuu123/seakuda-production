@@ -2269,12 +2269,12 @@ async function showUnitWos() {
     ${byProd(l).map(([c, x]) => `<section><div class="uw-p"><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))}</div><div class="uw-l">${x.map(u => `<div class="uw-u" data-q="${esc((u.serial + ' ' + (u.batch || '')).toLowerCase())}"><button data-act="openUnit" data-id="${u.id}"><span><b class="mono">${esc(u.serial)}</b>${manyB ? `<small>${esc(u.batch || '')}</small>` : ''}</span>${pill(u.status)}</button></div>`).join('')}</div></section>`).join('')}</details>`;
   view().innerHTML = `<div class="page-h one"><div><h1>Work orders</h1><p class="ph-hide">See which units belong to which work order number.</p></div>
       <div class="sp"></div><button class="btn pri lg" data-act="newWo">${IC.plus}New work order</button></div>
-    ${us.length ? `<div class="uw-s"><div class="search">${IC.search}<input class="inp" id="uwQ" aria-label="Search work order or serial number" placeholder="Search work order or serial number" value="${esc(S.uwQ || '')}" autocomplete="off"></div></div>` : ''}
+    ${us.length ? `<div class="uw-s"><div class="search">${IC.search}<input class="inp" id="uwQ" aria-label="Search work order or serial number" placeholder="${isTouch() || innerWidth < 700 ? 'Search' : 'Search work order or serial number'}" value="${esc(S.uwQ || '')}" autocomplete="off"><button type="button" class="uw-x" id="uwX" aria-label="Clear" hidden>${IC.x}</button></div><button type="button" class="btn" id="uwScan">${IC.cam}Scan</button></div>` : ''}
     <div class="uw-g">${keys.map(k => card(k, g.get(k))).join('')}${none.length ? card('', none) : ''}<div class="card" id="uw0" ${us.length ? 'hidden' : ''}><div class="empty">${us.length ? 'Nothing found' : 'No units here yet'}</div></div></div>`;
   let quiet = false; // opened by the search: not remembered
   view().querySelectorAll('.uw').forEach(x => x.addEventListener('toggle', () => { if (!quiet && !(S.uwQ || '').trim()) open[x.open ? 'add' : 'delete'](x.dataset.k); }));
   const find = () => {
-    const q = (S.uwQ || '').trim().toLowerCase(); let any = false; quiet = true;
+    const q = (S.uwQ || '').trim().toLowerCase(); let any = false; quiet = true; $('#uwX').hidden = !q;
     view().querySelectorAll('.uw').forEach(c => {
       const whole = !q || c.dataset.k.toLowerCase().includes(q); let n = 0;
       c.querySelectorAll('.uw-u').forEach(u => { const y = whole || u.dataset.q.includes(q); u.hidden = !y; if (y) n++; });
@@ -2283,7 +2283,16 @@ async function showUnitWos() {
     });
     $('#uw0').hidden = any; setTimeout(() => { quiet = false; }, 50);
   };
-  if (us.length) { $('#uwQ').oninput = e => { S.uwQ = e.target.value; find(); }; if (S.uwQ) find(); }
+  if (!us.length) return;
+  const set = v => { S.uwQ = $('#uwQ').value = v; find(); };
+  $('#uwQ').oninput = e => { S.uwQ = e.target.value; find(); };
+  $('#uwX').onclick = () => set('');
+  $('#uwScan').onclick = () => cameraScan({ title: 'Scan a unit to see its work order', onCode: t => { // shows only that unit, under its number
+    const v = t.trim(), u = us.find(x => x.serial.toLowerCase() === v.toLowerCase()); set(u ? u.serial : v);
+    if (!u && !us.some(x => (x.work_order || '').toLowerCase() === v.toLowerCase())) toast(`${v} is not registered yet`, 'err');
+    else if (u) toast(u.work_order ? `Work order ${u.work_order}` : 'This unit has no work order yet');
+  } });
+  if (S.uwQ) find();
 }
 // a new work order number (or, with a number, more units for it): scan or tick units of the current batch
 async function woForm(wo) {

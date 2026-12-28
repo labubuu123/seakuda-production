@@ -417,14 +417,14 @@ function ask({ title, message = '', input = null, okText = 'Confirm', cancelText
 function renderNav() {
   const r = location.hash.slice(2) || 'dashboard';
   const cnt = c => { const p = S.summary?.products.find(x => x.code === c); return p ? p.total : ''; };
-  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches' || href === 'sequences' || href === 'line/wo') ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
+  const a = (href, icon, label, extra = '') => `<a class="nav-a ${r === href || r.startsWith(href + '/') && (href === 'shipping' || href === 'batches' || href === 'sequences' || href === 'line') || href === 'line' && r.split('/')[0] === 'trace' ? 'on' : ''}" href="#/${href}">${icon}<span>${label}</span>${extra}</a>`;
   $('#nav').innerHTML =
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
     `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('analysis', IC.chart, 'Failure analysis') +
     `<div class="nav-h">Store</div>` + a('inventory', IC.store, 'Inventory', S.meta?.parts_low ? `<em class="cnt low" title="Parts low on stock">${S.meta.parts_low} low</em>` : '') +
-    `<div class="nav-h">Production line</div>` + a('line', IC.chart, 'Line overview') + a('line/wo', IC.clip, 'Work orders') + a('trace', IC.search, 'Trace') + a('line/ft', IC.xl, 'FT export') +
+    `<div class="nav-h">Production line</div>` + a('line', IC.chart, 'Line, work orders, trace') +
     `<div class="nav-h">Setup</div>` +
     a('sequences', IC.seq, 'Process & Tests') + a('log', IC.log, 'Activity Log') + a('settings', IC.set, 'Workers & Excel');
   renderTabbar(r.split('/')[0]);
@@ -458,7 +458,6 @@ function moreMenu() {
       ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
       ${row('', IC.xl, 'FT export', 'Functional test results as CSV files', '#/line/ft')}
       <div class="mm-h">Production records</div>
-      ${row('', IC.layers, 'Batches', 'Production runs: start, close, old batches', '#/batches')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
       ${row('', IC.seq, 'Process & Tests', 'Add and order process steps', '#/sequences')}
@@ -524,7 +523,7 @@ async function route() {
   if (page === 'trace') return showTrace(arg ? decodeURIComponent(arg) : '');
   if (page === 'line') { const [, , sub, ...rest] = location.hash.split('/'); return sub === 'wo' ? (rest.length ? showLineWo(decodeURIComponent(rest.join('/'))) : showLineWos()) : sub === 'ft' ? showLineFt() : showLineOverview(); }
   if (page === 'inventory') return showInventory();
-  if (page === 'batches') return arg ? showBatchReport(+arg) : showBatches();
+  if (page === 'batches') return arg === 'wo' ? showUnitWos() : arg ? showBatchReport(+arg) : showBatches();
   return showDashboard();
 }
 window.addEventListener('hashchange', () => { if (!S.keepDrawer) { $('#drawerWrap').classList.remove('open'); S.unitId = null; } S.keepDrawer = false; S.logN = 0; S.list = { status: '', q: '', sort: 'updated', ...(S.pendingList || {}) }; S.pendingList = null; route(); });
@@ -1137,7 +1136,7 @@ async function loadUnits(code, pre) {
     ${units.map(u => {
       const pct = u.total_count ? 100 * u.done_count / u.total_count : 0;
       const col = u.status === 'Failed' ? 'var(--red)' : u.status === 'Completed' || u.status === 'Shipped' ? 'var(--green)' : prod(code).color;
-      return `<tr class="${u.status === 'Completed' || u.status === 'Shipped' ? 'u-ok' : ''}" data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}${u.batch_id !== viewBatchId() ? ` <span class="pill bt-tag" title="This unit is in another batch">${esc(u.batch_name || '')}</span>` : ''}${u.home_name ? ` <span class="pill bt-tag" title="Made in another batch and moved here">From ${esc(u.home_name)}</span>` : ''}</td>
+      return `<tr class="${u.status === 'Completed' || u.status === 'Shipped' ? 'u-ok' : ''}" data-act="openUnit" data-id="${u.id}"><td class="ser">${esc(u.serial)}${u.batch_id !== viewBatchId() ? ` <span class="pill bt-tag" title="This unit is in another batch">${esc(u.batch_name || '')}</span>` : ''}${u.home_name ? ` <span class="pill bt-tag" title="Made in another batch and moved here">From ${esc(u.home_name)}</span>` : ''}${u.work_order ? `<small class="u-wo"><span>Work order</span> ${esc(u.work_order)}</small>` : ''}</td>
         <td class="c-st">${pill(u.status)}</td><td class="c-prog"><div class="prog"><div class="bar"><i style="width:${pct}%;background:${col}"></i></div><span>${u.done_count}/${u.total_count}</span></div></td>
         <td class="c-next">${u.fail_step ? `<span class="fail-at">${IC.x}Failed at: ${esc(u.fail_step)}</span>${u.fail_remark || u.fail_value ? `<div class="fail-rmk">${u.fail_value ? `<b>${esc(u.fail_value)}</b>${u.fail_remark ? ' · ' : ''}` : ''}${u.fail_remark ? '“' + esc(u.fail_remark) + '”' : ''}</div>` : ''}` : u.next_step ? esc(u.next_step) : '<span class="faint">—</span>'}</td>
         <td class="small c-upd"><div>${esc(u.updated_by || u.created_by)}</div><div class="faint">${fmtT(u.updated_at || u.created_at)}</div></td></tr>`;
@@ -1159,6 +1158,7 @@ function newUnits(code, presetSerial) {
       <div id="npIn"></div>
       <div class="serial-chips" id="npChips"></div>
       <div class="fgrid" style="margin-top:16px">
+        ${woField('')}
         <div class="full"><label class="f">Remark (optional)</label><input class="inp" id="npRemark"></div>
       </div>`,
     foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="npSave">Create units</button>`,
@@ -1201,13 +1201,13 @@ function newUnits(code, presetSerial) {
   $('#npSave', m).onclick = once(async () => {
     const pending = $('#npScan', m); if (pending && pending.value.trim()) { addSerial(pending.value); pending.value = ''; }
     if (!serials.length) return toast('Add at least one serial number', 'err');
-    const r = await api('/api/units', { method: 'POST', body: { product, serials, remark: $('#npRemark', m).value } });
+    const r = await api('/api/units', { method: 'POST', body: { product, serials, remark: $('#npRemark', m).value, work_order: $('#woNo', m).value } });
     closeModal(); toast(`${serials.length} ${prodName(product)} unit${serials.length > 1 ? 's' : ''} created`);
     S.summary = null;
     if (location.hash !== '#/product/' + product) { S.keepDrawer = r.ids.length === 1; location.hash = '#/product/' + product; } else route();
     if (r.ids.length === 1) openUnit(r.ids[0]);
   });
-  drawProd(); drawIn(); drawChips();
+  drawProd(); drawIn(); drawChips(); woPick(m);
 }
 
 // ------------------------------------------------------------------ unit drawer
@@ -1282,7 +1282,7 @@ function renderDrawer() {
           <h2>${esc(u.serial)}</h2></div>
         ${ub && ub.status === 'Closed' ? '' : `<button class="btn icon ghost ph-dots" data-act="unitMore" aria-label="More">${IC.more}</button>`}<button class="btn icon ghost" data-act="closeDrawer" title="Close (Esc)">${IC.x}</button>
       </div>
-      <div class="dr-meta"><span>Steps <b>${u.done_count}/${u.total_count}</b></span><span class="ph-hide">Created <b>${fmtT(u.created_at)}</b> by <b>${esc(u.created_by)}</b></span>
+      <div class="dr-meta"><span>Steps <b>${u.done_count}/${u.total_count}</b></span>${u.work_order ? `<span>Work order <b>${esc(u.work_order)}</b></span>` : ub && ub.status === 'Closed' ? '' : '<button class="dr-wo" data-act="editUnit">Add work order number</button>'}<span class="ph-hide">Created <b>${fmtT(u.created_at)}</b> by <b>${esc(u.created_by)}</b></span>
         ${u.remark ? `<span>Remark <b>${esc(u.remark)}</b></span>` : ''}</div>
       ${uset ? `<div class="dr-set on">${IC.ship}<span class="grow">${uset.status === 'Shipped' ? 'Shipped in set' : 'In set'} <b>${esc(uset.set_no)}</b>${uset.serial ? ` <span class="ser small">· ${esc(uset.serial)}</span>` : ''}${u.status === 'Failed' && uset.status !== 'Shipped' ? '<small class="dr-set-fail">Failed: retest it, or replace it in the set</small>' : ''}</span><button class="btn sm pri" data-act="openSet" data-id="${uset.id}">Open set</button></div>`
         : (S.meta?.products.find(p => p.code === u.product) || {}).in_set ? `<div class="dr-set">${IC.ship}<span class="grow">Not in a set yet</span></div>` : ''}
@@ -1408,12 +1408,14 @@ async function editUnit() {
   const m = modal({
     title: 'Edit unit details', sub: 'Changes are recorded in the history.',
     body: `<div class="fgrid"><div class="full"><label class="f">Serial number</label><input class="inp mono" id="euSerial" value="${esc(u.serial)}"></div>
+      ${woField(u.work_order)}
       <div class="full"><label class="f">Remark</label><input class="inp" id="euRemark" value="${esc(u.remark)}"></div></div>`,
     foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="euSave">Save changes</button>`,
   });
+  woPick(m);
   $('#euSave', m).onclick = once(async () => {
-    await api('/api/units/' + u.id, { method: 'PATCH', body: { serial: $('#euSerial', m).value, remark: $('#euRemark', m).value } });
-    closeModal(); toast('Unit updated'); openUnit(u.id, true);
+    await api('/api/units/' + u.id, { method: 'PATCH', body: { serial: $('#euSerial', m).value, remark: $('#euRemark', m).value, work_order: $('#woNo', m).value } });
+    closeModal(); toast('Unit updated'); openUnit(u.id, true); if (location.hash === '#/batches/wo') showUnitWos();
   });
 }
 async function setState(state) {
@@ -2153,7 +2155,7 @@ const movedText = list => (list || []).map(m => `<span>${m.n} moved to ${esc(m.n
 // top of Summary / products / Sets / Failure analysis: which batch is shown (tap to see an older one)
 function batchBar() {
   const b = viewBatch(); if (!b.id) return '';
-  const info = [b.work_order ? `<span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span>` : '', b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
+  const info = [b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
   const cur = isCurView();
   return `<div class="bt-bar ${cur ? '' : 'old'} ${cur && !info ? 'bare' : ''}"><button class="bt-pick" data-act="pickBatch" title="View another batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
     <span class="bt-info">${info}</span>${cur ? '' : `<button class="btn sm pri" data-act="viewBatch" data-id="">Back to current</button>`}</div>`;
@@ -2163,10 +2165,11 @@ function pickBatch() {
   modal({
     title: 'Which batch do you want to see?', sub: 'New units and sets always go into the current batch. Searching a serial number looks in every batch.',
     body: `<div class="bt-list">${bs.map(b => `<button class="bt-row ${b.id === viewBatchId() ? 'on' : ''}" data-act="viewBatch" data-id="${b.current ? '' : b.id}">
-        <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.finished} finished · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small>${b.work_order ? `<small><span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span></small>` : ''}</span>${batchPill(b)}</button>`).join('')}</div>`,
+        <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.finished} finished · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small></span>${batchPill(b)}</button>`).join('')}</div>`,
     foot: `<a class="btn" href="#/batches" onclick="closeModal()">${IC.layers}Manage batches</a><button class="btn" onclick="closeModal()">Close</button>`,
   });
 }
+const btTabs = on => `<div class="ln-tabs bt-tabs">${[['', 'All batches'], ['wo', 'Units by work order']].map(([k, t]) => `<a href="#/batches${k ? '/' + k : ''}" class="ln-tab ${k === on ? 'on' : ''}">${t}</a>`).join('')}</div>`;
 async function showBatches() {
   const seq = S.navSeq, bs = await api('/api/batches');
   if (seq !== S.navSeq) return;
@@ -2174,14 +2177,16 @@ async function showBatches() {
   view().innerHTML = `
     <div class="page-h one"><div><h1>Batches</h1><p class="ph-hide">Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.</p></div>
       <div class="sp"></div><button class="btn pri lg" data-act="newBatch">${IC.plus}Start new batch</button></div>
+    ${btTabs('')}
     <div class="bt-grid">${bs.map(batchCard).join('')}</div>`;
 }
+const noPo = b => /^batch \d+$/i.test(b.name); // an older batch that has no purchase number yet
 function batchCard(b) {
   const st = b.sets, tgt = b.target_sets, left = b.leftovers || {};
   const pct = tgt ? Math.min(100, Math.round(100 * st.finished / tgt)) : 0;
   return `<div class="card bt-card ${b.current ? 'cur' : ''} ${b.status === 'Closed' ? 'closed' : ''}"><div class="card-b">
-    <div class="bt-h"><div class="grow"><b class="bt-name">${esc(b.name)}</b><div class="small muted">${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due)].filter(Boolean).join(' · ') || 'No customer or delivery date'}</div></div>${batchPill(b)}</div>
-    <button class="bt-wo-row ${b.work_order ? '' : 'none'}" data-act="editBatch" data-id="${b.id}" data-f="btWo">${b.work_order ? `<span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span>${IC.edit}` : `${IC.plus}<span>Add work order number</span>`}</button>
+    <div class="bt-h"><div class="grow">${noPo(b) ? '' : '<small class="bt-po">Purchase number</small>'}<b class="bt-name">${esc(b.name)}</b><div class="small muted">${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due)].filter(Boolean).join(' · ') || 'No customer or delivery date'}</div></div>${batchPill(b)}</div>
+    ${noPo(b) ? `<button class="bt-wo-row none" data-act="editBatch" data-id="${b.id}" data-f="btName">${IC.plus}<span>Add purchase number</span></button>` : ''}
     <div class="bt-stats"><div><b>${st.created}${tgt ? `<small> / ${tgt}</small>` : ''}</b><span>Sets</span></div><div><b>${st.finished}</b><span>Finished</span></div><div><b>${b.units}</b><span>Units</span></div></div>
     ${tgt ? `<div class="dl-bar"><i style="width:${pct}%"></i></div><div class="small muted bt-pct">${st.finished} of ${tgt} planned sets finished</div>` : ''}
     <div class="small muted bt-dates">Started ${fmtT(b.created_at)}${b.closed_at ? ` · closed ${fmtT(b.closed_at)} by ${esc(b.closed_by)}` : ''}</div>
@@ -2189,21 +2194,19 @@ function batchCard(b) {
     ${(t => Object.keys(t).length ? `<div class="small muted bt-tgts">Target: ${Object.entries(t).map(([c, n]) => `${n} ${esc(prodName(c))}`).join(' · ')}</div>` : '')((() => { try { return JSON.parse(b.targets || '{}'); } catch (e) { return {}; } })())}
     ${b.remark ? `<div class="small bt-rmk">${esc(b.remark)}</div>` : ''}
     <div class="bt-btns"><button class="btn sm pri" data-act="viewBatch" data-id="${b.current ? '' : b.id}">View</button><a class="btn sm" href="#/batches/${b.id}">${IC.chart}Report</a><a class="btn sm" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a>
-      <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit name, work order, customer, date">${IC.edit}</button>
+      <span class="grow"></span><button class="btn sm ghost" data-act="editBatch" data-id="${b.id}" title="Edit purchase number, customer, date">${IC.edit}</button>
       ${b.status === 'Closed' ? `<button class="btn sm ghost" data-act="reopenBatch" data-id="${b.id}">Reopen</button>` : b.current ? '' : `<button class="btn sm ghost" data-act="currentBatch" data-id="${b.id}">Make current</button><button class="btn sm ghost" data-act="closeBatch" data-id="${b.id}">Close</button>`}</div>
   </div></div>`;
 }
 function batchForm(b, focus) { // b = null: start a new batch
   const bs = S.meta.batches || [], cur = bs.find(x => x.current), left = (cur && cur.leftovers) || {};
-  let k = bs.length + 1; while (bs.some(x => x.name.toLowerCase() === `batch ${k}`)) k++;
-  const v = b || { name: `Batch ${k}` };
+  const old = b && noPo(b), v = b || { name: '' };
   const tg = (() => { try { return JSON.parse(v.targets || '{}'); } catch (e) { return {}; } })();
   const askClose = !b && cur && cur.status === 'Open';
   const m = modal({
     title: b ? `Edit ${esc(b.name)}` : 'Start new batch', sub: b ? '' : 'From now on, new units and new sets go into this batch.',
     body: `<div class="fgrid">
-      <div class="full"><label class="f">Batch name</label><input class="inp" id="btName" value="${esc(v.name)}" maxlength="60"></div>
-      <div class="full"><label class="f" for="btWo">Work order number <span class="faint">(optional)</span></label><input class="inp" id="btWo" value="${esc(v.work_order || '')}" maxlength="80" placeholder="e.g. 26-12-003" autocomplete="off"><div id="btWoL"></div></div>
+      <div class="full"><label class="f" for="btName">Purchase number</label><input class="inp" id="btName" value="${old ? '' : esc(v.name)}" maxlength="60" placeholder="e.g. PO-12345" autocomplete="off">${old ? `<div class="small muted bt-old">Until it is filled in, this batch is called ${esc(b.name)}.</div>` : ''}</div>
       <div><label class="f">Planned sets <span class="faint">(optional)</span></label><input class="inp" id="btTgt" type="number" inputmode="numeric" min="0" step="1" value="${v.target_sets ?? ''}" placeholder="e.g. 8"></div>
       <div><label class="f">Delivery date <span class="faint">(optional)</span></label><input class="inp" id="btDue" type="date" value="${esc(v.due || '')}"></div>
       <div class="full"><label class="f">Customer <span class="faint">(optional)</span></label><input class="inp" id="btCus" value="${esc(v.customer || '')}" maxlength="80"></div>
@@ -2221,9 +2224,10 @@ function batchForm(b, focus) { // b = null: start a new batch
   $('#btAll', m).oninput = e => m.querySelectorAll('.bt-tgt').forEach(i => { i.value = e.target.value; });
   if (c && ml) c.onchange = () => { ml.hidden = !c.checked; };
   $('#btSave', m).onclick = once(async () => {
-    const d = { name: $('#btName', m).value, work_order: $('#btWo', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value,
+    const d = { name: $('#btName', m).value, target_sets: $('#btTgt', m).value, due: $('#btDue', m).value, customer: $('#btCus', m).value, remark: $('#btRmk', m).value,
       targets: Object.fromEntries([...m.querySelectorAll('.bt-tgt')].map(i => [i.dataset.p, i.value])) };
-    if (!d.name.trim()) return $('#btName', m).focus();
+    if (!d.name.trim() && old) d.name = b.name;
+    if (!d.name.trim()) { toast('Please enter the purchase number', 'err'); return $('#btName', m).focus(); }
     if (!requireWorker()) return;
     if (b) { await api('/api/batches/' + b.id, { method: 'PATCH', body: d }); toast('Batch saved'); }
     else {
@@ -2232,32 +2236,56 @@ function batchForm(b, focus) { // b = null: start a new batch
     }
     closeModal(); S.summary = null; await loadMeta(); route();
   });
-  woPick(m, b);
-  setTimeout(() => { if (focus && isTouch()) return; $(focus ? '#' + focus : '#btName', m).focus(); }, 50); // on a phone the keyboard would cover the list
+  setTimeout(() => { $(focus ? '#' + focus : '#btName', m).focus(); }, 50);
 }
-// the production line's own work orders under the box: tap one to put it in (tap again to take it out), or just type
-async function woPick(m, b) {
-  const box = $('#btWoL', m), inp = $('#btWo', m); let d = null;
-  const parts = () => inp.value.split(',').map(x => x.trim()).filter(Boolean);
+// a work order number: typed, or one that was used before in these records (never the production line's own numbers)
+const woField = v => `<div class="full"><label class="f" for="woNo">Work order number <span class="faint">(optional)</span></label><div class="wo-f"><input class="inp" id="woNo" value="${esc(v || '')}" maxlength="40" autocomplete="off"><button type="button" class="btn" id="woBtn" hidden>${IC.down}Choose</button></div><div id="woL" hidden></div></div>`;
+async function woPick(m, open) {
+  const box = $('#woL', m), inp = $('#woNo', m), btn = $('#woBtn', m);
+  let all; try { all = await api('/api/units/workorders'); } catch (e) { return; }
+  if (!all.length) return; // no number used yet: just type it
   const draw = () => {
-    if (!d) return;
-    const on = parts().map(x => x.toLowerCase()), typed = (inp.value.split(',').pop() || '').trim().toLowerCase();
-    const q = typed && !d.list.some(w => w.id.toLowerCase() === typed) ? typed : '';
-    const used = id => (S.meta.batches || []).filter(x => (!b || x.id !== b.id) && (x.work_order || '').split(',').some(y => y.trim().toLowerCase() === id.toLowerCase()));
-    const list = d.list.filter(w => !q || (w.id + ' ' + w.name).toLowerCase().includes(q));
-    const note = d.live || d.wait || !d.list.length ? '' : `<div class="small muted wo-n"><span>The production line cannot be reached now.</span> <span>List from</span> ${fmtT(d.at)}</div>`;
-    box.innerHTML = d.list.length ? `<div class="small muted wo-t">Choose from the production line, or type it</div>
-        <div class="wo-l">${list.map(w => { const u = used(w.id), y = on.includes(w.id.toLowerCase());
-          return `<button type="button" class="wo-i ${y ? 'on' : ''}" data-id="${esc(w.id)}" aria-pressed="${y}"><i>${y ? IC.check : ''}</i><span class="grow"><b class="mono">${esc(w.id)}</b><small>${esc(w.name)}${u.length ? ` · <em>${u.map(x => esc(x.name)).join(', ')}</em>` : ''}</small></span>${lineWoStatus(w.status)}</button>`; }).join('') || '<div class="small muted wo-0">Not in the list. It will be saved as typed.</div>'}</div>${note}`
-      : d.wait ? '' : '<div class="small muted wo-t">The production line list cannot be read now. Type the number.</div>';
+    const on = inp.value.trim().toLowerCase(), q = all.some(w => w.id.toLowerCase() === on) ? '' : on, list = all.filter(w => !q || w.id.toLowerCase().includes(q));
+    box.innerHTML = list.length ? `<div class="small muted wo-t">Used before</div><div class="wo-l">${list.map(w => { const y = w.id.toLowerCase() === on;
+      return `<button type="button" class="wo-i ${y ? 'on' : ''}" data-id="${esc(w.id)}" aria-pressed="${y}"><i>${y ? IC.check : ''}</i><b class="grow mono">${esc(w.id)}</b><small>${w.n} unit${w.n > 1 ? 's' : ''}</small></button>`; }).join('')}</div>` : '';
   };
-  box.onclick = e => { const r = e.target.closest('.wo-i'); if (!r) return;
-    const id = r.dataset.id, has = parts().some(x => x.toLowerCase() === id.toLowerCase()), whole = d.list.map(w => w.id.toLowerCase());
-    const last = (inp.value.split(',').pop() || '').trim().toLowerCase();
-    const keep = parts().filter((x, i, a) => x.toLowerCase() !== id.toLowerCase() && !(i === a.length - 1 && last && !whole.includes(last) && id.toLowerCase().includes(last))); // a half typed number is completed, not kept
-    const y = box.querySelector('.wo-l').scrollTop; inp.value = (has ? keep : [...keep, id]).join(', '); draw(); box.querySelector('.wo-l').scrollTop = y; };
-  inp.addEventListener('input', draw);
-  for (const u of ['', '?fresh=1']) { try { const got = await api('/api/batches/workorders' + u); if (!box.isConnected) return; d = { ...got, wait: !u }; draw(); } catch (e) { if (d) { d.wait = false; draw(); } } }
+  const show = on => { box.hidden = !on; btn.classList.toggle('on', on); if (on) { draw(); box.scrollIntoView({ block: 'nearest' }); } };
+  btn.hidden = false; btn.onclick = () => show(box.hidden); if (open) show(true);
+  box.onclick = e => { const r = e.target.closest('.wo-i'); if (!r) return; inp.value = r.classList.contains('on') ? '' : r.dataset.id; if (inp.value && !open) show(false); else draw(); };
+  inp.addEventListener('input', () => show(true));
+}
+// every unit of the batch under its work order number; the ones without a number can be ticked and given one together
+async function showUnitWos() {
+  const seq = S.navSeq, us = await api('/api/units/by-workorder?' + bq());
+  if (seq !== S.navSeq) return;
+  const g = new Map(); us.forEach(u => { const k = u.work_order || ''; g.has(k) ? g.get(k).push(u) : g.set(k, [u]); });
+  const keys = [...g.keys()].filter(Boolean).sort((a, b) => b.localeCompare(a, undefined, { numeric: true })), none = g.get('') || [], can = viewBatch().status !== 'Closed';
+  const order = (S.meta.products || []).map(p => p.code), open = S.uwOpen = S.uwOpen || new Set(isTouch() ? [] : [...keys, '']);
+  const byProd = l => order.map(c => [c, l.filter(u => u.product === c)]).filter(([, x]) => x.length);
+  const card = (k, l) => `<details class="card uw" data-k="${esc(k)}" ${open.has(k) ? 'open' : ''}><summary><span class="grow">${k ? `<b class="mono">${esc(k)}</b>` : '<b>No work order yet</b>'}
+      <small>${byProd(l).map(([c, x]) => `<span><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))} <b>${x.length}</b></span>`).join('')}</small></span><em>${l.length}</em>${IC.down}</summary>
+    ${!k && can ? `<div class="uw-bar"><button class="btn sm" data-act="uwAll">Select all</button><span class="grow"></span><button class="btn sm pri" data-act="uwSet" disabled>Set work order</button></div>` : ''}
+    ${byProd(l).map(([c, x]) => `<div class="uw-p">${esc(prodName(c))}</div>${x.map(u => `<div class="uw-u">${!k && can ? `<label><input type="checkbox" class="uw-c" value="${u.id}" aria-label="${esc(u.serial)}"></label>` : ''}<button data-act="openUnit" data-id="${u.id}"><b class="mono">${esc(u.serial)}</b>${pill(u.status)}</button></div>`).join('')}`).join('')}</details>`;
+  view().innerHTML = `<div class="page-h one"><div><h1>Batches</h1><p class="ph-hide">Which units belong to which work order number, in the batch shown below.</p></div></div>
+    ${btTabs('wo')}${batchBar()}
+    <div class="uw-g">${keys.map(k => card(k, g.get(k))).join('')}${none.length ? card('', none) : ''}${us.length ? '' : '<div class="card"><div class="empty">No units here yet</div></div>'}</div>`;
+  view().querySelectorAll('.uw').forEach(x => x.addEventListener('toggle', () => open[x.open ? 'add' : 'delete'](x.dataset.k)));
+  view().querySelectorAll('.uw-c').forEach(x => x.onchange = uwCount);
+}
+const uwTicked = () => [...document.querySelectorAll('.uw-c:checked')].map(x => +x.value);
+function uwCount() {
+  const n = uwTicked().length, all = n && n === document.querySelectorAll('.uw-c').length, b = $('[data-act=uwSet]');
+  b.disabled = !n; b.textContent = n ? `Set work order (${n})` : 'Set work order'; $('[data-act=uwAll]').textContent = all ? 'Deselect all' : 'Select all';
+}
+function uwSet() {
+  const ids = uwTicked(); if (!ids.length || !requireWorker()) return;
+  const m = modal({ title: `Work order for ${ids.length} unit${ids.length > 1 ? 's' : ''}`, body: `<div class="fgrid">${woField('').replace(' <span class="faint">(optional)</span>', '')}</div>`,
+    foot: '<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="uwSave">Save</button>' });
+  woPick(m, true);
+  $('#uwSave', m).onclick = once(async () => {
+    const wo = $('#woNo', m).value.trim(); if (!wo) return toast('Choose or type a work order number.', 'err');
+    const r = await api('/api/units/workorder', { method: 'POST', body: { ids, work_order: wo } }); closeModal(); toast(`Saved to work order ${r.work_order}`); S.uwOpen.add(r.work_order); showUnitWos();
+  });
 }
 async function showBatchReport(id) {
   const seq = S.navSeq, r = await api(`/api/batches/${id}/report`), b = r.batch, sc = r.set_counts;
@@ -2270,7 +2298,7 @@ async function showBatchReport(id) {
   const kpi = (lab, n, sub) => `<div class="card kpi"><div class="lab">${lab}</div><div class="num">${n}</div><div class="sub">${sub}</div></div>`;
   view().innerHTML = `
     <div class="page-h"><div><a class="small pg-back" href="#/batches">← All batches</a><h1 class="bt-title">${esc(b.name)} ${batchPill(b)}</h1>
-      <p>${[b.work_order && `<span class="bt-wo">Work order <b>${esc(b.work_order)}</b></span>`, b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due), 'Started ' + fmtT(b.created_at), b.closed_at && 'Closed ' + fmtT(b.closed_at) + ' by ' + esc(b.closed_by)].filter(Boolean).join(' · ')}</p></div>
+      <p>${[b.customer && esc(b.customer), b.due && 'Delivery ' + fmtD(b.due), 'Started ' + fmtT(b.created_at), b.closed_at && 'Closed ' + fmtT(b.closed_at) + ' by ' + esc(b.closed_by)].filter(Boolean).join(' · ')}</p></div>
       <div class="sp"></div><button class="btn" data-act="viewBatch" data-id="${b.current ? '' : b.id}">${IC.layers}View this batch</button><a class="btn" href="/download/excel/batch/${b.id}">${IC.xl}Excel</a><button class="btn hide-m" onclick="print()">Print</button></div>
     <div class="kpis bt-kpis">
       ${kpi('Sets finished', sc.finished + (b.target_sets ? `<small> / ${b.target_sets}</small>` : ''), b.target_sets ? 'of the planned sets' : `${sc.created} sets made`)}
@@ -3824,7 +3852,8 @@ const ACT = {
   },
   listMore: () => { S.listLimit = (S.listLimit || 500) + 500; loadUnits(S.lastProduct); },
   ssView: el => { S.ssView = el.dataset.v; showShipping(); },
-  pickBatch,
+  pickBatch, uwSet,
+  uwAll: () => { const c = [...document.querySelectorAll('.uw-c')], on = c.some(x => !x.checked); c.forEach(x => { x.checked = on; }); uwCount(); },
   queueIds: el => openQueue(el.dataset.title, el.dataset.ids.split(',').map(id => ({ id: +id }))),
   setTarget: async (el, e) => { e && e.stopPropagation(); if (!requireWorker()) return; S.meta.batches = await api('/api/batches'); const b = S.meta.batches.find(x => x.id === viewBatchId()); if (b) batchForm(b); },
   stepUnits: (el, e) => { e && e.stopPropagation(); stepUnits(+el.dataset.id, el.dataset.t || 'now'); },

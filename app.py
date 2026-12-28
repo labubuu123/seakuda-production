@@ -257,8 +257,8 @@ def init_db():
             c.execute(f"ALTER TABLE unit_photos ADD COLUMN {col} TEXT DEFAULT ''")
     if "targets" not in cols("batches"):  # units to make per product: {"UPS": 10}
         c.execute("ALTER TABLE batches ADD COLUMN targets TEXT DEFAULT ''")
-    if "work_order" not in cols("batches"):  # work order number(s) of the batch, typed by the worker
-        c.execute("ALTER TABLE batches ADD COLUMN work_order TEXT DEFAULT ''")
+    if "work_order" not in cols("units"):  # the work order number the unit is made for, chosen when it is registered
+        c.execute("ALTER TABLE units ADD COLUMN work_order TEXT DEFAULT ''")
     set_cols = cols("ship_sets")
     for col in ("serial",  # the set's own serial no.
                 "serial_ack", "serial_ack_by", "serial_ack_at",  # serial mismatch marked as checked
@@ -1281,73 +1281,13 @@ def line_overview():
 
 @app.get("/api/line/workorders")
 def line_work_orders():
-    return jsonify(_read_work_orders())
-
-
-def _read_work_orders():
-    """The work orders from the production line now. The list is also kept in a file, so that a batch can be given
-    its work order while the line cannot be reached (the connection to it comes and goes)."""
     def make():
         L = _LineDb()
         try:
-            got = _line_work_orders(L)
+            return _line_work_orders(L)
         finally:
             L.close()
-        try:
-            tmp = LINE_WO_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"at": now(), "list": got}, f)
-            os.replace(tmp, LINE_WO_FILE)
-        except OSError as e:
-            app.logger.warning("work order list not kept: %s", e)
-        return got
-    return _line_cached("work_orders", 30, make)
-
-
-LINE_WO_FILE = os.path.join(DATA, "line_work_orders.json")
-
-
-def _line_answers():
-    """A quick knock on the production line database, so nobody waits long (and no log line) while it is away."""
-    cfg = CONFIG.get("production_db") or {}
-    if not cfg or cfg.get("sqlite"):
-        return bool(cfg)
-    try:
-        socket.create_connection((cfg.get("host", "192.168.100.2"), int(cfg.get("port", 5432))), timeout=3).close()
-        return True
-    except OSError:
-        return False
-
-
-def keep_work_orders():
-    """Every 10 minutes: remember the line's work orders if it can be reached."""
-    while True:
-        try:
-            if _line_answers():
-                _read_work_orders()
-        except Exception as e:
-            app.logger.warning("work order list: %s", e)
-        time.sleep(600)
-
-
-@app.get("/api/batches/workorders")
-def batch_work_orders():
-    """What a batch can be linked to: the last known list at once, or (fresh=1) read from the line now."""
-    live = False
-    if request.args.get("fresh") and _line_answers():
-        try:
-            _read_work_orders()
-            live = True
-        except Exception as e:
-            app.logger.warning("work order list: %s", e)
-    try:
-        with open(LINE_WO_FILE, encoding="utf-8") as f:
-            kept = json.load(f)
-    except (OSError, ValueError):
-        kept = {"at": "", "list": []}
-    done = ("COMPLETED", "CANCELLED")
-    got = [{"id": w["id"], "name": w["name"] or w["model"], "status": w["status"]} for w in kept["list"] if "test" not in w["id"].lower()]
-    return jsonify({"live": live, "at": kept["at"], "list": sorted(got, key=lambda w: w["status"].upper() in done)})
+    return jsonify(_line_cached("work_orders", 30, make))
 
 
 # Every serial a work order covers, with the latest run at each station (the same query as the station
@@ -1755,7 +1695,7 @@ def list_units():
         where.append(f"status IN ({','.join('?' * len(sts))})"); args += sts
     if request.args.get("q"):
         q = f"%{request.args['q']}%"
-        where.append("(serial LIKE ? OR remark LIKE ?)"); args += [q] * 2
+        where.append("(serial LIKE ? OR remark LIKE ? OR work_order LIKE ?)"); args += [q] * 3
     if request.args.get("step"):
         where.append("next_steps LIKE ?"); args.append(f"%,{request.args['step']},%")
         if not request.args.get("status"):  # failed units wait for a retest, not at this step (same as the Summary count)
@@ -1779,7 +1719,7 @@ def list_units():
                      AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_value"""
     fail_cols += ", (SELECT name FROM batches b WHERE b.id=units.batch_id) AS batch_name"
     fail_cols += ", CASE WHEN home_batch<>batch_id THEN (SELECT name FROM batches b WHERE b.id=units.home_batch) END AS home_name"
-    cols = ("id, product, serial, status, done_count, total_count, next_step, fail_step, batch_id, created_by, "
+    cols = ("id, product, serial, work_order, status, done_count, total_count, next_step, fail_step, batch_id, created_by, "
             "created_at, updated_by, updated_at") if request.args.get("view") == "list" else "*"  # list: only what it shows
     sql = f"SELECT {cols}{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
     return jsonify(rows(c.execute(sql, args)))
@@ -1790,6 +1730,51 @@ def set_serial_taken(c, serial):
     ss = c.execute("SELECT set_no FROM ship_sets WHERE serial=? COLLATE NOCASE AND serial<>''", (serial,)).fetchone()
     if ss:
         raise ApiError(f"{serial} is the serial number of set {ss['set_no']}, not a unit.")
+
+
+def clean_wo(c, v):
+    """A work order number as typed; if other units already have it, written the same way (capital letters)."""
+    v = " ".join(str(v or "").split())[:40]
+    same = c.execute("SELECT work_order FROM units WHERE work_order=? COLLATE NOCASE AND work_order<>'' LIMIT 1", (v,)).fetchone()
+    return same[0] if same else v
+
+
+@app.get("/api/units/workorders")
+def unit_work_orders():
+    """The company's own work order numbers already given to units, newest first. They are NOT the work orders of the
+    production line database (those are other numbers and are never offered here)."""
+    return jsonify(rows(db().execute("SELECT work_order AS id, COUNT(*) AS n FROM units WHERE work_order<>'' "
+                                     "GROUP BY work_order COLLATE NOCASE ORDER BY MAX(id) DESC LIMIT 200")))
+
+
+@app.get("/api/units/by-workorder")
+def units_by_work_order():
+    c = db()
+    bid = view_batch_id(c)
+    return jsonify(rows(c.execute("SELECT id, product, serial, work_order, status FROM units"
+                                  + (" WHERE batch_id=?" if bid else "") + " ORDER BY serial", (bid,) if bid else ())))
+
+
+@app.post("/api/units/workorder")
+def set_work_order():
+    """Give several units their work order number at once."""
+    d = body()
+    w = need_worker(d)
+    c = db()
+    wo = clean_wo(c, d.get("work_order"))
+    if not wo:
+        raise ApiError("Choose or type a work order number.")
+    ids = [i for i in (d.get("ids") or []) if isinstance(i, int)][:2000]
+    if not ids:
+        raise ApiError("Choose at least one unit.")
+    n = 0
+    for u in [get_unit(c, i) for i in ids]:
+        if (u["work_order"] or "") != wo:
+            c.execute("UPDATE units SET work_order=?, updated_at=?, updated_by=? WHERE id=?", (wo, now(), w, u["id"]))
+            log(c, w, "Work order set", (f"{u['work_order']} → " if u["work_order"] else "") + wo, u["product"], u["serial"])
+            n += 1
+    changed()
+    return jsonify({"ok": True, "n": n, "work_order": wo})
 
 
 @app.post("/api/units")
@@ -1813,14 +1798,15 @@ def create_units():
     for s in serials:
         set_serial_taken(c, s)
     remark = str(d.get("remark") or "").strip()
+    wo = clean_wo(c, d.get("work_order"))
     created, bid = [], current_batch(c)["id"]
     for s in serials:
         cur = c.execute(
-            """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by, batch_id, home_batch)
-               VALUES (?,?,?,?,?,?,?,?,?)""",
-            (product, s, remark, w, now(), now(), w, bid, bid))
+            """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by, batch_id, home_batch, work_order)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (product, s, remark, w, now(), now(), w, bid, bid, wo))
         refresh_unit(c, cur.lastrowid)
-        log(c, w, "Unit created", remark, product, s)
+        log(c, w, "Unit created", " · ".join(x for x in (f"work order {wo}" if wo else "", remark) if x), product, s)
         created.append(cur.lastrowid)
     changed()
     return jsonify({"ok": True, "ids": created})
@@ -1900,6 +1886,9 @@ def edit_unit(uid):
                 c.execute("UPDATE log SET serial=? WHERE serial=?", (v, u["serial"]))  # the history follows the unit
             c.execute(f"UPDATE units SET {f}=? WHERE id=?", (v, uid))
             changes.append(f"{f}: '{u[f] or ''}' -> '{v}'")
+    if "work_order" in d and (wo := clean_wo(c, d["work_order"])) != (u["work_order"] or ""):
+        c.execute("UPDATE units SET work_order=? WHERE id=?", (wo, uid))
+        changes.append(f"work order: {u['work_order'] or '(none)'} → {wo or '(none)'}")
     if "state" in d and d["state"] != u["state"]:
         st = d["state"]
         if st not in STATES:
@@ -5436,9 +5425,9 @@ def batch_leftovers(c, bid):
 def clean_batch(c, d, bid=None):
     name = " ".join((d.get("name") or "").split())[:60]
     if not name:
-        raise ApiError("Please enter a name for the batch.")
+        raise ApiError("Please enter the purchase number.")
     if c.execute("SELECT 1 FROM batches WHERE name=? COLLATE NOCASE AND id IS NOT ?", (name, bid)).fetchone():
-        raise ApiError(f"There is already a batch named '{name}'.")
+        raise ApiError(f"Purchase number '{name}' is already used by another batch.")
     t = str(d.get("target_sets") or "").strip()
     if t and (not t.isdigit() or int(t) > 100000):
         raise ApiError("Number of sets must be a whole number.")
@@ -5458,8 +5447,7 @@ def clean_batch(c, d, bid=None):
             if int(v):
                 clean[code] = int(v)
     return {"name": name, "target_sets": int(t) if t else None, "customer": (d.get("customer") or "").strip()[:80],
-            "due": due, "remark": (d.get("remark") or "").strip()[:300], "targets": json.dumps(clean) if clean else "",
-            "work_order": re.sub(r"\s*,\s*", ", ", " ".join(str(d.get("work_order") or "").split()))[:80].strip(" ,")}
+            "due": due, "remark": (d.get("remark") or "").strip()[:300], "targets": json.dumps(clean) if clean else ""}
 
 
 def close_batch(c, b, w, move_to=None):
@@ -5491,11 +5479,11 @@ def create_batch():
     c = db()
     f = clean_batch(c, d)
     old = current_batch(c)
-    cur = c.execute("""INSERT INTO batches(name, target_sets, customer, due, remark, targets, work_order, created_by, created_at)
-                       VALUES(?,?,?,?,?,?,?,?,?)""", (*f.values(), w, now()))
+    cur = c.execute("""INSERT INTO batches(name, target_sets, customer, due, remark, targets, created_by, created_at)
+                       VALUES(?,?,?,?,?,?,?,?)""", (*f.values(), w, now()))
     bid = cur.lastrowid
     c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(bid),))
-    log(c, w, "Batch started", f["name"] + (f", work order {f['work_order']}" if f["work_order"] else "") + (f" - {f['target_sets']} sets" if f["target_sets"] else "")
+    log(c, w, "Batch started", f["name"] + (f" - {f['target_sets']} sets" if f["target_sets"] else "")
         + (f" for {f['customer']}" if f["customer"] else "") + (f", due {f['due']}" if f["due"] else ""))
     if d.get("close_current") and old["status"] == "Open":
         close_batch(c, old, w, bid if d.get("move_leftovers", True) else None)
@@ -5510,9 +5498,8 @@ def edit_batch(bid):
     c = db()
     b = get_batch(c, bid)
     f = clean_batch(c, {**dict(b), **d}, bid)
-    c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=?, targets=?, work_order=? WHERE id=?", (*f.values(), bid))
-    log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else "")
-        + (f": work order {b['work_order'] or '(none)'} → {f['work_order'] or '(none)'}" if f["work_order"] != (b["work_order"] or "") else ""))
+    c.execute("UPDATE batches SET name=?, target_sets=?, customer=?, due=?, remark=?, targets=? WHERE id=?", (*f.values(), bid))
+    log(c, w, "Batch edited", b["name"] + (f" → {f['name']}" if f["name"] != b["name"] else ""))
     changed()
     return jsonify({"ok": True})
 
@@ -5946,7 +5933,6 @@ if __name__ == "__main__":
     threading.Thread(target=warm_cycle_cache, daemon=True).start()
     threading.Thread(target=warm_part_features, daemon=True).start()
     threading.Thread(target=place_worker, daemon=True).start()
-    threading.Thread(target=keep_work_orders, daemon=True).start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
     url = f"http://127.0.0.1:{port}"

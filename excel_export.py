@@ -108,7 +108,7 @@ def build(conn, path, ts, batch_id=None):
         steps = conn.execute(
             """SELECT * FROM steps WHERE product=? AND (active=1 OR id IN (SELECT step_id FROM records))
                ORDER BY sort, id""", (p["code"],)).fetchall()
-        base = ["Serial No.", "Batch", "Made In Batch", "Status", "Progress", "Next Step / Failed At", "Created By", "Created At",
+        base = ["Serial No.", "Purchase No.", "Made In Purchase No.", "Work Order No.", "Status", "Progress", "Next Step / Failed At", "Created By", "Created At",
                 "Completed At", "Ship Ref", "Shipped At", "Remark"]
         heads = base + [f"{n}. {s['name']}" + (f" ({s['unit']})" if s["unit"] else "")
                         + ("" if s["active"] else " [disabled]") for n, s in enumerate(steps, 1)]
@@ -116,21 +116,21 @@ def build(conn, path, ts, batch_id=None):
         units = conn.execute(f"SELECT * FROM units u WHERE product=?{ub} ORDER BY created_at, serial", (p["code"], *ba)).fetchall()
         for r, u in enumerate(units, 2):
             recs = {x["step_id"]: x for x in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
-            vals = [u["serial"], bnames.get(u["batch_id"], "") if has_batches else "", bnames.get(u["home_batch"], "") if has_batches and "home_batch" in u.keys() else "", u["status"], f"{u['done_count']}/{u['total_count']}",
+            vals = [u["serial"], bnames.get(u["batch_id"], "") if has_batches else "", bnames.get(u["home_batch"], "") if has_batches and "home_batch" in u.keys() else "", u["work_order"] if "work_order" in u.keys() else "", u["status"], f"{u['done_count']}/{u['total_count']}",
                     ("FAILED at: " + u["fail_step"]) if u["fail_step"] else u["next_step"], u["created_by"], u["created_at"], u["completed_at"], u["ship_ref"],
                     u["shipped_at"], u["remark"]]
             for c, v in enumerate(vals, 1):
                 sh.cell(row=r, column=c, value=_clean(v))
-            sh.cell(row=r, column=4).fill = STATUS_FILL.get(u["status"], PatternFill())
+            sh.cell(row=r, column=5).fill = STATUS_FILL.get(u["status"], PatternFill())
             if u["fail_step"]:
-                sh.cell(row=r, column=6).fill = FAIL
+                sh.cell(row=r, column=7).fill = FAIL
             for k, s in enumerate(steps):
                 rec = recs.get(s["id"])
                 cell = sh.cell(row=r, column=len(base) + 1 + k, value=_clean(_val(s, rec)))
                 cell.alignment = Alignment(horizontal="center")
                 if rec:
                     cell.fill = FAIL if rec["result"] == "FAIL" else PASS if rec["result"] == "PASS" else NA if rec["result"] == "N/A" else DONE
-        _widths(sh, [18, 12, 14, 13, 9, 24, 13, 19, 19, 14, 19, 24] + [14] * len(steps))
+        _widths(sh, [18, 14, 14, 16, 13, 9, 24, 13, 19, 19, 14, 19, 24] + [14] * len(steps))
         sh.freeze_panes = "B2"
         if units:
             sh.auto_filter.ref = f"A1:{get_column_letter(len(heads))}{len(units) + 1}"
@@ -146,7 +146,7 @@ def build(conn, path, ts, batch_id=None):
                     + ((f"{ss['dis_soc']}%" if ss["dis_soc"] else "") if "dis_soc" in ss.keys() else "",
                        ss["dis_by"] if "dis_by" in ss.keys() else "", ss["dis_at"] if "dis_at" in ss.keys() else "")
                     + (ss["created_by"], ss["created_at"], ss["shipped_by"], ss["shipped_at"], ss["remark"]))
-    _table(sh, ["Set Name", "Batch", "Set Serial No.", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
+    _table(sh, ["Set Name", "Purchase No.", "Set Serial No.", "Status", "DO / Invoice"] + [p["name"] for p in set_products]
            + ["Discharged To", "Discharged By", "Discharged At", "Created By", "Created At", "Shipped By", "Shipped At", "Remark"], data,
            [18, 12, 22, 10, 16] + [22] * len(set_products) + [13, 13, 19, 13, 19, 13, 19, 24])
 
@@ -179,15 +179,15 @@ def build(conn, path, ts, batch_id=None):
         data = []
         for b in conn.execute("SELECT * FROM batches" + (" WHERE id=?" if batch_id else "") + " ORDER BY id", ba):
             n = lambda q: conn.execute(q, (b["id"],)).fetchone()[0]
-            data.append((b["name"], b["work_order"], b["status"], b["customer"], b["due"], b["target_sets"],
+            data.append((b["name"], b["status"], b["customer"], b["due"], b["target_sets"],
                          n("SELECT COUNT(*) FROM ship_sets WHERE batch_id=?"),
                          n(f"SELECT COUNT(*) FROM ship_sets ss WHERE ss.batch_id=? AND {SET_FINISHED}"),
                          n("SELECT COUNT(*) FROM units WHERE batch_id=?"),
                          n("SELECT COUNT(*) FROM units WHERE batch_id=? AND status='Failed'"),
                          b["created_by"], b["created_at"], b["closed_by"], b["closed_at"], b["remark"]))
-        _table(sh, ["Batch", "Work Order No.", "Status", "Customer", "Delivery Date", "Planned Sets", "Sets", "Sets Finished", "Units",
+        _table(sh, ["Purchase No.", "Status", "Customer", "Delivery Date", "Planned Sets", "Sets", "Sets Finished", "Units",
                     "Units Failed Now", "Started By", "Started At", "Closed By", "Closed At", "Remark"], data,
-               [16, 20, 9, 18, 13, 12, 8, 12, 8, 14, 13, 19, 13, 19, 30])
+               [16, 9, 18, 13, 12, 8, 12, 8, 14, 13, 19, 13, 19, 30])
 
     # ---- Sequences
     sh = wb.create_sheet("Process Sequences")

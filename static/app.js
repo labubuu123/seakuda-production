@@ -119,9 +119,13 @@ const PROD = {
   UPS: { color: '#6366f1', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M4.6 6.2h14.8l2.2 2.4H2.4z" fill="#c7d2fe" stroke-width="1.1"/><rect x="2.4" y="8.6" width="19.2" height="9.4" rx="1.4" fill="#fff" stroke-width="1.3"/><path d="M7.4 9.8 4.9 13.6h2.3l-.9 3 3.1-4.3H7.1l1.2-2.5z" fill="#84cc16" stroke="none"/><rect x="11.20" y="10.6" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="12.75" y="10.6" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="14.30" y="10.6" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="15.85" y="10.6" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="17.40" y="10.6" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="18.95" y="10.6" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="11.20" y="14.1" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="12.75" y="14.1" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="14.30" y="14.1" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="15.85" y="14.1" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="17.40" y="14.1" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><rect x="18.95" y="14.1" width=".75" height="2.3" rx=".35" fill="#3730a3" stroke="none"/><path d="M4.6 18v1.4M19.4 18v1.4" stroke-width="1.6"/></svg>' },
   LCD: { color: '#0ea5e9', icon: '<svg class="ic" viewBox="0 0 24 24"><rect x="5" y="1.6" width="14" height="20.8" rx="2.2" fill="#fff" stroke-width="1.3"/><rect x="6.7" y="3.2" width="10.6" height="17.6" rx="1.3" fill="#1f2937" stroke="none"/><rect x="10.7" y="4.3" width="2.6" height=".9" rx=".45" fill="#a3e635" stroke="none"/><rect x="8.1" y="6.3" width="7.8" height="8.6" rx=".6" fill="#7dd3fc" stroke="none"/><circle cx="12" cy="17.9" r="1.4" stroke="#e5e7eb" stroke-width="1"/><path d="M12 16.9v.9" stroke="#e5e7eb" stroke-width="1"/></svg>' },
   BUB: { color: '#d946ef', icon: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="10" rx="1.8"/><path d="M20.5 11.3v3.4"/><path d="M8.4 10.4 6.6 13.3h3.2l-1.8 2.8" stroke-width="1.7"/><path d="M12.5 13h3" stroke-width="1.7"/></svg>' },
+  CHARGER2: { color: '#e11d48', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M6.3 4.3V2.7h2.6v1.6" fill="#fff" stroke-width="1.2"/><rect x="4.6" y="4.3" width="6" height="11.5" rx="1.2" fill="#fff" stroke-width="1.3"/><path d="M8.1 6.1 6.199999999999999 9.9h1.7l-.6 2.9 2.2-3.9H7.8l.9-2.8z" fill="#84cc16" stroke="none"/><path d="M15.1 4.3V2.7h2.6v1.6" fill="#fff" stroke-width="1.2"/><rect x="13.4" y="4.3" width="6" height="11.5" rx="1.2" fill="#fff" stroke-width="1.3"/><path d="M16.9 6.1 15.0 9.9h1.7l-.6 2.9 2.2-3.9H16.6l.9-2.8z" fill="#84cc16" stroke="none"/><path d="M2.2 13.6h19.6v6.2a1.7 1.7 0 0 1-1.7 1.7H3.9a1.7 1.7 0 0 1-1.7-1.7z" fill="#fff" stroke-width="1.3"/><rect x="5.6" y="16.7" width="4" height="1.7" rx=".85" fill="#22c55e" stroke="none"/><rect x="14.4" y="16.7" width="4" height="1.7" rx=".85" fill="#22c55e" stroke="none"/></svg>' },
   CRADLE: { color: '#f59e0b', icon: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 15h16l-2 5H6zM8 15V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v9M11 8h2"/></svg>' },
 };
-const prod = code => PROD[code] || { color: '#64748b', icon: PROD.UPS.icon };
+// products added by workers (codes P1, P2, ...): each gets its own colour and a box as icon
+const NEW_COLORS = ['#0891b2', '#65a30d', '#7c3aed', '#ea580c', '#0f766e', '#be185d', '#a16207', '#475569'];
+const prod = code => PROD[code] || { color: NEW_COLORS[(Math.max(1, +String(code).slice(1) || 1) - 1) % NEW_COLORS.length], icon: IC.box };
+const coreProd = code => ['BATTERY', 'UPS', 'LCD', 'CRADLE', 'BUB'].includes(code);
 const prodName = code => (S.meta?.products.find(p => p.code === code) || {}).name || code;
 // production batches: lists show one batch at a time (the current one unless another is picked)
 const curBatchId = () => S.meta?.current_batch;
@@ -423,6 +427,7 @@ function renderNav() {
     a('dashboard', IC.dash, 'Summary') +
     `<div class="nav-h">Products</div>` +
     (S.meta?.products || []).map(p => a('product/' + p.code, `<i class="dot" style="background:${prod(p.code).color}"></i>`, esc(p.name), `<em class="cnt">${cnt(p.code)}</em>`)).join('') +
+    `<button class="nav-a nav-new" data-act="newProd" title="New product">${IC.plus}<span>New product</span></button>` +
     `<div class="nav-h">Final stage</div>` + a('shipping', IC.ship, 'Sets') + a('batches', IC.layers, 'Batches') + a('workorders', IC.wo, 'Work orders') + a('analysis', IC.chart, 'Failure analysis') +
     `<div class="nav-h">Store</div>` + a('inventory', IC.store, 'Inventory', S.meta?.parts_low ? `<em class="cnt low" title="Parts low on stock">${S.meta.parts_low} low</em>` : '') +
     `<div class="nav-h">Production line</div>` + a('line', IC.chart, 'Line records') +
@@ -459,6 +464,7 @@ function moreMenu() {
       ${row('', IC.search, 'Trace', 'Production line records of a serial number', '#/trace')}
       ${row('', IC.xl, 'FT export', 'Functional test results as CSV files', '#/line/ft')}
       <div class="mm-h">Production records</div>
+      ${row('newProd', IC.plus, 'New product', 'Add another product to the records')}
       ${row('', IC.wo, 'Work orders', 'Which units belong to which work order number', '#/workorders')}
       ${row('', IC.chart, 'Failure analysis', 'Which process steps fail most', '#/analysis')}
       ${row('', IC.log, 'Activity log', 'Everything done, by whom and when', '#/log')}
@@ -1006,6 +1012,29 @@ function prodSwitch(code) {
     return `<a class="${p.code === code ? 'on' : ''}" href="#/product/${p.code}"><i style="background:${prod(p.code).color}"></i>${esc(p.name)}${n !== undefined ? `<em>${n}</em>` : ''}</a>`;
   }).join('')}</div>`;
 }
+// add a product, or rename / remove one that a worker added
+function prodForm(code) {
+  if (!requireWorker()) return;
+  const m = modal({ title: code ? 'Edit product' : 'New product', sub: '',
+    body: `<label class="f" for="npName">Product name</label><input class="inp" id="npName" maxlength="30" autocomplete="off" enterkeyhint="done" value="${code ? esc(prodName(code)) : ''}">
+      ${code ? '<button type="button" class="btn np-del" id="npDel">Remove product</button>' : '<p class="small muted np-i">It gets its own page, target and Excel sheet. You add its process steps yourself. It is not part of the shipping sets.</p>'}`,
+    foot: `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="npSave">${code ? 'Save' : 'Add product'}</button>` });
+  const inp = $('#npName', m), fresh = async () => { S.summary = null; await loadMeta(); renderNav(); };
+  $('#npSave', m).onclick = once(async () => {
+    const name = inp.value.trim(); if (!name) { toast('Please enter a name.', 'err'); return inp.focus(); }
+    const r = await api('/api/products' + (code ? '/' + code : ''), { method: code ? 'PATCH' : 'POST', body: { name } });
+    await fresh(); closeModal(); toast(code ? 'Saved' : `${r.name} added`);
+    if (code) showProduct(code); else location.hash = '#/product/' + r.code;
+  });
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#npSave', m).click(); } };
+  if (code) $('#npDel', m).onclick = async () => {
+    const name = prodName(code);
+    if (!await ask({ title: `Remove ${esc(name)}?`, message: 'The product and its process steps are removed. Its parts list stays in the inventory. A product that has units cannot be removed.', okText: 'Remove', danger: true })) return;
+    await api('/api/products/' + code, { method: 'DELETE', body: {} });
+    if (S.lastProduct === code) S.lastProduct = ''; await fresh(); closeModal(); toast(`${name} removed`); location.hash = '#/dashboard';
+  };
+  setTimeout(() => inp.focus(), 50);
+}
 async function showProduct(code) {
   const pc = prod(code);
   if (S.lastProduct !== code) S.listLimit = 500;
@@ -1022,7 +1051,7 @@ async function showProduct(code) {
     <div class="page-h one"><div class="prod-ic" style="background:${pc.color};width:48px;height:48px;border-radius:13px;display:grid;place-items:center">${pc.icon}</div>
       <div><h1>${esc(prodName(code))}${ps.item_no ? ` <span class="prod-no mono">${esc(ps.item_no)}</span>` : ''}</h1><p class="ph-hide">${ps.total} units${ps.target ? ` · target ${ps.target} (${Math.max(0, ps.target - (ps.counts.Completed || 0) - (ps.counts.Shipped || 0))} more needed)` : ''} · ${ps.steps.length} process steps · click a unit to update its progress</p></div>
       <div class="sp"></div>
-      <a class="btn hide-m" href="#/sequences/${code}">${IC.seq}Edit process</a>
+      <a class="btn hide-m" href="#/sequences/${code}">${IC.seq}Edit process</a>${coreProd(code) ? '' : `<button class="btn hide-m" data-act="editProd" data-p="${code}">${IC.edit}Edit product</button>`}
       ${isCurView() ? `<button class="btn pri lg" data-act="newUnits" data-p="${code}">${IC.plus}New ${esc(prodName(code))}</button>` : ''}<button class="btn ph-dots" data-act="prodMore" data-p="${code}" aria-label="More">${IC.more}</button></div>
     ${burnStep(ps) ? '<div class="card bi-card" id="biList"></div>' : ''}
     <div class="card">
@@ -3655,7 +3684,8 @@ const ACT = {
   phFilt: el => el.closest('.toolbar').classList.toggle('f-open'),
   biOpen: () => { S.biOpen = !S.biOpen; const b = $('#biList'); if (b.querySelector('.bi-chev')) b.classList.toggle('shut', !S.biOpen); },
   stepOpen: el => { if (isPhone()) el.closest('.step').classList.toggle('open'); },
-  prodMore: el => sheet([['proc', IC.seq, 'Edit process']], () => { location.hash = '#/sequences/' + el.dataset.p; }),
+  prodMore: el => sheet([['proc', IC.seq, 'Edit process'], ...(coreProd(el.dataset.p) ? [] : [['edit', IC.edit, 'Edit product']])], k => { if (k === 'edit') prodForm(el.dataset.p); else location.hash = '#/sequences/' + el.dataset.p; }),
+  newProd: () => prodForm(), editProd: el => prodForm(el.dataset.p),
   setMore: () => sheet([['setRemark', IC.edit, 'Remark'], ['renameSet', IC.edit, 'Rename this set'], ...(S.set.status === 'Packing' ? [['deleteSet', IC.x, 'Delete set', 'p2-rm']] : [])], k => $(`.page-h [data-act=${k}]`).click()),
   unitMore: () => sheet([['editUnit', IC.edit, 'Edit details'], ...($('.dr-actions .dr-scrap') ? [['scrap', IC.x, 'Scrap', 'p2-rm']] : [])], k => $(k === 'scrap' ? '.dr-actions .dr-scrap' : '.dr-actions [data-act=editUnit]').click()),
   seqMore: el => { const a = el.closest('.acts'), t = $('[data-act=toggleStep]', a); sheet([['stepForm', IC.edit, 'Edit'], ['toggleStep', t.dataset.on === '1' ? IC.check : IC.x, t.textContent]], k => $(`[data-act=${k}]`, a).click()); },

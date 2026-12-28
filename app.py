@@ -270,6 +270,10 @@ def init_db():
         seed.seed(c, now())
     # BUB = backup battery that sits inside the UPS: its own records only, not part of shipping sets
     c.execute("INSERT OR IGNORE INTO products(code, name, sort, in_set) VALUES('BUB', 'BUB', 4, 0)")
+    if not get_setting(c, "charger2_added"):  # once: 2-Bay Charger, before only in the inventory
+        c.execute("INSERT INTO settings(key, value) VALUES('charger2_added', '1')")
+        if not c.execute("SELECT 1 FROM products WHERE name='2-Bay Charger'").fetchone():
+            insert_product(c, "CHARGER2", "2-Bay Charger")
     if not c.execute("SELECT 1 FROM fail_events").fetchone():
         backfill_fail_events(c)
     migrate_batches(c)
@@ -2072,6 +2076,102 @@ def burnin_remove(uid):
 
 
 # ---------------------------------------------------------------- routes: process / test sequences
+# ---- products: the five first ones are fixed, workers can add, rename and remove others.
+# An added product has its own records only; it is not part of the shipping sets (that would reopen the finished sets).
+CORE_PRODUCTS = {"BATTERY", "UPS", "LCD", "CRADLE", "BUB"}
+EXCEL_SHEETS = {"summary", "batches", "sets", "test details", "attachments", "process sequences", "activity log",
+                "inventory", "parts lists", "stock moves"}  # every product has its own sheet in the Excel file
+
+
+def insert_product(c, code, name):
+    """Add a product. An inventory-only product of the same name becomes this one: its parts list moves over."""
+    g = c.execute("SELECT * FROM bom_groups WHERE name=? AND active=1", (name,)).fetchone()
+    sort = c.execute("SELECT COALESCE(MAX(sort),0)+1 FROM products").fetchone()[0]
+    c.execute("INSERT INTO products(code, name, sort, in_set, item_no) VALUES(?,?,?,0,?)", (code, name, sort, (g["item_no"] if g else "") or ""))
+    if g:
+        c.execute("UPDATE bom SET product=? WHERE product=?", (code, g["code"]))
+        c.execute("UPDATE bom_groups SET active=0 WHERE code=?", (g["code"],))
+
+
+def product_name(c, v, code=""):
+    name = " ".join(str(v or "").split())
+    if not name:
+        raise ApiError("Please enter a name.")
+    if len(name) > 30:
+        raise ApiError("The name is too long (30 letters at most).")
+    if re.search(r"[\[\]:*?/\\]", name) or name[0] == "'" or name[-1] == "'":
+        raise ApiError("Please leave out these signs: / \\ : * ? [ ] '")
+    if name.lower() in EXCEL_SHEETS:
+        raise ApiError(f"{name} cannot be used as a product name.")
+    if c.execute("SELECT 1 FROM products WHERE name=? COLLATE NOCASE AND code<>?", (name, code)).fetchone():
+        raise ApiError(f"There is already a product called {name}.")
+    return name
+
+
+def added_product(c, code):
+    p = c.execute("SELECT * FROM products WHERE code=?", (code,)).fetchone()
+    if not p:
+        raise ApiError("Unknown product.")
+    if code in CORE_PRODUCTS:
+        raise ApiError(f"{p['name']} is a fixed product and cannot be changed.")
+    return p
+
+
+@app.post("/api/products")
+def add_product():
+    d = body()
+    w = need_worker(d)
+    c = db()
+    name = product_name(c, d.get("name"))
+    n = int(get_setting(c, "product_seq", "0") or 0) + 1  # a number is never used twice, also after removing a product
+    c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('product_seq', ?)", (str(n),))
+    insert_product(c, f"P{n}", name)
+    log(c, w, "Product added", name, f"P{n}")
+    changed()
+    return jsonify({"ok": True, "code": f"P{n}", "name": name})
+
+
+@app.patch("/api/products/<code>")
+def rename_product(code):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    old = added_product(c, code)["name"]
+    name = product_name(c, d.get("name"), code)
+    if c.execute("SELECT 1 FROM bom_groups WHERE name=? AND active=1", (name,)).fetchone():
+        raise ApiError(f"There is already a product called {name}.")
+    if name != old:
+        c.execute("UPDATE products SET name=? WHERE code=?", (name, code))
+        log(c, w, "Product renamed", f"{old} -> {name}", code)
+        changed()
+    return jsonify({"ok": True, "name": name})
+
+
+@app.delete("/api/products/<code>")
+def remove_product(code):
+    d = body()
+    w = need_worker(d)
+    c = db()
+    p = added_product(c, code)
+    n = c.execute("SELECT COUNT(*) FROM units WHERE product=?", (code,)).fetchone()[0]
+    if n:
+        raise ApiError(f"{p['name']} has {n} unit{"s" if n > 1 else ""}, so it cannot be removed.")
+    if c.execute("SELECT 1 FROM bom WHERE product=?", (code,)).fetchone():  # its parts list stays in the inventory
+        g = f"G-{code}"
+        c.execute("INSERT OR REPLACE INTO bom_groups(code, name, item_no, active, created_by, created_at) VALUES(?,?,?,1,?,?)",
+                  (g, p["name"], p["item_no"] or "", w, now()))
+        c.execute("UPDATE bom SET product=? WHERE product=?", (g, code))
+    for b in c.execute("SELECT id, targets FROM batches WHERE targets LIKE ?", (f'%"{code}"%',)).fetchall():
+        t = json.loads(b["targets"])
+        t.pop(code, None)
+        c.execute("UPDATE batches SET targets=? WHERE id=?", (json.dumps(t) if t else "", b["id"]))
+    c.execute("DELETE FROM steps WHERE product=?", (code,))
+    c.execute("DELETE FROM products WHERE code=?", (code,))
+    log(c, w, "Product removed", p["name"], code)
+    changed()
+    return jsonify({"ok": True})
+
+
 @app.get("/api/steps")
 def list_steps():
     c = db()

@@ -2404,3 +2404,5 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .bt-more{display:flex;margin:0 -20px -18px;border-top:1px solid var(--line2);background:#fafbfd}.bt-more button{flex:1;min-height:46px;border:0;background:none;color:var(--ink2);font-weight:600;font-size:13.5px;cursor:pointer}.bt-more button+button{border-left:1px solid var(--line2)}.bt-more button:hover{background:var(--blue-s);color:var(--blue)}
 @media(max-width:700px){.bt-card{padding:16px;gap:12px}.bt-more{margin:0 -16px -16px}.bt-btns .btn{height:44px}}
 @media(max-width:400px){.bt-btns .btn svg{display:none}}
+.bt-grid{align-items:start}
+.nav-new{width:100%;border:0;background:none;font:inherit;font-weight:500;text-align:left;opacity:.8}.nav-new:hover{opacity:1}.nav-new svg{width:14px;height:14px;margin:0 -2px 0 -3px;flex:none}.np-i{margin:12px 0 0}.np-del{margin-top:16px;color:var(--red)}

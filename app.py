@@ -318,12 +318,18 @@ def migrate_batches(c):
 
 
 def current_batch(c):
-    """The batch new units and sets go into (Settings key current_batch; falls back to the newest open batch)."""
+    """The batch new units and sets go into. Every device has its own: the page sends the batch chosen there as X-Batch.
+    A device without a choice (or whose batch was closed) gets the last started one (Settings key current_batch)."""
+    v = request.headers.get("X-Batch", "") if has_request_context() else ""
+    if v.isdigit():
+        b = c.execute("SELECT * FROM batches WHERE id=? AND status='Open'", (int(v),)).fetchone()
+        if b:
+            return b
     r = c.execute("SELECT value FROM settings WHERE key='current_batch'").fetchone()
     b = c.execute("SELECT * FROM batches WHERE id=?", (int(r[0]),)).fetchone() if r and str(r[0]).isdigit() else None
-    if not b:
+    if not b or b["status"] == "Closed":
         b = (c.execute("SELECT * FROM batches WHERE status='Open' ORDER BY id DESC").fetchone()
-             or c.execute("SELECT * FROM batches ORDER BY id DESC").fetchone())
+             or b or c.execute("SELECT * FROM batches ORDER BY id DESC").fetchone())
         c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(b["id"]),))
     return b
 
@@ -5575,7 +5581,7 @@ def list_batches():
 
 @app.post("/api/batches")
 def create_batch():
-    """Start a new batch: it becomes the current one. Optionally close the old current batch, moving what
+    """Start a new batch: it becomes the current one of this device and of new devices. Optionally close the old current batch, moving what
     is unfinished in it into the new batch."""
     d = body()
     w = need_worker(d)
@@ -5633,20 +5639,6 @@ def reopen_batch(bid):
         raise ApiError(f"{b['name']} is not closed.")
     c.execute("UPDATE batches SET status='Open', closed_by=NULL, closed_at=NULL WHERE id=?", (bid,))
     log(c, w, "Batch reopened", b["name"] + (f" ({d['reason']})" if d.get("reason") else ""))
-    changed()
-    return jsonify({"ok": True})
-
-
-@app.post("/api/batches/<int:bid>/current")
-def make_current_batch(bid):
-    d = body()
-    w = need_worker(d)
-    c = db()
-    b = get_batch(c, bid)
-    if b["status"] == "Closed":
-        raise ApiError(f"{b['name']} is closed. Reopen it first.")
-    c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('current_batch', ?)", (str(bid),))
-    log(c, w, "Current batch changed", b["name"])
     changed()
     return jsonify({"ok": True})
 

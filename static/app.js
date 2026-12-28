@@ -213,9 +213,24 @@ function fetchT(path, o, ms) { // a request that gives up after ms (a weak signa
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
   return fetch(path, { ...o, signal: ctl.signal }).finally(() => clearTimeout(t));
 }
+// the batch this device works in: chosen here, kept here, other devices are not affected
+const myBatch = () => +localStorage.getItem('seakuda.batch') || null;
+const batchHead = () => myBatch() ? { 'X-Batch': String(myBatch()) } : {};
+function keepBatch() { // after new batch data: keep this device's batch while it is open; if it was closed, take the one the server gives
+  const m = S.meta, had = myBatch(), old = (m.batches || []).find(b => b.id === had);
+  if (old && old.status === 'Open') { m.current_batch = had; m.batches.forEach(b => { b.current = b.id === had; }); return false; }
+  if (!m.current_batch) return false;
+  localStorage.setItem('seakuda.batch', m.current_batch);
+  if (old) toast(`${old.name} was closed. You are now in ${(m.batches.find(b => b.id === m.current_batch) || {}).name}.`);
+  return !!old;
+}
+async function useBatch(id) { // work in this batch from now on, on this device only
+  localStorage.setItem('seakuda.batch', id); S.batch = null; S.summary = null; await loadMeta(); toast(`You are now in ${viewBatch().name}`);
+}
+window.addEventListener('storage', async e => { if (e.key === 'seakuda.batch' && e.newValue && +e.newValue !== curBatchId()) { S.batch = null; S.summary = null; await loadMeta(); if (!$('#modalWrap').classList.contains('open')) route(); } }); // changed in another tab
 async function api(path, opts = {}) {
   const method = opts.method || 'GET';
-  const o = { method, headers: { 'Content-Type': 'application/json' } };
+  const o = { method, headers: { 'Content-Type': 'application/json', ...batchHead() } };
   if (opts.body) o.body = JSON.stringify({ worker: S.worker, ...opts.body });
   const qable = method === 'POST' && QABLE.some(r => r.test(path.split('?')[0]));
   const rid = qable ? newRid() : '';
@@ -239,7 +254,7 @@ async function api(path, opts = {}) {
   return data;
 }
 async function queueChange(path, o, rid, body) {
-  const it = { rid, seq: Date.now(), path, method: o.method, body: o.body, at: localNow(), worker: S.worker, what: offlineWhat(path, body) };
+  const it = { rid, seq: Date.now(), path, method: o.method, body: o.body, batch: o.headers['X-Batch'], at: localNow(), worker: S.worker, what: offlineWhat(path, body) };
   await qPut(it);
   setOffline(true); countQueue();
   toast('No connection - saved on this phone. It is sent by itself when the connection is back.', 'ok');
@@ -316,7 +331,7 @@ async function flushQueue() {
   try {
     for (const it of all) {
       let r;
-      try { r = await fetchT(it.path, { method: it.method, headers: { 'Content-Type': 'application/json', 'X-Req-Id': it.rid, 'X-Offline-At': it.at }, body: it.body }, 20000); }
+      try { r = await fetchT(it.path, { method: it.method, headers: { 'Content-Type': 'application/json', 'X-Req-Id': it.rid, 'X-Offline-At': it.at, ...(it.batch ? { 'X-Batch': it.batch } : {}) }, body: it.body }, 20000); }
       catch (e) { OFF.offline = true; break; }
       OFF.offline = false;
       if (r.status === 401) break;
@@ -504,7 +519,7 @@ function pickWorker() {
   });
 }
 async function loadMeta() {
-  S.meta = await api('/api/meta');
+  S.meta = await api('/api/meta'); keepBatch();
   renderExcel(S.meta.excel);
   if (S.worker && !S.meta.workers.some(w => w.name === S.worker && w.active)) { S.worker = ''; localStorage.removeItem('seakuda.worker'); }
   renderWorker();
@@ -2189,14 +2204,18 @@ function batchBar() {
   const b = viewBatch(); if (!b.id) return '';
   const info = [b.customer ? esc(b.customer) : '', b.due ? 'delivery ' + fmtD(b.due) : ''].filter(Boolean).join(' · ');
   const cur = isCurView();
-  return `<div class="bt-bar ${cur ? '' : 'old'} ${cur && !info ? 'bare' : ''}"><button class="bt-pick" data-act="pickBatch" title="View another batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
+  return `<div class="bt-bar ${cur ? '' : 'old'} ${cur && !info ? 'bare' : ''}"><button class="bt-pick" data-act="pickBatch" title="Choose your batch">${IC.layers}<span><small>${cur ? 'Current batch' : b.status === 'Closed' ? 'Viewing closed batch · read-only' : 'Viewing older batch'}</small><b>${esc(b.name)}</b></span>${IC.down}</button>
     <span class="bt-info">${info}</span>${cur ? '' : `<button class="btn sm pri" data-act="viewBatch" data-id="">Back to current</button>`}</div>`;
+}
+function goBatch() { // show the chosen batch: on the page that is open if it lists a batch, else on the Summary
+  const pg = (location.hash.slice(2) || 'dashboard').split('/')[0];
+  if (['dashboard', 'product', 'shipping', 'analysis'].includes(pg) && !location.hash.match(/^#\/shipping\/\d/)) route(); else location.hash = '#/dashboard';
 }
 function pickBatch() {
   const bs = S.meta?.batches || [];
   modal({
-    title: 'Which batch do you want to see?', sub: 'New units and sets always go into the current batch. Searching a serial number looks in every batch.',
-    body: `<div class="bt-list">${bs.map(b => `<button class="bt-row ${b.id === viewBatchId() ? 'on' : ''}" data-act="viewBatch" data-id="${b.current ? '' : b.id}">
+    title: 'Choose your batch', sub: 'This changes only your device. New units and sets go into the batch you choose. A closed batch can only be viewed.',
+    body: `<div class="bt-list">${bs.map(b => `<button class="bt-row ${b.id === viewBatchId() ? 'on' : ''}" data-act="${b.status === 'Open' && !b.current ? 'useBatch' : 'viewBatch'}" data-id="${b.current ? '' : b.id}">
         <span class="grow"><b>${esc(b.name)}</b><small>${b.sets.created} sets · ${b.sets.finished} finished · ${b.units} units${b.customer ? ' · ' + esc(b.customer) : ''}</small></span>${batchPill(b)}</button>`).join('')}</div>`,
     foot: `<a class="btn" href="#/batches" onclick="closeModal()">${IC.layers}Manage batches</a><button class="btn" onclick="closeModal()">Close</button>`,
   });
@@ -2234,7 +2253,7 @@ function batchForm(b, focus) { // b = null: start a new batch
   const tg = (() => { try { return JSON.parse(v.targets || '{}'); } catch (e) { return {}; } })();
   const askClose = !b && cur && cur.status === 'Open';
   const m = modal({
-    title: b ? `Edit ${esc(b.name)}` : 'Start new batch', sub: b ? '' : 'From now on, new units and new sets go into this batch.',
+    title: b ? `Edit ${esc(b.name)}` : 'Start new batch', sub: b ? '' : 'On your device, new units and new sets go into this batch from now on. Other devices keep their own batch.',
     body: `<div class="fgrid">
       <div class="full"><label class="f" for="btName">Purchase number</label><input class="inp" id="btName" value="${old ? '' : esc(v.name)}" maxlength="60" placeholder="e.g. PO-12345" autocomplete="off">${old ? `<div class="small muted bt-old">Until it is filled in, this batch is called ${esc(b.name)}.</div>` : ''}</div>
       <div><label class="f">Planned sets <span class="faint">(optional)</span></label><input class="inp" id="btTgt" type="number" inputmode="numeric" min="0" step="1" value="${v.target_sets ?? ''}" placeholder="e.g. 8"></div>
@@ -2261,8 +2280,8 @@ function batchForm(b, focus) { // b = null: start a new batch
     if (!requireWorker()) return;
     if (b) { await api('/api/batches/' + b.id, { method: 'PATCH', body: d }); toast('Batch saved'); }
     else {
-      await api('/api/batches', { method: 'POST', body: { ...d, close_current: !!(c && c.checked), move_leftovers: !!($('#btMove', m) || {}).checked } });
-      toast(`${d.name.trim()} started. New units and sets go into it.`); S.batch = null;
+      const r = await api('/api/batches', { method: 'POST', body: { ...d, close_current: !!(c && c.checked), move_leftovers: !!($('#btMove', m) || {}).checked } });
+      toast(`${d.name.trim()} started. New units and sets go into it.`); S.batch = null; localStorage.setItem('seakuda.batch', r.id);
     }
     closeModal(); S.summary = null; await loadMeta(); route();
   });
@@ -3943,10 +3962,9 @@ const ACT = {
   queueIds: el => openQueue(el.dataset.title, el.dataset.ids.split(',').map(id => ({ id: +id }))),
   setTarget: async (el, e) => { e && e.stopPropagation(); if (!requireWorker()) return; S.meta.batches = await api('/api/batches'); const b = S.meta.batches.find(x => x.id === viewBatchId()); if (b) batchForm(b); },
   stepUnits: (el, e) => { e && e.stopPropagation(); stepUnits(+el.dataset.id, el.dataset.t || 'now'); },
+  useBatch: async el => { closeModal(); await useBatch(+el.dataset.id); goBatch(); },
   viewBatch: el => {
-    S.batch = +el.dataset.id || null; S.summary = null; closeModal();
-    const pg = (location.hash.slice(2) || 'dashboard').split('/')[0];
-    if (['dashboard', 'product', 'shipping', 'analysis'].includes(pg) && !location.hash.match(/^#\/shipping\/\d/)) route(); else location.hash = '#/dashboard';
+    S.batch = +el.dataset.id || null; S.summary = null; closeModal(); goBatch();
     if (S.batch) toast(`Showing ${(viewBatch().name || 'batch')}. New work still goes into the current batch.`);
   },
   viewBatchSets: (el, e) => { e && e.preventDefault(); S.batch = +el.dataset.id === curBatchId() ? null : +el.dataset.id; S.summary = null; location.hash = '#/shipping'; },
@@ -3969,9 +3987,8 @@ const ACT = {
   },
   currentBatch: async el => {
     const b = S.meta.batches.find(x => x.id === +el.dataset.id);
-    if (!requireWorker()) return;
-    if (!await ask({ title: `Make ${esc(b.name)} the current batch?`, message: 'New units and new sets will go into it.', okText: 'Make current' })) return;
-    await api(`/api/batches/${b.id}/current`, { method: 'POST', body: {} }); S.batch = null; S.summary = null; toast(`${b.name} is now the current batch`); await loadMeta(); showBatches();
+    if (!await ask({ title: `Make ${esc(b.name)} your current batch?`, message: 'On your device, new units and new sets will go into it. Other devices keep their own batch.', okText: 'Make current' })) return;
+    await useBatch(b.id); showBatches();
   },
   moveUnitBatch: async () => {
     if (!requireWorker()) return;
@@ -4137,6 +4154,7 @@ document.addEventListener('keydown', e => {
   setInterval(async () => {
     try {
       const m = await api('/api/meta'); renderExcel(m.excel); S.meta.workers = m.workers; S.meta.batches = m.batches; S.meta.current_batch = m.current_batch;
+      if (keepBatch()) { S.batch = null; S.summary = null; if (!S.unitId && !$('#modalWrap').classList.contains('open')) route(); }
       if (m.parts_low !== S.meta.parts_low) { S.meta.parts_low = m.parts_low; renderNav(); }
       if (S.worker && !m.workers.some(w => w.name === S.worker && w.active)) { S.worker = ''; localStorage.removeItem('seakuda.worker'); renderWorker(); pickWorker(); }
       if ((location.hash || '#/dashboard').startsWith('#/dashboard') && !S.unitId && !$('#modalWrap').classList.contains('open')) showDashboard();

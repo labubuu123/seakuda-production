@@ -306,6 +306,11 @@ def migrate_batches(c):
     cur = current_batch(c)
     c.execute("UPDATE units SET batch_id=? WHERE batch_id IS NULL", (cur["id"],))
     c.execute("UPDATE ship_sets SET batch_id=? WHERE batch_id IS NULL", (cur["id"],))
+    # the batch a unit was made in: it stays when the unit is moved, so both batches still know about it
+    if "home_batch" not in [r[1] for r in c.execute("PRAGMA table_info(units)")]:
+        c.execute("ALTER TABLE units ADD COLUMN home_batch INTEGER")
+    c.execute("UPDATE units SET home_batch=batch_id WHERE home_batch IS NULL")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_units_home ON units(home_batch)")
 
 
 def current_batch(c):
@@ -995,7 +1000,7 @@ class _LineDb:
 
     def all(self, sql, args=()):
         cur = self.c.cursor()
-        cur.execute(sql.replace("%s", self.ph), args or None)
+        cur.execute(sql.replace("%s", self.ph), args or (() if self.ph == "?" else None))
         return cur.fetchall()
 
     def one(self, sql, args=()):
@@ -1276,13 +1281,73 @@ def line_overview():
 
 @app.get("/api/line/workorders")
 def line_work_orders():
+    return jsonify(_read_work_orders())
+
+
+def _read_work_orders():
+    """The work orders from the production line now. The list is also kept in a file, so that a batch can be given
+    its work order while the line cannot be reached (the connection to it comes and goes)."""
     def make():
         L = _LineDb()
         try:
-            return _line_work_orders(L)
+            got = _line_work_orders(L)
         finally:
             L.close()
-    return jsonify(_line_cached("work_orders", 30, make))
+        try:
+            tmp = LINE_WO_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"at": now(), "list": got}, f)
+            os.replace(tmp, LINE_WO_FILE)
+        except OSError as e:
+            app.logger.warning("work order list not kept: %s", e)
+        return got
+    return _line_cached("work_orders", 30, make)
+
+
+LINE_WO_FILE = os.path.join(DATA, "line_work_orders.json")
+
+
+def _line_answers():
+    """A quick knock on the production line database, so nobody waits long (and no log line) while it is away."""
+    cfg = CONFIG.get("production_db") or {}
+    if not cfg or cfg.get("sqlite"):
+        return bool(cfg)
+    try:
+        socket.create_connection((cfg.get("host", "192.168.100.2"), int(cfg.get("port", 5432))), timeout=3).close()
+        return True
+    except OSError:
+        return False
+
+
+def keep_work_orders():
+    """Every 10 minutes: remember the line's work orders if it can be reached."""
+    while True:
+        try:
+            if _line_answers():
+                _read_work_orders()
+        except Exception as e:
+            app.logger.warning("work order list: %s", e)
+        time.sleep(600)
+
+
+@app.get("/api/batches/workorders")
+def batch_work_orders():
+    """What a batch can be linked to: the last known list at once, or (fresh=1) read from the line now."""
+    live = False
+    if request.args.get("fresh") and _line_answers():
+        try:
+            _read_work_orders()
+            live = True
+        except Exception as e:
+            app.logger.warning("work order list: %s", e)
+    try:
+        with open(LINE_WO_FILE, encoding="utf-8") as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        kept = {"at": "", "list": []}
+    done = ("COMPLETED", "CANCELLED")
+    got = [{"id": w["id"], "name": w["name"] or w["model"], "status": w["status"]} for w in kept["list"] if "test" not in w["id"].lower()]
+    return jsonify({"live": live, "at": kept["at"], "list": sorted(got, key=lambda w: w["status"].upper() in done)})
 
 
 # Every serial a work order covers, with the latest run at each station (the same query as the station
@@ -1625,6 +1690,7 @@ def summary():
                                          (code, t + "%", *ua)).fetchone()[0],
             "first_pass_yield": round(100 * fp / completed_ever, 1) if completed_ever else None,
             "item_no": p["item_no"] if "item_no" in p.keys() else "",
+            "moved_out": moved_units(c, bid, code), "moved_in": moved_units(c, bid, code, False),
             "steps": steps,
         })
     recent = log_parts(c, rows(c.execute("SELECT * FROM log ORDER BY id DESC LIMIT 25")))
@@ -1697,7 +1763,9 @@ def list_units():
     if request.args.get("failed_at"):  # units with a FAIL result on this step
         where.append("id IN (SELECT unit_id FROM records WHERE step_id=? AND result='FAIL')"); args.append(request.args["failed_at"])
     bid = None if request.args.get("q") else view_batch_id(c)  # a search looks in every batch
-    if bid:
+    if request.args.get("moved") and bid:  # made in this batch, now in another one
+        where.append("home_batch=? AND batch_id<>?"); args += [bid, bid]
+    elif bid:
         where.append("batch_id=?"); args.append(bid)
     order = UNIT_SORTS.get(request.args.get("sort"), UNIT_SORTS["updated"])
     try:
@@ -1710,6 +1778,7 @@ def list_units():
                     (SELECT r.value FROM records r JOIN steps s ON s.id=r.step_id WHERE r.unit_id=units.id
                      AND r.result='FAIL' AND s.name=units.fail_step ORDER BY r.done_at DESC LIMIT 1) AS fail_value"""
     fail_cols += ", (SELECT name FROM batches b WHERE b.id=units.batch_id) AS batch_name"
+    fail_cols += ", CASE WHEN home_batch<>batch_id THEN (SELECT name FROM batches b WHERE b.id=units.home_batch) END AS home_name"
     cols = ("id, product, serial, status, done_count, total_count, next_step, fail_step, batch_id, created_by, "
             "created_at, updated_by, updated_at") if request.args.get("view") == "list" else "*"  # list: only what it shows
     sql = f"SELECT {cols}{fail_cols} FROM units WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {limit}"
@@ -1747,9 +1816,9 @@ def create_units():
     created, bid = [], current_batch(c)["id"]
     for s in serials:
         cur = c.execute(
-            """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by, batch_id)
-               VALUES (?,?,?,?,?,?,?,?)""",
-            (product, s, remark, w, now(), now(), w, bid))
+            """INSERT INTO units(product, serial, remark, created_by, created_at, updated_at, updated_by, batch_id, home_batch)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (product, s, remark, w, now(), now(), w, bid, bid))
         refresh_unit(c, cur.lastrowid)
         log(c, w, "Unit created", remark, product, s)
         created.append(cur.lastrowid)
@@ -1804,6 +1873,7 @@ def unit_payload(c, u):
             "SELECT id, set_no, serial, status, dis_soc, dis_by, dis_at, dis_scanned FROM ship_sets WHERE id=?",
             (u["set_id"],)).fetchone()) else None,
         "batch": batch_brief(c, u["batch_id"]),
+        "home": batch_brief(c, u["home_batch"]) if u["home_batch"] != u["batch_id"] else None,  # made in another batch
         "burnin": dict(r) if (r := c.execute("SELECT added_by, added_at FROM burnin WHERE unit_id=?", (u["id"],)).fetchone()) else None,
         "steps": checklist(c, u),
         "photos": photo_count(c, u),
@@ -3309,7 +3379,11 @@ def set_add_unit(sid):
         ub = c.execute("SELECT name, status FROM batches WHERE id=?", (u["batch_id"],)).fetchone()
         if ub and ub["status"] == "Closed":
             raise ApiError(f"{pname} {u['serial']} belongs to {ub['name']}, which is closed. Open the unit and press "
-                           "'Move to current batch' first.")
+                           "'Move to' first.")
+        if not d.get("move_ok"):  # ask before a unit changes batch
+            raise ApiError(f"{pname} {u['serial']} is in {ub['name'] if ub else 'another batch'}, not {ss['batch']['name']}.",
+                           other_batch={"from": ub["name"] if ub else "?", "to": ss["batch"]["name"]},
+                           unit={"product": pname, "serial": u["serial"]})
         c.execute("UPDATE units SET batch_id=? WHERE id=?", (ss["batch_id"], u["id"]))
         log(c, w, "Moved to batch", f"{ub['name'] if ub else '?'} → {ss['batch']['name']} (packed into {ss['set_no']})",
             u["product"], u["serial"])
@@ -5331,6 +5405,13 @@ def batch_brief(c, bid):
     return dict(b, current=b["id"] == current_batch(c)["id"]) if b else None
 
 
+def moved_units(c, bid, code, out=True):
+    """How many units of a product made in this batch are now in another one (or, out=False, came from another one)."""
+    here, there = ("home_batch", "batch_id") if out else ("batch_id", "home_batch")
+    return rows(c.execute(f"""SELECT b.id, b.name, COUNT(*) n FROM units u JOIN batches b ON b.id=u.{there}
+                              WHERE u.{here}=? AND u.{there}<>? AND u.product=? GROUP BY b.id ORDER BY b.id""", (bid, bid, code)))
+
+
 def batch_list(c):
     cur = current_batch(c)["id"]
     out = []
@@ -5496,7 +5577,8 @@ def batch_report(bid):
                        (p["code"], bid)).fetchone()[0]
         fails = c.execute("""SELECT COUNT(*) FROM fail_events f JOIN units u ON u.id=f.unit_id
                              WHERE u.product=? AND u.batch_id=?""", (p["code"], bid)).fetchone()[0]
-        prods.append({"code": p["code"], "name": p["name"], "total": sum(st.values()), "counts": st, "fails": fails,
+        prods.append({"code": p["code"], "name": p["name"], "moved_out": moved_units(c, bid, p["code"]),
+                      "moved_in": moved_units(c, bid, p["code"], False), "total": sum(st.values()), "counts": st, "fails": fails,
                       "target": (json.loads(b["targets"]) if b["targets"] else {}).get(p["code"]),
                       "first_pass_yield": round(100 * fp / done, 1) if done else None})
     top = rows(c.execute("""SELECT s.id, s.name step, s.product, COUNT(*) n, COUNT(DISTINCT f.unit_id) units
@@ -5516,18 +5598,21 @@ def batch_report(bid):
 
 @app.post("/api/units/<int:uid>/batch")
 def move_unit_batch(uid):
-    """A unit left in an older batch (e.g. not used when that batch closed) is moved into the current batch."""
+    """A unit is moved to another open batch (batch_id), or, without one, into the current batch. Its records, photos
+    and history stay with it, and the batch it was made in still lists it. Packed units are taken out of the set first."""
     d = body()
     w = need_worker(d)
     c = db()
     u = get_unit(c, uid)
-    to = current_batch(c)
+    to = get_batch(c, int(d["batch_id"])) if str(d.get("batch_id") or "").isdigit() else current_batch(c)
+    if to["status"] == "Closed":
+        raise ApiError(f"{to['name']} is closed. Reopen it first.")
     if u["batch_id"] == to["id"]:
         raise ApiError(f"{u['serial']} is already in {to['name']}.")
     if u["state"] in ("shipped", "scrapped"):
         raise ApiError(f"{u['serial']} is {u['state']} and stays in its batch.")
     if u["set_id"]:
-        raise ApiError(f"{u['serial']} is packed in a set. Move or unpack the set instead.")
+        raise ApiError(f"{u['serial']} is packed in a set. Take it out of the set first.")
     old = c.execute("SELECT name FROM batches WHERE id=?", (u["batch_id"],)).fetchone()
     c.execute("UPDATE units SET batch_id=?, updated_at=?, updated_by=? WHERE id=?", (to["id"], now(), w, uid))
     log(c, w, "Moved to batch", f"{old['name'] if old else '?'} → {to['name']}", u["product"], u["serial"])
@@ -5861,6 +5946,7 @@ if __name__ == "__main__":
     threading.Thread(target=warm_cycle_cache, daemon=True).start()
     threading.Thread(target=warm_part_features, daemon=True).start()
     threading.Thread(target=place_worker, daemon=True).start()
+    threading.Thread(target=keep_work_orders, daemon=True).start()
     port = int(CONFIG["port"])
     share = bool(CONFIG.get("share_on_lan", False))  # local only until you set this to true in config.json
     url = f"http://127.0.0.1:{port}"

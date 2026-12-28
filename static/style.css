@@ -2355,3 +2355,14 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .bt-wo-row{display:flex;align-items:center;gap:8px;width:100%;margin-top:12px;padding:10px 12px;min-height:42px;border:1px solid var(--line);border-radius:12px;background:#f8fafc;color:var(--ink2);font-size:14px;text-align:left;cursor:pointer}
 .bt-wo-row .bt-wo{flex:1;min-width:0}.bt-wo-row svg{width:16px;height:16px;flex:none}.bt-wo-row.none{border-style:dashed;color:var(--blue);font-weight:600;background:none}
 @media (max-width:700px){.page-h.one{flex-wrap:wrap}.page-h.one h1{overflow-wrap:break-word}.page-h.one>div:first-child:not(.prod-ic),.page-h.one>.prod-ic+div{min-width:min-content}}
+.wo-t{margin:8px 0 6px}.wo-n{margin-top:6px}.wo-0{padding:12px}
+.wo-l{border:1px solid var(--line);border-radius:12px;max-height:212px;overflow-y:auto;background:#fff}
+.wo-i{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 12px;border:0;border-top:1px solid var(--line2);background:none;text-align:left;cursor:pointer;color:var(--ink)}
+.wo-i:first-child{border-top:0}.wo-i>i{flex:none;width:20px;height:20px;border:1.5px solid #cbd5e1;border-radius:6px;display:grid;place-items:center;color:#fff}
+.wo-i>i svg{width:14px;height:14px}.wo-i.on{background:var(--blue-s)}.wo-i.on>i{background:var(--blue);border-color:var(--blue)}
+.wo-i .grow{min-width:0;display:flex;flex-direction:column}.wo-i small{font-size:12.5px;color:var(--ink3)}.wo-i em{font-style:normal;font-weight:600;color:#b45309}
+.bt-from{display:block;font-size:12.5px;margin-top:2px}.dr-set.dr-bt .btn,.dr-set .btn{flex:none}
+.tgt-mv,.bt-mv{color:#92400e;font-size:13px;font-weight:500;margin-top:6px}
+.mv-out{margin-top:16px;overflow:hidden}.mv-out .card-h{flex-wrap:wrap;gap:2px 10px}
+.mv-u{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:10px 16px;border:0;border-top:1px solid var(--line2);background:none;text-align:left;cursor:pointer;color:var(--ink)}
+.mv-u:hover{background:#f8fafc}.mv-u .grow{min-width:0;display:flex;flex-direction:column}.mv-u b{overflow-wrap:anywhere;font-size:14px}.mv-u small{color:#92400e;font-size:12.5px}

@@ -108,7 +108,7 @@ def build(conn, path, ts, batch_id=None):
         steps = conn.execute(
             """SELECT * FROM steps WHERE product=? AND (active=1 OR id IN (SELECT step_id FROM records))
                ORDER BY sort, id""", (p["code"],)).fetchall()
-        base = ["Serial No.", "Batch", "Status", "Progress", "Next Step / Failed At", "Created By", "Created At",
+        base = ["Serial No.", "Batch", "Made In Batch", "Status", "Progress", "Next Step / Failed At", "Created By", "Created At",
                 "Completed At", "Ship Ref", "Shipped At", "Remark"]
         heads = base + [f"{n}. {s['name']}" + (f" ({s['unit']})" if s["unit"] else "")
                         + ("" if s["active"] else " [disabled]") for n, s in enumerate(steps, 1)]
@@ -116,21 +116,21 @@ def build(conn, path, ts, batch_id=None):
         units = conn.execute(f"SELECT * FROM units u WHERE product=?{ub} ORDER BY created_at, serial", (p["code"], *ba)).fetchall()
         for r, u in enumerate(units, 2):
             recs = {x["step_id"]: x for x in conn.execute("SELECT * FROM records WHERE unit_id=?", (u["id"],))}
-            vals = [u["serial"], bnames.get(u["batch_id"], "") if has_batches else "", u["status"], f"{u['done_count']}/{u['total_count']}",
+            vals = [u["serial"], bnames.get(u["batch_id"], "") if has_batches else "", bnames.get(u["home_batch"], "") if has_batches and "home_batch" in u.keys() else "", u["status"], f"{u['done_count']}/{u['total_count']}",
                     ("FAILED at: " + u["fail_step"]) if u["fail_step"] else u["next_step"], u["created_by"], u["created_at"], u["completed_at"], u["ship_ref"],
                     u["shipped_at"], u["remark"]]
             for c, v in enumerate(vals, 1):
                 sh.cell(row=r, column=c, value=_clean(v))
-            sh.cell(row=r, column=3).fill = STATUS_FILL.get(u["status"], PatternFill())
+            sh.cell(row=r, column=4).fill = STATUS_FILL.get(u["status"], PatternFill())
             if u["fail_step"]:
-                sh.cell(row=r, column=5).fill = FAIL
+                sh.cell(row=r, column=6).fill = FAIL
             for k, s in enumerate(steps):
                 rec = recs.get(s["id"])
                 cell = sh.cell(row=r, column=len(base) + 1 + k, value=_clean(_val(s, rec)))
                 cell.alignment = Alignment(horizontal="center")
                 if rec:
                     cell.fill = FAIL if rec["result"] == "FAIL" else PASS if rec["result"] == "PASS" else NA if rec["result"] == "N/A" else DONE
-        _widths(sh, [18, 12, 13, 9, 24, 13, 19, 19, 14, 19, 24] + [14] * len(steps))
+        _widths(sh, [18, 12, 14, 13, 9, 24, 13, 19, 19, 14, 19, 24] + [14] * len(steps))
         sh.freeze_panes = "B2"
         if units:
             sh.auto_filter.ref = f"A1:{get_column_letter(len(heads))}{len(units) + 1}"

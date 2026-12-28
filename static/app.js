@@ -1015,10 +1015,10 @@ const logHtml = l => {
   }
   return out + esc(s);
 };
-const logBatch = l => l.batch ? ` <span class="lg-b">${IC.layers}<span>${esc(l.batch)}</span></span>` : ''; // the batch an activity belongs to
+const logBatch = l => l.batch ? `<span class="lg-b">${IC.layers}${esc(l.batch)}</span>` : ''; // the batch an activity belongs to
 function feedItem(l) {
   return `<div class="feed-i">${avatar(l.worker)}<div class="grow"><div><b>${esc(l.worker)}</b> · ${esc(l.action)}${l.serial ? ` · <a data-act="openSerial" data-serial="${esc(l.serial)}">${esc(l.serial)}</a>` : ''}</div>
-    <div class="muted small feed-d">${logHtml(l)}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}${logBatch(l)}</div></div></div>`;
+    <div class="muted small feed-d">${logHtml(l)}</div><div class="t">${fmtT(l.ts)}${l.product ? ' · ' + esc(prodName(l.product)) : ''}${l.batch ? ' · ' + logBatch(l) : ''}</div></div></div>`;
 }
 
 // ------------------------------------------------------------------ product list

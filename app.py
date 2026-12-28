@@ -619,23 +619,113 @@ def default_backup_dir():
 
 BACKUP_DIR = CONFIG.get("backup_dir") or default_backup_dir()
 # more backup folders (config.json "backup_also"), e.g. in the company OneDrive
-BACKUP_ALSO = [f for f in CONFIG.get("backup_also") or [] if f]
+BACKUP_ALSO = [os.path.expandvars(f) for f in CONFIG.get("backup_also") or [] if f]
 BACKUP_KEEP_DAYS = int(CONFIG.get("backup_keep_days", 30))
 
 
+RESTORE_BAT = r"""@echo off
+rem Puts the whole Seakuda website back from this backup, e.g. on a new laptop. It never writes over a website that is already there.
+rem RESTORE.bat ["folder to put it in"] [nosetup]
+setlocal
+title Restore Seakuda Production
+cd /d "%~dp0"
+set "DEST=%~1"
+if "%DEST%"=="" set "DEST=%USERPROFILE%\Desktop\Seakuda Production\seakuda"
+if exist "%DEST%\app.py" goto there
+if exist "%DEST%\data\seakuda.db" goto there
+set "ZIP="
+for /f "delims=" %%f in ('dir /b /on "daily\Seakuda_backup_*.zip"') do set "ZIP=%%f"
+if "%ZIP%"=="" echo No backup file was found in the "daily" folder. & goto bad
+echo Restoring %ZIP% to "%DEST%" ...
+mkdir "%DEST%" 2>nul
+"%SystemRoot%\System32\tar.exe" -xf "daily\%ZIP%" -C "%DEST%" || goto bad
+if not exist "%DEST%\data\seakuda.db" goto bad
+echo Copying photos, files and 3D models ...
+robocopy "attachments" "%DEST%\data\attachments" /e /r:3 /w:5 /nfl /ndl /njh /njs /np >nul
+if errorlevel 8 goto bad
+robocopy "models" "%DEST%\data\models" /e /r:3 /w:5 /nfl /ndl /njh /njs /np >nul
+if errorlevel 8 goto bad
+echo All records and files are back.
+if /i "%~2"=="nosetup" exit /b 0
+cd /d "%DEST%"
+python --version >nul 2>&1 || (echo Python is missing. Install it from python.org, tick "Add python.exe to PATH", then open "Start Seakuda.bat". & pause & exit /b 1)
+echo Installing the components (this takes a while) ...
+python -m pip install --user -r requirements-exact.txt || python -m pip install --user -r requirements.txt || (pause & exit /b 1)
+python -m pip install --no-deps --target data\gpu onnxruntime-directml==1.24.4 || echo The graphics card part was not installed. The website works without it, only slower with photos.
+start "" "Seakuda Keep Running.bat"
+echo Done. Open http://localhost:8080 - then follow "HOW TO RESTORE.txt" for the internet address.
+pause
+exit /b 0
+:there
+echo There is already a Seakuda website in "%DEST%". Nothing was changed.
+if /i not "%~2"=="nosetup" pause
+exit /b 1
+:bad
+echo The restore did NOT finish.
+if /i not "%~2"=="nosetup" pause
+exit /b 1
+"""
+
+RESTORE_TXT = """HOW TO PUT THE WEBSITE BACK (e.g. on a new laptop)
+
+1. Sign in to OneDrive and wait until this folder is there. Right-click it > "Always keep on this device".
+2. Install Python {py} from python.org. Tick "Add python.exe to PATH".
+3. Open RESTORE.bat in this folder. It puts back the newest backup: the website, all records, photos, files, 3D models and settings.
+4. Check it: http://localhost:8080 (same company password as before).
+5. The internet address:
+   - install Tailscale and sign in with the same account as before
+   - in the Tailscale admin page remove the old laptop, then rename the new one to the old name, so the address stays the same
+   - run once: tailscale funnel --bg 8080
+6. Start by itself: Task Scheduler > new task "Seakuda Production", at log on, start "Seakuda Keep Running.bat".
+
+An older day: put only that zip from "daily" in place (move the newer ones away), then open RESTORE.bat.
+The settings file (config.json, with the login of the production line database) is only in the company backup folder.
+The program's change history is on GitHub.
+"""
+
+
+def exact_requirements():
+    """requirements.txt with the versions installed here, so a new PC gets the same ones."""
+    from importlib import metadata
+    out = []
+    with open(os.path.join(BASE, "requirements.txt"), encoding="utf-8") as f:
+        for ln in f:
+            m = re.match(r"([A-Za-z0-9_.-]+)(\[[^\]]*\])?", ln)
+            if m:
+                try:
+                    out.append(f"{m[1]}{m[2] or ''}=={metadata.version(m[1]).split('+')[0]}")
+                except metadata.PackageNotFoundError:
+                    out.append(ln.split("#")[0].strip())
+    return "\n".join(out) + "\n"
+
+
 class OffsiteBackup(threading.Thread):
-    """Once a day, in every backup folder: a zip of the database + Excel file in <backup folder>/daily (the last 30 days are kept),
+    """In every backup folder: a zip of the whole website (program, database, Excel file, settings) in <backup folder>/daily, one per day,
+    made again within about an hour after a change (the last 30 days are kept), with RESTORE.bat to put it all back,
     and every attached file and 3D shape copied to <backup folder>/attachments and /models (nothing is deleted)."""
 
     def __init__(self):
         super().__init__(daemon=True)
         self.lock = threading.Lock()
         self.folders = [BACKUP_DIR] + [f for f in BACKUP_ALSO if os.path.normcase(f) != os.path.normcase(BACKUP_DIR)]
-        self.done = {}  # folder -> the day its backup was finished
         self.status = {"ok": None, "message": "Waiting for the first backup", "last": None, "folder": "\n".join(self.folders)}
 
     def zip_name(self, day, folder):
         return os.path.join(folder, "daily", f"Seakuda_backup_{day}.zip")
+
+    def program_files(self):
+        out = [os.path.join(BASE, f) for f in os.listdir(BASE) if f.endswith((".py", ".bat", ".ps1", ".md", ".txt", ".example.json")) or f == ".gitignore"]
+        for root, _dirs, files in os.walk(os.path.join(BASE, "static")):
+            out += [os.path.join(root, f) for f in files]
+        return out
+
+    def fresh(self, folder):
+        """Today's backup is there, and nothing changed since (or it is less than an hour old)."""
+        z = self.zip_name(today(), folder)
+        if not (os.path.isfile(z) and os.path.isfile(os.path.join(folder, "RESTORE.bat")) and (os.path.isdir(os.path.join(folder, "models")) or not os.path.isdir(MODELS))):
+            return False
+        made = os.path.getmtime(z)
+        return time.time() - made < 3600 or made >= max(os.path.getmtime(f) for f in [DB_PATH, DB_PATH + "-wal", _cfg_file, *self.program_files()] if os.path.exists(f))
 
     def run_backup(self, folder):
         import shutil, zipfile
@@ -655,18 +745,25 @@ class OffsiteBackup(threading.Thread):
             part = self.zip_name(day, folder) + ".part"
             try:
                 with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-                    z.write(tmp_db, "seakuda.db")
+                    z.write(tmp_db, "data/seakuda.db")
                     if os.path.isfile(EXCEL_PATH):
-                        z.write(EXCEL_PATH, os.path.basename(EXCEL_PATH))
-                    z.writestr("HOW TO RESTORE.txt",
-                               "1. Close Seakuda.\n2. Copy seakuda.db into the app's data folder (replace the old one).\n"
-                               "3. Copy the 'attachments' folder from the backup folder into the data folder.\n"
-                               "4. Copy the 'models' folder from the backup folder into the data folder.\n5. Start Seakuda.\n")
+                        z.write(EXCEL_PATH, "data/" + os.path.basename(EXCEL_PATH))
+                    for f in ("secret.key", "scan_log.txt"):
+                        if os.path.isfile(os.path.join(DATA, f)):
+                            z.write(os.path.join(DATA, f), "data/" + f)
+                    for f in self.program_files():
+                        z.write(f, os.path.relpath(f, BASE))
+                    if folder != BACKUP_DIR and os.path.isfile(_cfg_file):  # it holds a password: only in the folder chosen in the settings
+                        z.write(_cfg_file, "config.json")
+                    z.writestr("requirements-exact.txt", exact_requirements())
                 os.replace(part, self.zip_name(day, folder))
             finally:
                 for f in (tmp_db, part):
                     if os.path.exists(f):
                         os.remove(f)
+            for name, text in (("RESTORE.bat", RESTORE_BAT), ("HOW TO RESTORE.txt", RESTORE_TXT.format(py=".".join(map(str, sys.version_info[:2]))))):
+                with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\r\n") as f:
+                    f.write(text)
             # 2. attached files: copy what is new or changed (thumbnails and chart caches are rebuilt by the app)
             copied = 0
             dest_root = os.path.join(folder, "attachments")
@@ -676,7 +773,7 @@ class OffsiteBackup(threading.Thread):
                         continue
                     a = os.path.join(root, f)
                     b = os.path.join(dest_root, os.path.relpath(a, FILES))
-                    if not os.path.isfile(b) or os.path.getsize(b) != os.path.getsize(a):
+                    if not os.path.isfile(b) or os.path.getsize(b) != os.path.getsize(a) or os.path.getmtime(b) < os.path.getmtime(a) - 2:
                         os.makedirs(os.path.dirname(b), exist_ok=True)
                         shutil.copy2(a, b)
                         copied += 1
@@ -694,7 +791,6 @@ class OffsiteBackup(threading.Thread):
             zips = sorted(f for f in os.listdir(daily) if f.startswith("Seakuda_backup_") and f.endswith(".zip"))
             for f in zips[:-BACKUP_KEEP_DAYS]:
                 os.remove(os.path.join(daily, f))
-            self.done[folder] = day
             return copied
 
     def backup_now(self, folders=None):
@@ -704,7 +800,6 @@ class OffsiteBackup(threading.Thread):
             try:
                 copied += self.run_backup(f)
             except Exception as e:  # never stop the app because of a backup problem
-                self.done.pop(f, None)
                 bad.append(f"{f}: {e}")
                 if self.status["ok"] is not False:
                     app.logger.exception("backup to %s", f)
@@ -715,17 +810,12 @@ class OffsiteBackup(threading.Thread):
     def run(self):
         time.sleep(20)
         while True:
-            day = today()
-            if self.status["ok"] is None:  # what was already backed up today, before a restart
-                for f in self.folders:
-                    if os.path.isfile(self.zip_name(day, f)) and (os.path.isdir(os.path.join(f, "models")) or not os.path.isdir(MODELS)):
-                        self.done[f] = day
-            todo = [f for f in self.folders if self.done.get(f) != day]
+            todo = [f for f in self.folders if not self.fresh(f)]
             if todo:
                 self.backup_now(todo)
             elif self.status["ok"] is None:
                 self.status = {"ok": True, "folder": "\n".join(self.folders), "message": "Backed up today",
-                               "last": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(min(os.path.getmtime(self.zip_name(day, f)) for f in self.folders)))}
+                               "last": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(min(os.path.getmtime(self.zip_name(today(), f)) for f in self.folders)))}
             time.sleep(60 if self.status["ok"] is False else 600)
 
 

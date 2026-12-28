@@ -3696,7 +3696,7 @@ async function showSettings() {
   const seq = S.navSeq;
   await loadMeta();
   if (seq !== S.navSeq) return;
-  const st = S.meta.excel, bk = S.meta.backup || {};
+  const st = S.meta.excel;
   view().innerHTML = `
     <div class="page-h"><div><h1>Workers & Excel</h1><p class="ph-hide">Manage who can record work, and the Excel record file.</p></div></div>
     <div class="dash-cols two-cols">
@@ -3710,13 +3710,6 @@ async function showSettings() {
         <details class="hlp" ${isPhone() ? '' : 'open'}><summary>Details</summary><label class="f">File location</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(S.meta.excel_path)}</div>
         <p class="small muted">The Excel file is rewritten automatically a moment after every change. It contains a Summary sheet, one sheet per product (one row per unit, one column per step), a Test Details sheet for pivot tables, the process sequences and the full activity log.<br><br><b>Tip:</b> If someone has the file open in Excel it cannot be updated - the app keeps retrying and catches up as soon as it is closed. To view it while working, use “Download copy”.</p></details>
         <div class="row"><button class="btn pri" data-act="exportNow">${IC.xl}Update Excel now</button><a class="btn" href="/download/excel">Download copy</a></div>
-      </div></div>
-      <div class="card"><div class="card-h"><h3>Backup</h3></div><div class="card-b">
-        <div class="banner ${bk.ok ? 'green' : bk.ok === false ? 'amber' : 'gray'}">${bk.ok ? IC.check : IC.alert}<span>${esc(bk.message || '')}${bk.last ? ' · ' + esc(fmtT(bk.last)) : ''}</span></div>
-        ${bk.local_error ? `<div class="banner amber">${IC.alert}<span>${esc(bk.local_error)}</span></div>` : ''}
-        <details class="hlp" ${isPhone() ? '' : 'open'}><summary>Details</summary><label class="f">Backup folder</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all;white-space:pre-line">${esc(bk.folder || '')}</div>
-        <p class="small muted">Once a day the app saves a copy of all records (and the Excel file) in each backup folder, and copies every attached file. The last 30 days are kept. When a folder is in a signed-in OneDrive, the copy also goes to the cloud, so nothing is lost if this PC breaks.</p></details>
-        <div class="row"><button class="btn pri" data-act="backupNow">${IC.check}Back up now</button></div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Company password</h3></div><div class="card-b">
         <p class="small muted" style="margin-top:0">Everyone needs this password once on each phone / PC. Changing it logs out every other device, so they must enter the new one.</p>
@@ -3766,11 +3759,6 @@ const ACT = {
   logout: async () => {
     if (!await ask({ title: 'Log out this device?', message: 'You will need the company password to open Seakuda again here.', okText: 'Log out' })) return;
     await api('/api/logout', { method: 'POST' }); location.href = '/login';
-  },
-  backupNow: async el => {
-    el.disabled = true; el.textContent = 'Backing up…';
-    try { const st = await api('/api/backup', { method: 'POST', body: { worker: S.worker || '' } }); toast(st.message || 'Backed up', 'ok'); }
-    finally { showSettings(); }
   },
   dischargeTick: async () => {
     if (!requireWorker()) return;

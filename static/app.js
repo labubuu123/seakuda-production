@@ -2169,15 +2169,16 @@ function pickBatch() {
     foot: `<a class="btn" href="#/batches" onclick="closeModal()">${IC.layers}Manage batches</a><button class="btn" onclick="closeModal()">Close</button>`,
   });
 }
-const btTabs = on => `<div class="ln-tabs bt-tabs">${[['', 'All batches'], ['wo', 'Units by work order']].map(([k, t]) => `<a href="#/batches${k ? '/' + k : ''}" class="ln-tab ${k === on ? 'on' : ''}">${t}</a>`).join('')}</div>`;
+// the top of both Batches pages is the same, so nothing jumps when switching
+const btHead = (on, text) => `<div class="page-h one bt-head"><div><h1>Batches</h1><p class="ph-hide">${text}</p></div>
+      <div class="sp"></div><button class="btn pri lg" data-act="newBatch">${IC.plus}Start new batch</button></div>
+    <div class="bt-tabrow"><div class="ln-tabs bt-tabs">${[['', 'All batches'], ['wo', 'Units by work order']].map(([k, t]) => `<a href="#/batches${k ? '/' + k : ''}" class="ln-tab ${k === on ? 'on' : ''}">${t}</a>`).join('')}</div></div>`;
 async function showBatches() {
   const seq = S.navSeq, bs = await api('/api/batches');
   if (seq !== S.navSeq) return;
   S.meta.batches = bs; S.meta.current_batch = (bs.find(b => b.current) || {}).id;
   view().innerHTML = `
-    <div class="page-h one"><div><h1>Batches</h1><p class="ph-hide">Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.</p></div>
-      <div class="sp"></div><button class="btn pri lg" data-act="newBatch">${IC.plus}Start new batch</button></div>
-    ${btTabs('')}
+    ${btHead('', 'Each production run is a batch. When a batch is closed, all its records, results and files are kept and can still be viewed.')}
     <div class="bt-grid">${bs.map(batchCard).join('')}</div>`;
 }
 const noPo = b => /^batch \d+$/i.test(b.name); // an older batch that has no purchase number yet
@@ -2265,9 +2266,8 @@ async function showUnitWos() {
   const card = (k, l) => `<details class="card uw" data-k="${esc(k)}" ${open.has(k) ? 'open' : ''}><summary><span class="grow">${k ? `<b class="mono">${esc(k)}</b>` : '<b>No work order yet</b>'}
       <small>${byProd(l).map(([c, x]) => `<span><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))} <b>${x.length}</b></span>`).join('')}</small></span><em>${l.length}</em>${IC.down}</summary>
     ${!k && can ? `<div class="uw-bar"><button class="btn sm" data-act="uwAll">Select all</button><span class="grow"></span><button class="btn sm pri" data-act="uwSet" disabled>Set work order</button></div>` : ''}
-    ${byProd(l).map(([c, x]) => `<div class="uw-p">${esc(prodName(c))}</div>${x.map(u => `<div class="uw-u">${!k && can ? `<label><input type="checkbox" class="uw-c" value="${u.id}" aria-label="${esc(u.serial)}"></label>` : ''}<button data-act="openUnit" data-id="${u.id}"><b class="mono">${esc(u.serial)}</b>${pill(u.status)}</button></div>`).join('')}`).join('')}</details>`;
-  view().innerHTML = `<div class="page-h one"><div><h1>Batches</h1><p class="ph-hide">Which units belong to which work order number, in the batch shown below.</p></div></div>
-    ${btTabs('wo')}${batchBar()}
+    ${byProd(l).map(([c, x]) => `<div class="uw-p"><i class="dot" style="background:${prod(c).color}"></i>${esc(prodName(c))}</div><div class="uw-l">${x.map(u => `<div class="uw-u">${!k && can ? `<label><input type="checkbox" class="uw-c" value="${u.id}" aria-label="${esc(u.serial)}"></label>` : ''}<button data-act="openUnit" data-id="${u.id}"><b class="mono">${esc(u.serial)}</b>${pill(u.status)}</button></div>`).join('')}</div>`).join('')}</details>`;
+  view().innerHTML = `${btHead('wo', 'Which units belong to which work order number, in the batch shown below.')}${batchBar()}
     <div class="uw-g">${keys.map(k => card(k, g.get(k))).join('')}${none.length ? card('', none) : ''}${us.length ? '' : '<div class="card"><div class="empty">No units here yet</div></div>'}</div>`;
   view().querySelectorAll('.uw').forEach(x => x.addEventListener('toggle', () => open[x.open ? 'add' : 'delete'](x.dataset.k)));
   view().querySelectorAll('.uw-c').forEach(x => x.onchange = uwCount);

@@ -618,26 +618,32 @@ def default_backup_dir():
 
 
 BACKUP_DIR = CONFIG.get("backup_dir") or default_backup_dir()
+# more backup folders (config.json "backup_also"), e.g. in the company OneDrive
+BACKUP_ALSO = [f for f in CONFIG.get("backup_also") or [] if f]
 BACKUP_KEEP_DAYS = int(CONFIG.get("backup_keep_days", 30))
 
 
 class OffsiteBackup(threading.Thread):
-    """Once a day: a zip of the database + Excel file in <backup folder>/daily (the last 30 days are kept),
+    """Once a day, in every backup folder: a zip of the database + Excel file in <backup folder>/daily (the last 30 days are kept),
     and every attached file and 3D shape copied to <backup folder>/attachments and /models (nothing is deleted)."""
 
     def __init__(self):
         super().__init__(daemon=True)
         self.lock = threading.Lock()
-        self.status = {"ok": None, "message": "Waiting for the first backup", "last": None, "folder": BACKUP_DIR}
+        self.folders = [BACKUP_DIR] + [f for f in BACKUP_ALSO if os.path.normcase(f) != os.path.normcase(BACKUP_DIR)]
+        self.done = {}  # folder -> the day its backup was finished
+        self.status = {"ok": None, "message": "Waiting for the first backup", "last": None, "folder": "\n".join(self.folders)}
 
-    def zip_name(self, day):
-        return os.path.join(BACKUP_DIR, "daily", f"Seakuda_backup_{day}.zip")
+    def zip_name(self, day, folder):
+        return os.path.join(folder, "daily", f"Seakuda_backup_{day}.zip")
 
-    def run_backup(self):
+    def run_backup(self, folder):
         import shutil, zipfile
         with self.lock:
             day = today()
-            daily = os.path.join(BACKUP_DIR, "daily")
+            if folder != BACKUP_DIR and not os.path.isdir(os.path.dirname(folder)):  # e.g. OneDrive signed out: do not make a folder that goes nowhere
+                raise OSError(f"{os.path.dirname(folder)} is not there")
+            daily = os.path.join(folder, "daily")
             os.makedirs(daily, exist_ok=True)
             # 1. database (a consistent copy, safe while the app is running) + Excel file -> one zip
             tmp_db = os.path.join(DATA, "_backup_tmp.db")
@@ -646,7 +652,7 @@ class OffsiteBackup(threading.Thread):
                 src.backup(dst)
             finally:
                 dst.close(); src.close()
-            part = self.zip_name(day) + ".part"
+            part = self.zip_name(day, folder) + ".part"
             try:
                 with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
                     z.write(tmp_db, "seakuda.db")
@@ -656,14 +662,14 @@ class OffsiteBackup(threading.Thread):
                                "1. Close Seakuda.\n2. Copy seakuda.db into the app's data folder (replace the old one).\n"
                                "3. Copy the 'attachments' folder from the backup folder into the data folder.\n"
                                "4. Copy the 'models' folder from the backup folder into the data folder.\n5. Start Seakuda.\n")
-                os.replace(part, self.zip_name(day))
+                os.replace(part, self.zip_name(day, folder))
             finally:
                 for f in (tmp_db, part):
                     if os.path.exists(f):
                         os.remove(f)
             # 2. attached files: copy what is new or changed (thumbnails and chart caches are rebuilt by the app)
             copied = 0
-            dest_root = os.path.join(BACKUP_DIR, "attachments")
+            dest_root = os.path.join(folder, "attachments")
             for root, _dirs, files in os.walk(FILES):
                 for f in files:
                     if f.startswith(("thumb_", "mid_")) or f.endswith(".soc.json"):
@@ -679,7 +685,7 @@ class OffsiteBackup(threading.Thread):
                 dirs[:] = [x for x in dirs if x not in ("known", "__pycache__")]  # made again by the app
                 for f in files:
                     a = os.path.join(root, f)
-                    b = os.path.join(BACKUP_DIR, "models", os.path.relpath(a, MODELS))
+                    b = os.path.join(folder, "models", os.path.relpath(a, MODELS))
                     if not os.path.isfile(b) or os.path.getsize(b) != os.path.getsize(a) or os.path.getmtime(b) < os.path.getmtime(a) - 2:
                         os.makedirs(os.path.dirname(b), exist_ok=True)
                         shutil.copy2(a, b)
@@ -688,29 +694,38 @@ class OffsiteBackup(threading.Thread):
             zips = sorted(f for f in os.listdir(daily) if f.startswith("Seakuda_backup_") and f.endswith(".zip"))
             for f in zips[:-BACKUP_KEEP_DAYS]:
                 os.remove(os.path.join(daily, f))
-            self.status = {"ok": True, "last": now(), "folder": BACKUP_DIR, "kept": min(len(zips), BACKUP_KEEP_DAYS),
-                           "message": f"Backed up ({copied} new file{'s' if copied != 1 else ''} copied)"}
+            self.done[folder] = day
+            return copied
 
-    def backup_now(self):
-        try:
-            self.run_backup()
-        except Exception as e:  # never stop the app because of a backup problem
-            if self.status["ok"] is not False:
-                app.logger.exception("backup to %s", BACKUP_DIR)
-            self.status = {"ok": False, "last": self.status.get("last"), "folder": BACKUP_DIR,
-                           "message": f"Backup failed: {e}"}
+    def backup_now(self, folders=None):
+        """One folder that fails does not stop the others."""
+        copied, bad = 0, []
+        for f in folders or self.folders:
+            try:
+                copied += self.run_backup(f)
+            except Exception as e:  # never stop the app because of a backup problem
+                self.done.pop(f, None)
+                bad.append(f"{f}: {e}")
+                if self.status["ok"] is not False:
+                    app.logger.exception("backup to %s", f)
+        self.status = {"ok": not bad, "last": self.status.get("last") if bad else now(), "folder": "\n".join(self.folders),
+                       "message": "Backup failed: " + "; ".join(bad) if bad else f"Backed up ({copied} new file{'s' if copied != 1 else ''} copied)"}
         return self.status
 
     def run(self):
         time.sleep(20)
         while True:
-            done = os.path.isfile(self.zip_name(today())) and (os.path.isdir(os.path.join(BACKUP_DIR, "models")) or not os.path.isdir(MODELS))
-            if not done or self.status["ok"] is None:
-                if not done:
-                    self.backup_now()
-                elif self.status["ok"] is None:  # today's backup was made before a restart
-                    self.status = {"ok": True, "folder": BACKUP_DIR, "message": "Backed up today",
-                                   "last": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(self.zip_name(today()))))}
+            day = today()
+            if self.status["ok"] is None:  # what was already backed up today, before a restart
+                for f in self.folders:
+                    if os.path.isfile(self.zip_name(day, f)) and (os.path.isdir(os.path.join(f, "models")) or not os.path.isdir(MODELS)):
+                        self.done[f] = day
+            todo = [f for f in self.folders if self.done.get(f) != day]
+            if todo:
+                self.backup_now(todo)
+            elif self.status["ok"] is None:
+                self.status = {"ok": True, "folder": "\n".join(self.folders), "message": "Backed up today",
+                               "last": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(min(os.path.getmtime(self.zip_name(day, f)) for f in self.folders)))}
             time.sleep(60 if self.status["ok"] is False else 600)
 
 
@@ -6099,7 +6114,7 @@ if __name__ == "__main__":
     else:
         print("  Mode       : this PC only (set share_on_lan in config.json to share)")
     print(f"  Excel file : {EXCEL_PATH}")
-    print(f"  Backup     : {BACKUP_DIR}  (daily)")
+    print(f"  Backup     : {', '.join(offsite.folders)}  (daily)")
     print("  Keep this window open while using the app.")
     print("=" * 60)
     if "--no-window" not in os.sys.argv:

@@ -3714,8 +3714,8 @@ async function showSettings() {
       <div class="card"><div class="card-h"><h3>Backup</h3></div><div class="card-b">
         <div class="banner ${bk.ok ? 'green' : bk.ok === false ? 'amber' : 'gray'}">${bk.ok ? IC.check : IC.alert}<span>${esc(bk.message || '')}${bk.last ? ' · ' + esc(fmtT(bk.last)) : ''}</span></div>
         ${bk.local_error ? `<div class="banner amber">${IC.alert}<span>${esc(bk.local_error)}</span></div>` : ''}
-        <details class="hlp" ${isPhone() ? '' : 'open'}><summary>Details</summary><label class="f">Backup folder</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all">${esc(bk.folder || '')}</div>
-        <p class="small muted">Once a day the app saves a copy of all records (and the Excel file) in this folder, and copies every attached file. The last 30 days are kept. When the folder is in OneDrive, the copy also goes to the cloud, so nothing is lost if this PC breaks.</p></details>
+        <details class="hlp" ${isPhone() ? '' : 'open'}><summary>Details</summary><label class="f">Backup folder</label><div class="mono small" style="background:var(--bg);padding:10px 12px;border-radius:10px;word-break:break-all;white-space:pre-line">${esc(bk.folder || '')}</div>
+        <p class="small muted">Once a day the app saves a copy of all records (and the Excel file) in each backup folder, and copies every attached file. The last 30 days are kept. When a folder is in a signed-in OneDrive, the copy also goes to the cloud, so nothing is lost if this PC breaks.</p></details>
         <div class="row"><button class="btn pri" data-act="backupNow">${IC.check}Back up now</button></div>
       </div></div>
       <div class="card"><div class="card-h"><h3>Company password</h3></div><div class="card-b">

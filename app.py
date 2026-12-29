@@ -237,6 +237,9 @@ CREATE TABLE IF NOT EXISTS bom_groups(
 """
 
 
+FIRST_PHOTO = "SELECT (SELECT id FROM part_photos WHERE part_id=? AND ref=0 ORDER BY COALESCE(pos, id) LIMIT 1)"  # the photo shown for a part
+
+
 def init_db():
     c = connect()
     c.execute("PRAGMA journal_mode=WAL")
@@ -270,6 +273,8 @@ def init_db():
         c.execute("ALTER TABLE part_moves ADD COLUMN unit_id INTEGER")
     if "ref" not in cols("part_photos"):  # 1 = a picture kept only to help Find by photo (not shown with the part)
         c.execute("ALTER TABLE part_photos ADD COLUMN ref INTEGER DEFAULT 0")
+    if "pos" not in cols("part_photos"):  # an edited photo gets a new id but keeps its place (empty: the id is the place)
+        c.execute("ALTER TABLE part_photos ADD COLUMN pos INTEGER")
     for col in ("other", "shape", "asked"):  # another unit seen in the photo; version of the 3D shape used; the side it was taken for
         if col not in cols("unit_photos"):
             c.execute(f"ALTER TABLE unit_photos ADD COLUMN {col} TEXT DEFAULT ''")
@@ -3749,7 +3754,7 @@ def get_part(c, pid):
 
 
 def part_main_photo(c, pid):
-    return c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (pid,)).fetchone()[0]
+    return c.execute(FIRST_PHOTO, (pid,)).fetchone()[0]
 
 
 def same_parts(c, name, part_no, pid=None):
@@ -3818,7 +3823,7 @@ def list_parts():
                            WHERE COALESCE(pr.name, g.name) IS NOT NULL ORDER BY pr.sort IS NULL, pr.sort, g.name COLLATE NOCASE"""):
         used.setdefault(r["part_id"], []).append({"product": r["product"], "name": r["name"], "qty": num_out(r["qty"])})
     order = PART_SORTS.get(request.args.get("sort"), PART_SORTS["name"])
-    photos = {r[0]: r[1] for r in c.execute("SELECT part_id, MIN(id) FROM part_photos WHERE ref=0 GROUP BY part_id")}
+    photos = {r[0]: r[1] for r in c.execute("SELECT part_id, id, MIN(COALESCE(pos, id)) FROM part_photos WHERE ref=0 GROUP BY part_id")}
     parts = [part_row(r, photos.get(r["id"])) for r in
              c.execute(f"SELECT * FROM parts WHERE {' AND '.join(where)} ORDER BY {order} LIMIT 5000", args)]
     for p in parts:
@@ -3844,7 +3849,7 @@ def list_parts():
 
 def part_payload(c, pid):
     p = get_part(c, pid)
-    photos = rows(c.execute("SELECT id, name, size, uploaded_by, uploaded_at, stored FROM part_photos WHERE part_id=? AND ref=0 ORDER BY id", (pid,)))
+    photos = rows(c.execute("SELECT id, name, size, uploaded_by, uploaded_at, stored FROM part_photos WHERE part_id=? AND ref=0 ORDER BY COALESCE(pos, id)", (pid,)))
     for ph in photos:
         ph["cut"] = bool(_orig_of(pid, ph.pop("stored")))
     moves = rows(c.execute("SELECT * FROM part_moves WHERE part_id=? ORDER BY id DESC LIMIT 200", (pid,)))
@@ -3876,7 +3881,7 @@ def part_moves_list():
         where.append("(p.name LIKE ? OR p.part_no LIKE ? OR m.reason LIKE ? OR m.worker LIKE ?)"); args += [f"%{a['q'].strip()}%"] * 4
     n = min(max(a.get("limit", 50, type=int), 1), 5000)
     got = c.execute(f"""SELECT m.id, m.part_id, m.delta, m.qty_after, m.reason, m.worker, m.at, p.name, p.part_no, p.unit, p.active,
-                        (SELECT MIN(f.id) FROM part_photos f WHERE f.part_id=p.id AND f.ref=0) AS photo
+                        (SELECT f.id FROM part_photos f WHERE f.part_id=p.id AND f.ref=0 ORDER BY COALESCE(f.pos, f.id) LIMIT 1) AS photo
                         FROM part_moves m JOIN parts p ON p.id=m.part_id WHERE {' AND '.join(where)} ORDER BY m.id DESC LIMIT ?""", args + [n + 1]).fetchall()
     moves = [{**dict(r), "delta": num_out(r["delta"]), "qty_after": num_out(r["qty_after"]), "no_name": not r["name"],
               "name": r["name"] or r["part_no"] or f"SKP-{r['part_id']}"} for r in got[:n]]
@@ -3976,7 +3981,7 @@ def remove_part(pid):
 # ---------------------------------------------------------------- parts list per product (what one unit is made of)
 def bom_lines(c, product):
     return [{**part_row(r), "per_unit": num_out(r["per_unit"]),
-             "photo": c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (r["id"],)).fetchone()[0]}
+             "photo": c.execute(FIRST_PHOTO, (r["id"],)).fetchone()[0]}
             for r in c.execute("""SELECT p.*, b.qty AS per_unit FROM bom b JOIN parts p ON p.id=b.part_id
                                   WHERE b.product=? AND p.active=1 ORDER BY p.name COLLATE NOCASE""", (product,))]
 
@@ -4556,7 +4561,7 @@ def measure_part():
             if want is not None:
                 errs.append(abs(got_v - want) / tol)
         err = max(errs)
-        photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (p["id"],)).fetchone()[0]
+        photo = c.execute(FIRST_PHOTO, (p["id"],)).fetchone()[0]
         res.append({**part_row(p, photo), "fits": err <= 1.0, "err": round(err, 2)})
     res.sort(key=lambda x: x["err"])
     res = [x for x in res if x["err"] <= 4]  # a part of a very different size is no candidate
@@ -5261,7 +5266,7 @@ def photo_matches(c, q, limit=5):
     out = []
     for pid, (sc, _) in top:
         p = c.execute("SELECT * FROM parts WHERE id=?", (pid,)).fetchone()
-        photo = c.execute("SELECT MIN(id) FROM part_photos WHERE part_id=? AND ref=0", (pid,)).fetchone()[0]
+        photo = c.execute(FIRST_PHOTO, (pid,)).fetchone()[0]
         out.append({**part_row(p, photo), "match": round(100 * sc)})
     if out:  # how far the best one is ahead of the next: a clear lead means a sure match
         # with no other part to compare, there is no lead: only the match itself counts
@@ -5283,6 +5288,11 @@ def add_part_photos(pid):
     if not got:
         raise ApiError("No picture received.")
     ref = 1 if request.form.get("ref") == "1" else 0
+    old = None  # the photo this one replaces: the same photo, turned or cropped
+    if request.form.get("replaces"):
+        old = c.execute("SELECT * FROM part_photos WHERE id=? AND part_id=? AND ref=0", (request.form["replaces"], pid)).fetchone()
+        if not old or len(got) != 1 or ref:
+            raise ApiError("This photo was changed by someone else. Close and open the part again.")
     folder = part_folder(pid)
     os.makedirs(folder, exist_ok=True)
     names = []
@@ -5317,15 +5327,19 @@ def add_part_photos(pid):
             if cut:
                 stored, mime = cut, "image/jpeg"
                 size = os.path.getsize(os.path.join(folder, stored))
-        cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,?)",
-                        (pid, name, stored, size, mime, w, now(), ref))
+        cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref, pos) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (pid, name, stored, size, mime, old["uploaded_by"] if old else w, old["uploaded_at"] if old else now(), ref, (old["pos"] or old["id"]) if old else None))
         threading.Thread(target=_photo_views, args=(cur.lastrowid, pid, stored), daemon=True).start()  # ready for photo search
         names.append(name)
     if ref:  # keep the 12 newest learned pictures of a part
-        for old in c.execute("SELECT id, stored FROM part_photos WHERE part_id=? AND ref=1 ORDER BY id DESC LIMIT -1 OFFSET 12", (pid,)).fetchall():
-            c.execute("DELETE FROM part_photos WHERE id=?", (old["id"],))
-            _forget_photo(pid, old["id"], old["stored"])
+        for x in c.execute("SELECT id, stored FROM part_photos WHERE part_id=? AND ref=1 ORDER BY id DESC LIMIT -1 OFFSET 12", (pid,)).fetchall():
+            c.execute("DELETE FROM part_photos WHERE id=?", (x["id"],))
+            _forget_photo(pid, x["id"], x["stored"])
         log(c, w, "Photo search learned", f"{part_label(p)}: a confirmed picture is kept to find it better next time")
+    elif old:
+        c.execute("DELETE FROM part_photos WHERE id=?", (old["id"],))
+        _forget_photo(pid, old["id"], old["stored"])
+        log(c, w, "Part photo changed", f"{part_label(p)}: {old['name']} - turned or cropped")
     else:
         log(c, w, "Part photo added", f"{part_label(p)}: " + ", ".join(names))
     changed()
@@ -5376,8 +5390,8 @@ def part_photo_original(fid):
     os.replace(os.path.join(folder, orig), os.path.join(folder, stored))
     ext = os.path.splitext(stored)[1].lower()
     mime = {".png": "image/png", ".heic": "image/heic", ".webp": "image/webp"}.get(ext, "image/jpeg")
-    cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,0)",
-                    (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), mime, f["uploaded_by"], f["uploaded_at"]))
+    cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref, pos) VALUES(?,?,?,?,?,?,?,0,?)",
+                    (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), mime, f["uploaded_by"], f["uploaded_at"], f["pos"] or fid))
     c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
     _forget_photo(f["part_id"], fid, f["stored"])
     threading.Thread(target=_photo_views, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()
@@ -5630,8 +5644,8 @@ def part_photo_mask(fid):
     ext = os.path.splitext(orig)[1]
     os.replace(os.path.join(folder, orig), os.path.join(folder, f"orig_{new_base}{ext}"))
     stored = _save_cut(folder, new_base, im, a)
-    cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref) VALUES(?,?,?,?,?,?,?,0)",
-                    (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), "image/jpeg", f["uploaded_by"], f["uploaded_at"]))
+    cur = c.execute("INSERT INTO part_photos(part_id, name, stored, size, mime, uploaded_by, uploaded_at, ref, pos) VALUES(?,?,?,?,?,?,?,0,?)",
+                    (f["part_id"], f["name"], stored, os.path.getsize(os.path.join(folder, stored)), "image/jpeg", f["uploaded_by"], f["uploaded_at"], f["pos"] or fid))
     c.execute("DELETE FROM part_photos WHERE id=?", (fid,))
     _forget_photo(f["part_id"], fid, f["stored"])  # the original was moved away first, so it stays
     threading.Thread(target=_photo_views, args=(cur.lastrowid, f["part_id"], stored), daemon=True).start()

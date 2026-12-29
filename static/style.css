@@ -2412,3 +2412,14 @@ button.be-pip{border:0;font:inherit;cursor:pointer;pointer-events:auto}
 .sp-n{flex:none;font-style:normal;font-weight:700;font-size:13px;min-width:26px;height:26px;border-radius:99px;background:var(--blue);color:#fff;display:grid;place-items:center}
 @media(max-width:700px){.sq-b{width:100%}.sq-b .btn{flex:1 1 0;min-width:0;padding:0 8px;white-space:nowrap;font-size:13.5px}.sp-g .nw-u b{font-size:14px;letter-spacing:0}}
 @media(max-width:350px){.sq-b{flex-direction:column}.sq-b .btn{flex:none}}
+.pf-pic,.pf-add{width:132px;height:132px}.pf-open{display:block;width:100%;height:100%;padding:0;border:0;background:#fff;cursor:pointer}.pf-open:disabled{cursor:default}
+span.pf-bg{pointer-events:none;display:flex;align-items:center;justify-content:center;gap:5px;height:28px;font-size:12.5px;background:rgba(15,23,42,.78)}.pf-bg svg{width:13px;height:13px;flex:none}
+.pf-x{width:32px;height:32px}
+@media(max-width:700px){.pf-pic,.pf-add{width:calc((100% - 8px)/2);height:auto;aspect-ratio:1}}
+.pe-box{position:relative;line-height:0;max-width:100%}.be-stage .pe-box canvas{cursor:default;touch-action:auto;max-height:50vh}
+.pe-crop{position:absolute;border:2px solid var(--blue);box-shadow:0 0 0 9999px rgba(15,23,42,.45);cursor:move;touch-action:none}.pe-crop[hidden]{display:none}
+.pe-crop i{position:absolute;width:44px;height:44px;touch-action:none}.pe-crop i::after{content:"";position:absolute;inset:12px;border-radius:50%;background:#fff;border:3px solid var(--blue)}
+.pe-crop [data-c=tl]{left:-22px;top:-22px;cursor:nwse-resize}.pe-crop [data-c=tr]{right:-22px;top:-22px;cursor:nesw-resize}.pe-crop [data-c=bl]{left:-22px;bottom:-22px;cursor:nesw-resize}.pe-crop [data-c=br]{right:-22px;bottom:-22px;cursor:nwse-resize}
+.ph-ed .be-stage{padding:16px}.pe-bg{display:flex;margin-top:12px}.pe-bg button{flex:1}.pe-bg[hidden],.pe-tools[hidden]{display:none}
+.pe-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px 0}.pe-tools.two{grid-template-columns:1fr 1fr}.pe-tools .btn{justify-content:center;min-width:0}.pe-tools .btn b{font-size:19px;line-height:1}
+@media(max-width:700px){.pe-tools:not(.two) .btn{flex-direction:column;gap:3px;height:auto;min-height:58px;padding:7px 2px;font-size:12.5px;line-height:1.2;white-space:normal;text-align:center}.pe-tools .btn svg{width:18px;height:18px}}

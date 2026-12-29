@@ -3145,6 +3145,99 @@ async function openPart(id) { S.part = await api('/api/parts/' + id); partDetail
 // how much of a point is kept: the mask comes as black and white, or (painted here before) as white that is more or
 // less see-through. Very faint = nothing: newer iPhones add tiny noise to what a page reads from a picture.
 const keptOf = (d, i) => { const v = d[i] * d[i + 3] / 255; return v < 16 ? 0 : v > 239 ? 255 : v; };
+// Edit photo (Add part / Edit part): turn, crop, and with or without its background. `pic` is only changed on Done, and saved with the part.
+// The photo and what is kept of it (mask) are always changed together, so they can never end up facing different ways
+async function photoEditor(pic, done) {
+  const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('picture')); i.src = src; });
+  const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+  const blobOf = (c, type) => new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('picture')), type, 0.92));
+  const m = document.createElement('div'); m.className = 'be-wrap';
+  m.innerHTML = `<div class="be-box ph-ed"><div class="be-head"><b>Edit photo</b></div>
+    <div class="be"><div class="be-stage white"><div class="pe-box"><canvas id="peCv"></canvas><div class="pe-crop" id="peCrop" hidden><i data-c="tl"></i><i data-c="tr"></i><i data-c="bl"></i><i data-c="br"></i></div></div><div class="pls-wait" id="peWait">Loading…</div></div>
+      <div class="seg pe-bg" id="peBg" hidden><button type="button" data-k="0">No background</button><button type="button" data-k="1">Original</button></div>
+      <div class="pe-tools" id="peTools"><button type="button" class="btn" data-t="left"><b>↺</b><span>Rotate left</span></button><button type="button" class="btn" data-t="right"><b>↻</b><span>Rotate right</span></button><button type="button" class="btn" data-t="crop"><svg class="ic" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/></svg><span>Crop</span></button><button type="button" class="btn" data-t="bg">${IC.edit}<span>Background</span></button></div>
+      <div class="pe-tools two" id="peCropT" hidden><button type="button" class="btn" data-t="nocrop">Cancel crop</button><button type="button" class="btn pri" data-t="docrop">${IC.check}Crop</button></div></div>
+    <div class="be-foot"><button type="button" class="btn" id="peCancel">Cancel</button><span class="grow"></span><button type="button" class="btn pri" id="peDone">${IC.check}Done</button></div></div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove(), cv = $('#peCv', m), cropBox = $('#peCrop', m);
+  $('#peCancel', m).onclick = close;
+  // the photo and its mask as two pictures of the same size; the mask is see-through where the background goes
+  let ph, mk = null, keep = pic.keep || !pic.cut, changed = false, painted = false, busy = false, box = null;
+  const maskOf = (src, w, h) => {
+    const c = canvas(w, h), x = c.getContext('2d'); x.drawImage(src, 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height); for (let i = 0; i < d.data.length; i += 4) { d.data[i + 3] = keptOf(d.data, i); d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; }
+    x.putImageData(d, 0, 0); return c;
+  };
+  try {
+    const [img, mi] = await Promise.all([load(pic.url), pic.cut && pic.maskUrl ? load(pic.maskUrl) : null]);
+    const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    ph = canvas(img.naturalWidth * k, img.naturalHeight * k); ph.getContext('2d').drawImage(img, 0, 0, ph.width, ph.height);
+    if (mi) mk = maskOf(mi, ph.width, ph.height);
+  } catch (e) { toast('Could not open the picture', 'err'); return close(); }
+  if (!m.isConnected) return;
+  $('#peWait', m).remove();
+  const flat = max => { // as it will look: the part on white, or the whole photo
+    const k = Math.min(1, max / Math.max(ph.width, ph.height)), c = canvas(ph.width * k, ph.height * k), x = c.getContext('2d');
+    x.drawImage(ph, 0, 0, c.width, c.height);
+    if (mk && !keep) { x.globalCompositeOperation = 'destination-in'; x.drawImage(mk, 0, 0, c.width, c.height); x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); }
+    return c;
+  };
+  const show = () => {
+    const c = flat(1400); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0);
+    $('#peBg', m).hidden = !mk || !!box; $('#peBg', m).querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.k === '1') === keep));
+    $('#peTools', m).hidden = !!box; $('#peCropT', m).hidden = !box; cropBox.hidden = !box;
+    if (box) Object.assign(cropBox.style, { left: box.x * 100 + '%', top: box.y * 100 + '%', width: box.w * 100 + '%', height: box.h * 100 + '%' });
+  };
+  const turn = (c, right) => { const o = canvas(c.height, c.width), x = o.getContext('2d'); if (right) { x.translate(o.width, 0); x.rotate(Math.PI / 2); } else { x.translate(0, o.height); x.rotate(-Math.PI / 2); } x.drawImage(c, 0, 0); return o; };
+  const part = (c, b) => { const o = canvas(c.width * b.w, c.height * b.h); o.getContext('2d').drawImage(c, Math.round(c.width * b.x), Math.round(c.height * b.y), o.width, o.height, 0, 0, o.width, o.height); return o; };
+  const empty = c => { const s = canvas(100, 100), x = s.getContext('2d'); x.drawImage(c, 0, 0, 100, 100); const d = x.getImageData(0, 0, 100, 100).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 127) n++; return n < 40; };
+  const doCrop = () => {
+    const full = box.w > 0.995 && box.h > 0.995, b = box;
+    if (!full) {
+      const nm = mk && part(mk, b);
+      if (nm && !keep && empty(nm)) { toast('There is no part inside the box', 'err'); return false; }
+      ph = part(ph, b); mk = nm && !empty(nm) ? nm : null; if (!mk) keep = true; changed = true;
+    }
+    box = null; return true;
+  };
+  const T = {
+    left: () => { ph = turn(ph); mk = mk && turn(mk); changed = true; }, right: () => { ph = turn(ph, true); mk = mk && turn(mk, true); changed = true; },
+    crop: () => { box = { x: 0.06, y: 0.06, w: 0.88, h: 0.88 }; }, nocrop: () => { box = null; }, docrop: () => { doCrop(); },
+    bg: async () => bgEditor({
+      photo: URL.createObjectURL(await blobOf(ph, 'image/jpeg')), mask: mk && !keep ? URL.createObjectURL(await blobOf(mk, 'image/png')) : null,
+      save: (blob, { mask }) => { mk = maskOf(mask, ph.width, ph.height); keep = false; painted = true; show(); },
+    }),
+  };
+  m.querySelectorAll('[data-t]').forEach(b => b.onclick = async () => { if (busy) return; busy = true; try { await T[b.dataset.t](); show(); } catch (e) { toast('This photo cannot be changed here', 'err'); } busy = false; });
+  $('#peBg', m).onclick = e => { const b = e.target.closest('button'); if (b) { keep = b.dataset.k === '1'; show(); } };
+  // the crop box: pull a corner, or move the whole box
+  cropBox.onpointerdown = e => {
+    e.preventDefault(); cropBox.setPointerCapture(e.pointerId);
+    const c = e.target.dataset.c || '', r = cv.getBoundingClientRect(), s = { ...box }, x0 = e.clientX, y0 = e.clientY, mw = Math.min(1, 48 / r.width), mh = Math.min(1, 48 / r.height), lim = (v, a, b) => Math.max(a, Math.min(b, v));
+    cropBox.onpointermove = ev => {
+      const dx = (ev.clientX - x0) / r.width, dy = (ev.clientY - y0) / r.height;
+      if (!c) { box.x = lim(s.x + dx, 0, 1 - s.w); box.y = lim(s.y + dy, 0, 1 - s.h); }
+      else {
+        if (c[1] === 'l') { box.x = lim(s.x + dx, 0, s.x + s.w - mw); box.w = s.x + s.w - box.x; } else box.w = lim(s.w + dx, mw, 1 - s.x);
+        if (c[0] === 't') { box.y = lim(s.y + dy, 0, s.y + s.h - mh); box.h = s.y + s.h - box.y; } else box.h = lim(s.h + dy, mh, 1 - s.y);
+      }
+      show();
+    };
+    cropBox.onpointerup = cropBox.onpointercancel = () => { cropBox.onpointermove = null; };
+  };
+  $('#peDone', m).onclick = once(async () => {
+    if (box && !doCrop()) return;
+    try {
+      if (changed || painted) {
+        const f = changed ? await blobOf(ph, 'image/jpeg') : null, mb = mk ? await blobOf(mk, 'image/png') : null, k = keep; keep = false; const cut = mk ? flat(700).toDataURL('image/jpeg', 0.85) : null; keep = k;
+        if (f) { pic.file = new File([f], (pic.name || (pic.file && pic.file.name) || 'photo').replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' }); pic.url = URL.createObjectURL(f); pic.turned = true; }
+        pic.cut = cut; pic.mask = mb || undefined; pic.maskUrl = mb ? URL.createObjectURL(mb) : null; if (painted) pic.painted = true;
+      }
+      pic.keep = keep; done(); close();
+    } catch (e) { toast('This photo cannot be changed here', 'err'); }
+  });
+  show();
+}
 async function bgEditor({ photo, mask: maskSrc, auto, save }) {
   // automatic removal: the part photo's own, or else the photo sent to the PC to work it out (as Add part does)
   auto = auto || (async () => {
@@ -3411,13 +3504,13 @@ function partForm(p, photo, pre, check) {
       <div class="full pf-ms"><button type="button" class="btn" id="pfMeasure">${IC.ruler}Measure on the card</button><span class="small" id="pfMsg" role="status"></span><a class="small" href="/measure-card" target="_blank" rel="noopener">Print card</a></div>
       <div class="full small muted" style="margin-top:-6px">The size lets the measuring card tell parts that look alike apart (M3×8 and M3×10 screws).</div>
       <div class="full"><label class="f">Description</label><textarea class="inp" id="pfDesc" rows="3" placeholder="Size, supplier, which product it is for…">${esc(v.description || '')}</textarea></div>
-      <div class="full ${photo ? 'pf-first' : ''}"><label class="f">Photos <span class="muted">(optional)</span></label>
+      <div class="full ${photo || (p && S.part && S.part.part.id === p.id && S.part.photos.length) ? 'pf-first' : ''}"><label class="f">Photos <span class="muted">(optional)</span></label>
         <div class="pf-pics" id="pfPicList"><button type="button" class="pd-add pf-add" id="pfPicAdd">${IC.cam}<span>Add photo</span></button></div>
-        <div class="small muted pf-pics-tip">The background is removed automatically. Tap <b>Original</b> on a photo to keep it as taken.</div></div>
+        <div class="small muted pf-pics-tip">The background is removed automatically. Tap a photo to rotate, crop or change its background.</div></div>
     </div>`,
     foot: `<button class="btn" id="pfBack">Cancel</button><button class="btn pri" id="pfSave">${p ? 'Save' : 'Add part'}</button>`,
   });
-  if (!photo) setTimeout(() => $('#pfName', m).focus(), 50); // from the camera: the keyboard would hide the photo
+  if (!photo && !p) setTimeout(() => $('#pfName', m).focus(), 50); // from the camera: the keyboard would hide the photo
   // from the camera: compare the photo with the parts already saved, and warn when it looks like one of them,
   // so the same part is not added twice (tap it to open it and add stock there instead)
   let dupe = null;
@@ -3444,61 +3537,12 @@ function partForm(p, photo, pre, check) {
   const picList = $('#pfPicList', m);
   const showPic = pic => {
     const t = document.createElement('div'); t.className = 'pf-pic';
-    let url = pic.id ? `/api/partphotos/${pic.id}/edit/photo` : URL.createObjectURL(pic.file);
-    // a quarter turn to the right: the photo itself, and the cut-out / hand-painted background with it
-    // all or nothing: the turned photo, cut-out and background are all made first, then put in place together,
-    // so the photo and its background can never end up facing different ways
-    const grey2alpha = async b => { // the saved cut-out is black and white; the PC expects what is kept as the see-through part of the picture
-      const im = await createImageBitmap(b), c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
-      const x = c.getContext('2d'); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, c.width, c.height);
-      for (let i = 0; i < d.data.length; i += 4) d.data[i + 3] = keptOf(d.data, i);
-      x.putImageData(d, 0, 0); return new Promise(r => c.toBlob(r, 'image/png'));
-    };
-    const turn = async () => {
-      const pic2img = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('picture')); i.src = src; });
-      const rot = async (src, type) => {
-        let im;
-        if (src instanceof Blob) { try { im = await createImageBitmap(src, { imageOrientation: 'from-image' }); } catch (e) { const u = URL.createObjectURL(src); im = await pic2img(u); } }
-        else im = await pic2img(src);
-        const w = im.width || im.naturalWidth, h = im.height || im.naturalHeight;
-        const c = document.createElement('canvas'); c.width = h; c.height = w; const x = c.getContext('2d');
-        x.translate(h, 0); x.rotate(Math.PI / 2); x.drawImage(im, 0, 0, w, h);
-        const b = await new Promise(r => c.toBlob(r, type, 0.92)); if (!b) throw new Error('turn'); return b;
-      };
-      if (!pic.file) {
-        const get = async u => { const r = await fetch(u); if (!r.ok) throw new Error('picture'); return r.blob(); };
-        const file = await get(url), mk = pic.cut && !pic.mask ? await grey2alpha(await get(pic.maskUrl)) : pic.mask;
-        pic.file = new File([file], pic.name || 'photo.jpg', { type: 'image/jpeg' }); pic.mask = mk;
-      }
-      const f = await rot(pic.file, 'image/jpeg');
-      const cut = pic.cut ? await new Promise(async (ok, no) => { try { const b = await rot(pic.cut, 'image/jpeg'); const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(b); } catch (e) { no(e); } }) : null;
-      const mask = pic.mask ? await rot(pic.mask, 'image/png') : null;
-      const maskUrl = mask ? URL.createObjectURL(mask) : pic.maskUrl ? URL.createObjectURL(await rot(pic.maskUrl, 'image/png')) : null;
-      pic.file = new File([f], (pic.file.name || 'photo').replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
-      URL.revokeObjectURL(url); url = URL.createObjectURL(pic.file);
-      pic.cut = cut; pic.mask = mask || undefined; pic.maskUrl = maskUrl; pic.turned = true;
-    };
+    pic.url = pic.id ? `/api/partphotos/${pic.id}/edit/photo` : URL.createObjectURL(pic.file);
     const paint = () => {
-      t.innerHTML = `<img src="${!pic.keep && pic.cut ? pic.cut : pic.thumb && !pic.cut && !pic.turned ? pic.thumb : url}" alt="">${pic.busy ? '<span class="pf-busy">Removing background…</span>' : ''}
-        <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>${pic.busy ? '' : `<button type="button" class="pf-ed" aria-label="Edit background" title="Remove the background by hand">${IC.edit}</button><button type="button" class="pf-rot" aria-label="Turn the photo" title="Turn the photo a quarter to the right">↻</button>`}
-        ${pic.busy ? '' : pic.cut ? `<button type="button" class="pf-bg ${pic.keep ? '' : 'on'}">${pic.keep ? 'Original' : 'No background'}</button>` : '<span class="pf-bg off">As taken</span>'}`;
+      t.innerHTML = `<button type="button" class="pf-open" ${pic.busy ? 'disabled' : ''} aria-label="Edit photo"><img src="${!pic.keep && pic.cut ? pic.cut : pic.thumb && !pic.cut && !pic.turned ? pic.thumb : pic.url}" alt=""></button>${pic.busy ? '<span class="pf-busy">Removing background…</span>' : ''}
+        <button type="button" class="pf-x" aria-label="Remove picture">${IC.x}</button>${pic.busy ? '' : `<span class="pf-bg">${IC.edit}<span>Edit photo</span></span>`}`;
       t.querySelector('.pf-x').onclick = () => { pics.splice(pics.indexOf(pic), 1); if (pic.id) gone.push(pic.id); t.remove(); };
-      const b = t.querySelector('button.pf-bg'); if (b) b.onclick = () => { pic.keep = !pic.keep; paint(); };
-      const rb = t.querySelector('.pf-rot');
-      if (rb) rb.onclick = async () => { rb.disabled = true; try { await turn(); } catch (e) { toast('This photo cannot be turned here', 'err'); } paint(); };
-      const ed = t.querySelector('.pf-ed');
-      if (ed) ed.onclick = () => bgEditor({
-        photo: url, mask: pic.keep ? null : pic.maskUrl,
-        save: async (blob, { img, mask }) => {
-          // the preview: the part on white, as it will be saved
-          const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; const cg = c.getContext('2d');
-          cg.drawImage(img, 0, 0); cg.globalCompositeOperation = 'destination-in'; cg.drawImage(mask, 0, 0);
-          cg.globalCompositeOperation = 'destination-over'; cg.fillStyle = '#fff'; cg.fillRect(0, 0, c.width, c.height);
-          const k = Math.min(1, 700 / Math.max(c.width, c.height)), c2 = document.createElement('canvas'); c2.width = c.width * k; c2.height = c.height * k;
-          c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height);
-          pic.cut = c2.toDataURL('image/jpeg', 0.85); pic.mask = blob; pic.maskUrl = URL.createObjectURL(blob); pic.keep = false; pic.painted = true; paint();
-        },
-      });
+      t.querySelector('.pf-open').onclick = () => photoEditor(pic, paint);
     };
     pic.paint = paint; paint(); picList.insertBefore(t, $('#pfPicAdd', m));
     if (pic.id) return;
@@ -3620,12 +3664,12 @@ function partForm(p, photo, pre, check) {
     }
     const savePics = async btn => { // each one is ticked off when done, so pressing Save again after an error does nothing twice
       const id = S.part.part.id;
-      const up = async pic => { S.part = await uploadFiles(`/api/parts/${id}/photos`, [pic.file], btn, pic.keep ? { keep_bg: '1' } : pic.mask ? { mask: pic.mask } : {}); };
+      const up = async (pic, extra) => { S.part = await uploadFiles(`/api/parts/${id}/photos`, [pic.file], btn, { ...extra, ...(pic.keep ? { keep_bg: '1' } : pic.mask ? { mask: pic.mask } : {}) }); };
       let bad = null;
       for (const pic of [...pics]) try {
         if (pic.done) continue;
         if (!pic.id) await up(pic);
-        else if (pic.turned) { await up(pic); gone.push(pic.id); }
+        else if (pic.turned) await up(pic, { replaces: pic.id });
         else if (!pic.keep && pic.painted) {
           const fd = new FormData(); fd.append('worker', S.worker); fd.append('mask', pic.mask, 'mask.png');
           const r = await fetch(`/api/partphotos/${pic.id}/mask`, { method: 'POST', body: fd }), j = await r.json(); if (!r.ok) { toast(j.error, 'err'); throw new Error(j.error); } S.part = j;
